@@ -17,6 +17,9 @@ const DIRS = hasData
   ? readdirSync(OUT, { withFileTypes: true })
       .filter((e) => e.isDirectory())
       .map((e) => e.name)
+      // `bgx-*` 是 tests/batch.test.ts 的瞬时产物目录（测完即删）。本门与它并行跑时会
+      // 撞上「扫描时有、读时已被删」的 ENOENT（2026-12-07 实测）。按既定语意图排除。
+      .filter((d) => !d.startsWith("bgx-"))
       .filter(
         (d) =>
           existsSync(join(OUT, d, "meta.json")) &&

@@ -37,6 +37,8 @@ TypeScript ESM + node:test，零运行时依赖。
   仍以手写 `.d.ts` 存在的模块由 `tests/dts-drift.test.ts` 锁名字集合（见 DECISIONS §31）。
 - **DOM 类展示层文件反过来不要写 `// @ts-check`**：主 tsconfig 的 lib 没有 DOM，被 TS 测试 import 就假红；
   它们的类型由 `tsconfig.viewer.json`（`checkJs` + DOM lib）校验（见 DECISIONS §95）。
+- **OXR 解析一律走 SoMark 正式版**：禁止免费档（`free-oxr.somark.cn`）。缺 `OXR_BASE_URL`/`OXR_API_KEY`
+  时 `assertPaidChannel()` 必须响亮失败，**不许静默降级**（`DECISIONS §127`，2026-12-07 用户定案）。
 - **判遮挡用墨迹口径**：DOM 矩形高 ≈1.4em 是字体盒不是墨迹，先收到 `font-size` 再判（见 HANDOFF §5-9）。
 
 ## 动手前的硬性条件

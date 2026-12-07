@@ -1,3 +1,8 @@
+// ── 受控差异（唯一一处）────────────────────────────────────────────
+// 与基准提交相比只改了折行依赖的 import 路径：`../stages/font-metrics.js`
+// → `../render/font-metrics.js`（包内闭包自持，不反向依赖主仓库 stages/）。
+// 行为零变化，校验见 tests/profiles/oxr-nomineru-v1/fidelity.test.ts。
+// ────────────────────────────────────────────────────────────────
 /**
  * oxr-convert.ts —— OXR 解析响应 → MinerU layout 同构（纯转换模块）
  *
@@ -86,6 +91,14 @@ export interface ConvertStats {
   imageBlocks: number;
   imageOk: number;
   imageFail: number;
+  /** 重叠重复块被合并的数量（明细写 oxr-dedupe.json） */
+  dedupeDropped: number;
+  /** 被合并块带徽标题号、而保留块没有时补回的次数 */
+  dedupeMergedBadge: number;
+  /** `Chemical Structure` 块的 `\smiles{...}` 伪包装被剥掉的次数（明细写 oxr-text-cleanup.json） */
+  cleanupSmilesUnwrapped: number;
+  /** `blank` 块里纯 `\_` 噪声（原卷为分数线/横线）被丢弃的次数（明细同上） */
+  cleanupBlankDropped: number;
   fontSize: { p10: number; p50: number; p90: number };
 }
 
@@ -157,7 +170,168 @@ function wrapByWidth(text: string, widthPt: number, fontSize: number): string[] 
   return out.length > 0 ? out : [text.trim()];
 }
 
+/**
+ * OXR 会把同一段正文同时返回成「短行块」和「整段块」（bbox 高度重叠、文本前者是后者前缀），
+ * 不合并就会把同一题切两次（2026-10-28《教材基础练 磁场》实测：p1/p2/p9 共 5 对）。
+ * 合并条件（AND）：bbox 高/宽重叠 ≥0.6 + 长文本前缀相似 ≥0.85；保留文本更长的块。
+ * 被合并的短块若带徽标题号（`1 2024年…`），而保留块没有，则把题号补到保留块开头。
+ */
+const BADGE_PREFIX = /^([1-9]\d{0,2})\s*(?=[\[【]|\d{4}\s*年)/;
+
+function normDedupe(s: string): string {
+  return s
+    .replace(/\\[A-Za-z]+/g, "")
+    .replace(/[\s${}\\]/g, "")
+    .replace(/[，。；：、,.;:!?（）()【】《》“”"'']/g, "")
+    .toLowerCase();
+}
+
+function diceDedupe(a: string, b: string): number {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const A = new Set<string>();
+  const B = new Set<string>();
+  for (let i = 0; i + 1 < a.length; i++) A.add(a.slice(i, i + 2));
+  for (let i = 0; i + 1 < b.length; i++) B.add(b.slice(i, i + 2));
+  let inter = 0;
+  for (const g of A) if (B.has(g)) inter++;
+  return (2 * inter) / (A.size + B.size || 1);
+}
+
+function textCore(content: string): { text: string; badge: string | null } {
+  const t = content.trim();
+  const m = BADGE_PREFIX.exec(t);
+  const n = normDedupe(t);
+  return { text: m ? n.slice(m[1]!.length) : n, badge: m?.[1] ?? null };
+}
+
+function isTextish(b: OxrBlock): boolean {
+  const t = String(b.type ?? "Text").toLowerCase();
+  return t !== "picture" && t !== "figure" && t !== "image" && t !== "footer";
+}
+
+/** 页内重叠重复块合并；返回保留块、被合并明细与补回题号次数。 */
+function dedupeBlocks(blocks: OxrBlock[]): {
+  blocks: OxrBlock[];
+  dropped: { type: string; bbox: number[]; content: string }[];
+  mergedBadge: number;
+} {
+  let cur = blocks.map((b) => ({ ...b }));
+  const dropped: { type: string; bbox: number[]; content: string }[] = [];
+  let mergedBadge = 0;
+  for (let pass = 0; pass < 3; pass++) {
+    const dead = new Set<number>();
+    for (let i = 0; i < cur.length; i++) {
+      if (dead.has(i)) continue;
+      const A = cur[i]!;
+      if (!isTextish(A) || !Array.isArray(A.bbox)) continue;
+      for (let j = i + 1; j < cur.length; j++) {
+        if (dead.has(j)) continue;
+        const B = cur[j]!;
+        if (!isTextish(B) || !Array.isArray(B.bbox)) continue;
+        const [ax0 = 0, ay0 = 0, ax1 = 0, ay1 = 0] = A.bbox as number[];
+        const [bx0 = 0, by0 = 0, bx1 = 0, by1 = 0] = B.bbox as number[];
+        const oy = Math.min(ay1, by1) - Math.max(ay0, by0);
+        const ox = Math.min(ax1, bx1) - Math.max(ax0, bx0);
+        const hRatio = oy / Math.max(1, Math.min(ay1 - ay0, by1 - by0));
+        const wRatio = ox / Math.max(1, Math.min(ax1 - ax0, bx1 - bx0));
+        if (hRatio < 0.6 || wRatio < 0.6) continue;
+        const ca = textCore(String(A.content ?? ""));
+        const cb = textCore(String(B.content ?? ""));
+        if (ca.text.length < 10 || cb.text.length < 10) continue;
+        const shortFirst = ca.text.length <= cb.text.length;
+        const shortCore = shortFirst ? ca : cb;
+        const longCore = shortFirst ? cb : ca;
+        const sim = diceDedupe(shortCore.text, longCore.text.slice(0, shortCore.text.length));
+        if (sim < 0.85) continue;
+        const keep = shortFirst ? j : i;
+        const drop = shortFirst ? i : j;
+        const dropCore = shortFirst ? ca : cb;
+        const keepCore = shortFirst ? cb : ca;
+        if (!keepCore.badge && dropCore.badge) {
+          cur[keep] = { ...cur[keep]!, content: `${dropCore.badge} ${cur[keep]!.content ?? ""}` };
+          mergedBadge++;
+        }
+        dropped.push({
+          type: String(cur[drop]!.type ?? "Text"),
+          bbox: cur[drop]!.bbox as number[],
+          content: String(cur[drop]!.content ?? "").slice(0, 500),
+        });
+        dead.add(drop);
+        if (drop === i) break;
+      }
+    }
+    if (dead.size === 0) break;
+    cur = cur.filter((_, idx) => !dead.has(idx));
+  }
+  return { blocks: cur, dropped, mergedBadge };
+}
+
+/**
+ * OXR 的表格块 content 是 `<table><tr><td>…` HTML；展示层不渲染 HTML，会原样露出标签。
+ * 这里扁平化为「单元格 | 单元格」+ 换行，保留全部文字、丢掉不可见的标签结构。
+ * 结构信息损失可接受：当前渲染器不消费 HTML 表格，留着只会变成可见噪声。
+ */
+function htmlTableToText(content: string): string {
+  if (!/<\/?(?:table|tr|td|th)\b/i.test(content)) return content;
+  return content
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(?:td|th)>/gi, " | ")
+    .replace(/<\/tr>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/[ \t]+/g, " ")
+    .replace(/\s*\|\s*\n/g, "\n")
+    .replace(/\n{2,}/g, "\n")
+    .trim();
+}
+
 /** 从 markdown 图片语法或裸 URL 里剥出纯 URL */
+/**
+ * 剥掉 OXR「化学结构」块的 `\smiles{...}` 伪包装（B-55）。
+ *
+ * OXR 把若干物理公式误判为 `Chemical Structure`，内容包成 `$\smiles{公式}$`。
+ * 原卷对应位置**没有**任何化学结构符号（曲线 p11 / 机械能 p4、p14 逐张回原卷核对，
+ * 均为裸根式；T3 曾按 rad/s 语境猜 `\omega`，已证伪）⇒ 命令与外层花括号一并去掉，
+ * 保留内部公式即可。括号不配对时**不猜**，原样返回（红线：不静默改写）。
+ */
+function stripSmilesWrapper(s: string): string {
+  const marker = "\\smiles{";
+  let out = s;
+  let idx = out.indexOf(marker);
+  while (idx >= 0) {
+    let depth = 1;
+    let j = idx + marker.length;
+    for (; j < out.length && depth > 0; j++) {
+      if (out[j] === "{") depth++;
+      else if (out[j] === "}") depth--;
+    }
+    if (depth !== 0) break; // 不配对 ⇒ 不动
+    out = out.slice(0, idx) + out.slice(idx + marker.length, j - 1) + out.slice(j);
+    idx = out.indexOf(marker);
+  }
+  return out;
+}
+
+/** `blank` 块是否为纯 `\_` 噪声：OXR 把分数线/横线误判成「作答空白」（答案册 p5 实测）。 */
+function isBlankNoise(text: string): boolean {
+  const t = text.trim();
+  return t.length > 0 && /^[\\_]+$/.test(t);
+}
+
+/**
+ * 文本残留**检测**（只读、不改写）—— 供聚合缺陷扫描器 `scripts/audit-defects.ts` 复用
+ * 转换层判据（B-55），避免扫描器自写一份 `\smiles`/blank 判据。
+ * 与 `stripSmilesWrapper`/`isBlankNoise` 同源；命中不等于已清洗（layout 是转换前/后产物皆可含残留形态）。
+ */
+export function detectOxrTextResidue(text: string): { smiles: boolean; blankNoise: boolean } {
+  return { smiles: text.includes("\\smiles{"), blankNoise: isBlankNoise(text) };
+}
+
 function pickImageUrl(block: OxrBlock): string | null {
   if (block.img_url) return block.img_url;
   const md = /!\[[^\]]*\]\(([^)]+)\)/.exec(String(block.content ?? ""));
@@ -212,6 +386,11 @@ export async function convertOxrResponse(
   let lineTotal = 0;
   let blockTotal = 0;
   let imageBlocks = 0;
+  let mergedBadgeTotal = 0;
+  const droppedTotal: { page: number; type: string; bbox: number[]; content: string }[] = [];
+  /** B-55 文本残留清洗明细（`\smiles` 剥壳 / `\_` 空白噪声丢弃），落 oxr-text-cleanup.json */
+  const cleanupSmiles: { page: number; type: string; bbox: number[]; content: string }[] = [];
+  const cleanupBlanks: { page: number; type: string; bbox: number[]; content: string }[] = [];
   const fontSamples: number[] = [];
 
   for (const [pageIdx, page] of pages.entries()) {
@@ -219,8 +398,11 @@ export async function convertOxrResponse(
     const k = scaleOf(w);
     const paraBlocks: OutBlock[] = [];
     const discarded: OutBlock[] = [];
+    const deduped = dedupeBlocks(page.blocks ?? []);
+    droppedTotal.push(...deduped.dropped.map((d) => ({ page: pageIdx, ...d })));
+    mergedBadgeTotal += deduped.mergedBadge;
 
-    for (const block of page.blocks ?? []) {
+    for (const block of deduped.blocks) {
       const bb = block.bbox;
       if (!Array.isArray(bb) || bb.length < 4) continue;
       const [bx0 = 0, by0 = 0, bx1 = 0, by1 = 0] = bb;
@@ -256,7 +438,21 @@ export async function convertOxrResponse(
         continue;
       }
 
-      const text = String(block.content ?? "");
+      const rawText = String(block.content ?? "");
+      let text = lower === "table" ? htmlTableToText(rawText) : rawText;
+      // B-55：OXR「化学结构」伪包装 `\smiles{...}` —— 原卷无此符号，剥壳保留内部公式。
+      if (lower === "chemical structure") {
+        const unwrapped = stripSmilesWrapper(text);
+        if (unwrapped !== text) {
+          cleanupSmiles.push({ page: pageIdx, type, bbox, content: text });
+          text = unwrapped;
+        }
+      }
+      // B-55：`blank` 块的纯 `\_` 噪声（原卷是分数线/横线）——整块丢弃并留痕。
+      if (lower === "blank" && isBlankNoise(text)) {
+        cleanupBlanks.push({ page: pageIdx, type, bbox, content: text });
+        continue;
+      }
       if (text.trim().length === 0) continue;
 
       // 拆行 + 反推字号（缺陷 B）。OXR 正文块**多数不带 \n**，不能靠数 \n 得行数。
@@ -305,6 +501,44 @@ export async function convertOxrResponse(
   const sorted = [...fontSamples].sort((a, b) => a - b);
   const pct = (p: number): number => Number((sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] ?? 0).toFixed(1));
 
+  if (cleanupSmiles.length > 0 || cleanupBlanks.length > 0) {
+    writeFileSync(
+      join(opts.outDir, "oxr-text-cleanup.json"),
+      JSON.stringify(
+        {
+          docId: opts.docId,
+          generatedAt: new Date().toISOString(),
+          note: "B-55：\\smiles 伪包装剥壳（保留内部公式）；blank 块纯 \\_\\_ 噪声整块丢弃（原卷为分数线/横线）",
+          smilesUnwrapped: cleanupSmiles,
+          blankDropped: cleanupBlanks,
+        },
+        null,
+        2,
+      ),
+    );
+    opts.onProgress?.(
+      `🧹 OXR 文本清洗：剥 \\smiles 包装 ${cleanupSmiles.length} 处 · 丢弃 \\_ 空白噪声 ${cleanupBlanks.length} 块（明细 oxr-text-cleanup.json）`,
+    );
+  }
+
+  if (droppedTotal.length > 0) {
+    writeFileSync(
+      join(opts.outDir, "oxr-dedupe.json"),
+      JSON.stringify(
+        {
+          docId: opts.docId,
+          generatedAt: new Date().toISOString(),
+          note: "bbox 重叠 + 文本前缀相似（≥0.85）的重复块合并；保留文本更长的块；短块徽标题号补回",
+          mergedBadge: mergedBadgeTotal,
+          dropped: droppedTotal,
+        },
+        null,
+        2,
+      ),
+    );
+    opts.onProgress?.(`🔁 OXR 去重：合并 ${droppedTotal.length} 个重叠重复块（明细 oxr-dedupe.json）`);
+  }
+
   return {
     layout: { pdf_info: pdfInfo },
     stats: {
@@ -314,6 +548,10 @@ export async function convertOxrResponse(
       imageBlocks,
       imageOk,
       imageFail,
+      dedupeDropped: droppedTotal.length,
+      dedupeMergedBadge: mergedBadgeTotal,
+      cleanupSmilesUnwrapped: cleanupSmiles.length,
+      cleanupBlankDropped: cleanupBlanks.length,
       fontSize: { p10: pct(0.1), p50: pct(0.5), p90: pct(0.9) },
     },
   };

@@ -16,12 +16,22 @@ import { basename, join } from "node:path";
 import type { OxrResponse } from "./oxr-convert.js";
 
 /**
- * 解析通道：默认免费档；设置 OXR_BASE_URL + OXR_API_KEY 即走 SoMark 正式版。
- * 正式版 schema 与免费版不同（小写类型/更细粒度），转换层已兼容。
+ * 解析通道：**只允许 SoMark 正式版**（2026-12-07 用户定案）。
+ *
+ * 为什么删掉免费档默认值：旧代码在没配 `OXR_BASE_URL` 时**静默降级**到免费档
+ * （`free-oxr.somark.cn`，key 不校验），而免费档与正式版的响应形态、块类型都不同
+ * （实测同一批书：免费档只有 Title/Text/Table/Formula/Picture/Caption，正式版另有
+ * blank/choice/header/footer 等）。静默换通道正是项目红线「不静默失败」禁止的形态，
+ * 且会让「这本书为什么切得差」无法归因。
+ *
+ * ⇒ 现要求显式配置；缺配置就在调用时**响亮失败**，不回退。
  */
-const BASE_URL = (process.env.OXR_BASE_URL ?? "https://free-oxr.somark.cn/api/v1").replace(/\/$/, "");
-const API_KEY = process.env.OXR_API_KEY ?? "dummy";
-const FORMAL = !BASE_URL.includes("free-oxr");
+const BASE_URL_RAW = (process.env.OXR_BASE_URL ?? "").trim();
+const API_KEY = (process.env.OXR_API_KEY ?? "").trim();
+/** 未配置，或配置指向免费档，一律视为不可用 */
+const FREE_CHANNEL = BASE_URL_RAW === "" || BASE_URL_RAW.includes("free-oxr");
+const BASE_URL = BASE_URL_RAW.replace(/\/$/, "");
+const FORMAL = !FREE_CHANNEL;
 const ENDPOINT = `${BASE_URL}/parse/sync`;
 /** 免费档硬限制；正式版单文件上限 200MB、无 20 页限制 */
 const MAX_BYTES = FORMAL ? 200 * 1024 * 1024 : 10 * 1024 * 1024;
@@ -98,7 +108,25 @@ async function parseOne(pdfPath: string, retries: number): Promise<Page[]> {
  * 解析 PDF（自动分片），返回合并后的 OXR 响应。
  * 合并后 `page_num` 为**全局页序**（从 1 开始），与输入 PDF 页序一致。
  */
+/**
+ * 通道守卫：没有正式版配置就**失败**，绝不静默回退免费档。
+ * 导出为纯函数便于测试（不需要真发请求）。
+ */
+export function assertPaidChannel(): void {
+  if (FREE_CHANNEL) {
+    throw new Error(
+      "拒绝使用免费 OXR 通道（项目规定：解析一律走 SoMark 正式版）。\n" +
+        "请设置 OXR_BASE_URL（正式版地址）与 OXR_API_KEY 后重试。\n" +
+        "免费档与正式版响应形态不同，静默降级会让切分结果无法归因。",
+    );
+  }
+  if (API_KEY === "") {
+    throw new Error("已配置 OXR_BASE_URL 但缺少 OXR_API_KEY（正式版必须带 key）。");
+  }
+}
+
 export async function parsePdfWithOxr(pdfPath: string, opts: ParseOptions = {}): Promise<OxrResponse> {
+  assertPaidChannel();
   const log = opts.onProgress ?? (() => {});
   const retries = opts.retries ?? 2;
   const total = pdfPageCount(pdfPath);

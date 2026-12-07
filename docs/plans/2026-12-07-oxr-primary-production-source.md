@@ -2,6 +2,10 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> ⚠️ **正文已被 v4 取代（2026-12-07 17:55）**：以下 T01–T13 的任务描述写于 v3（基准 `cfbce09`、
+> 目录 `profiles/oxr-early-v1`），**基准与文件清单已失效**。现行口径见文末「## v4 修订」与
+> [SPEC v4](../specs/2026-12-07-oxr-primary-production-source-design.md)。
+
 **Goal:** 把 `cfbce09` 的早期 OXR 生产与排版闭包版本化打包进 main，使 OXR 成为默认主力源，同时保留 main 当前 MinerU 链路为显式替换源。
 
 **Architecture:** 新增 `profiles/oxr-early-v1/` 冻结早期 OXR 转换、引擎、导出和渲染行为；main `daily` 只负责源路由，`stages/reconstruct.js` 的唯一公共入口 `renderPaper` 按 snapshot profile 分派。MinerU 当前代码路径不变。
@@ -385,3 +389,43 @@ T01 → T02 → T03 → T04 → T05 → T06 → T07 → T08 → T09 → T10 → 
 - 任一黄金/回归测试失败先修当前 Task，不带病进入下一项。
 - T11 失败或未覆盖时，T12 不得执行，不得宣称默认源生产可用。
 - 本计划不授权部署、超量解析、删除或覆盖用户运行时数据。
+
+
+---
+
+## v4 修订（2026-12-07 17:55）—— 基准改 `c4ea984`
+
+**变更原因**：v3 基准 `cfbce09` 早于徽标题号/栏目头识别 8 小时，教材基础练系列 0/24 题（见 SPEC v4 §1–§2）。
+用户定案：钉 **`c4ea984`**（NoMinerU 分支行框接入前最后一版），**只排除行框**，其余能力保留。
+
+### 逐任务处置
+
+| 任务 | 处置 | 现行做法 |
+|---|---|---|
+| T01 | 已完成（改） | 工作树基线换 `c4ea984`；主工作区 WIP 保留 |
+| T02 | 已完成（重写） | 包骨架 `profiles/oxr-nomineru-v1/`（25 文件）；边界测试改**内容级**零行框断言 |
+| T03 | 已完成（重写） | `scripts/oxr-convert.ts` 取自 `c4ea984`，仅改 import 到包内 `render/` |
+| T04 | 已完成（重写） | `src/` 13 文件（含 `fuse.ts`、`mineru/`）全部取自 `c4ea984` |
+| T05 | 已完成（重写） | `scripts/export-stages.ts` + `lib/block-indexes-rebuild`；内联标题守卫纯函数；写 `PROFILE_ID` 与逐页 `profile` |
+| T06 | **已完成** | `render/` 8 文件 + `renderPaper` 分派（短路在参数解构之前）；`Page.profile` 进 typedef |
+| T07 | 待办 | `daily`/`batch` 路由；旧快照默认 `mineru-current` |
+| T08 | 部分完成 | 黄金：`engine-golden`（数据依赖，缺文件 skip）+ 保真/边界/分派（自包含） |
+| T09 | 待办 | MinerU 回归 |
+| T10 | 待办 | 三组截图 A/B |
+| T11 | 待办 | 真实探针（书单建议改《万有引力》《磁场》） |
+| T12 | 待办（闸门） | 默认源切换；**B-92 未决前不得执行** |
+| T13 | 待办 | 决策/台账/交接/合回 |
+| **T14（新增）** | **已完成** | `npm test` 覆盖 `tests/profiles/**/*.test.ts`（实测 12 例接门） |
+| **T15（新增）** | **已完成** | 类型策略：冻结 render 加 `// @ts-nocheck`；`fidelity.test.ts` 用 sha256 清单锁闭包 |
+
+### 新增/重写的测试（自包含，不依赖 `data/`）
+
+- `package-boundary.test.ts`：目录/入口存在 + **内容级**零行框引用 + 无行框生成器 + `PROFILE_ID` 与分派同源；
+- `render-dispatch.test.ts`：分派存在且早于参数解构、唯一公共入口、`final/`/`stages/` 不自建 renderPaper；
+- `fidelity.test.ts`：25 个冻结文件的 sha256 清单（受控差异显式列出并要求文件头说明）；
+- `engine-golden.test.ts`：数据依赖黄金（30/83/34 题 + 两道找回题的题干关键词），缺 `data/` 时 **显式 skip**。
+
+### 当前状态
+
+`typecheck` 0 错 · `typecheck:viewer` 0 错 · `npm test` 659 例 658 过 1 失败（该例为本会话沙箱
+`safe-delete` 拒绝删除导致，非产品缺陷）· profile 测试 12/12。

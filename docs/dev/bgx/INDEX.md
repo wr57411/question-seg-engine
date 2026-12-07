@@ -1,8 +1,32 @@
 # BGX 开发治理资料索引
 
-- 更新时间：2026-12-07T16:31:15+08:00
+- 更新时间：2026-12-07T17:55:00+08:00
 - 技能版本：bgx 2.2.0
 - 项目：question-seg-engine（主入口仍是 [`docs/HANDOFF.md`](../../HANDOFF.md)，本索引只是 bgx 产物的从属导航）
+
+## 基准改钉与 T06 收口（2026-12-07 17:55）—— v4
+
+- 状态：**已实施，未提交**（等用户终端跑全绿 `check`）。交接正文 [`docs/HANDOFF.md` §0.12](../../HANDOFF.md)。
+- 结论：用户定案基准 `c4ea984`（NoMinerU 行框前最后一版）；目录 `profiles/oxr-nomineru-v1`（25 文件）；
+  只排除行框（删 `oxr-title-guard` 生成侧，内联其纯文本部分）。
+- 门禁：`typecheck` 0 · `typecheck:viewer` 0 · `npm test` 659/658（1 例沙箱 `safe-delete` 假红）· profile 测试 12/12。
+- 规格：[SPEC v4](../../specs/2026-12-07-oxr-primary-production-source-design.md)；任务：[PLAN v4 修订](../../plans/2026-12-07-oxr-primary-production-source.md)。
+- 剩余：T07/T09–T13；B-92 闸门（未切默认源）；答案册 4 题未核。
+
+## 接管复核（2026-12-07 17:03）—— 门禁可信度与迁移半接线
+
+- 状态：**复核完成（只读），整改待用户选择**；未改代码/配置/规则/产物。
+- 核心结论：`check` 停在 `typecheck:viewer`（146 错，全在 `profiles/oxr-early-v1/render/*.js`，该 6 文件与 `cfbce09` 逐字节相同）；
+  T06 只有 import 无 `profile` 分派；`tests/profiles/**` 不在 `npm test`（黄金测试空转）；B-90 证据链已断、不可复现；B-88 两红仍在。
+- 实跑基线：typecheck 0 错 ｜ typecheck:viewer 146 错 ｜ test 647 例（1 例沙箱假红）｜ render 7/7 ｜ numbering 0 ｜
+  numbering:cross 1 未登记 ｜ anchor 0 ｜ suspicious 5 未登记。
+- [REPORT-20261207-02 接管复核与门禁可信度](reports/20261207T170347+0800-REPORT-接管复核与门禁可信度.md)
+- [PLAN-20261207-02 接管整改候选](plans/20261207T170347+0800-PLAN-接管整改候选.md)
+- 交接正文在主入口 [`docs/HANDOFF.md` §0.11](../../HANDOFF.md)。
+- **17:20 追加实测（§0.11.1）**：B-90 已查清——`cfbce09` 只认 `1.` 题号，教材基础练的徽标题号/栏目头是当晚
+  `473755a`(20:23)+`267cbb9`(21:01) 才加的（+45/−2 行）。四版本题数：磁场 0/34/34/34、万有引力 24/28/28/28。
+  10-29 那批提交未改变这四本书的题数。**遗留决策 B-92（pin 待拍板，拍板前不得执行 T12）**。
+- 下一步：选择 A（收口 T06 + 门回绿 + 提交，推荐先做）/ 或先拍板 B-92（基准 pin）/ C（清 B-88）/ D（全部）。
 
 ## 本次体检（2026-12-07 14:40）—— BGX 接手项目
 
@@ -18,6 +42,13 @@
 - 状态：**自动化尾项完成并已提交**；iPad 真机验收待用户，质量门仅剩 B-88 两处既存红。交接正文在主入口 [`docs/HANDOFF.md` §0.7.1](../../HANDOFF.md)。
 - 完成：最终代码全量测试 **641/641**；读库保护新增坏 JSON / 权限 000 两例（RED→GREEN）；浏览器复验修复优先级改后旧行 `scrollIntoView` 无效；首次打开与窄屏/旋转夹取通过。
 - 证据：`tmp/bgx-20261207T143938+0800/final-gates.log`、`store-guard-{red,green}.log`、`final-tail-check-{red,green}.log`、`feedback-tail-ipad-{portrait,landscape}.png`。
+
+## 当前交接（2026-12-07 · cfbce09 + B-90）
+
+- 状态：`cfbce09` 已确认是 10-28 大批量 OXR 生成前夜基准；主分支 4173 可打开正确预览。T06 渲染接线未提交且 `typecheck:viewer` 红。
+- 未解：B-90 万有引力用 `cfbce09` 只切 2 题；该书属 10-29 第二批，需定位后续正确提交或确认其它缺陷。
+- 交接正文：[`docs/HANDOFF.md` §0.10](../../HANDOFF.md)；台账：B-89（DOING）、B-90（TODO）。
+- 下一位先处理 T06 类型红或回退未提交接线，再按 B-90 时间线定位第二批版本。
 
 ## OXR 早期生产源成套迁移规划（2026-12-07 · v3）
 

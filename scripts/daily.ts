@@ -84,7 +84,7 @@ if (!input) {
       "  --kind <quiz|answer>  默认按文件名是否含「答案」判断",
       "  --no-ocr          跳过整页 OCR 补行",
       "  --force-parse     强制重新调用 MinerU 解析（默认幂等）",
-      "  --parser <name>   解析引擎：mineru（默认）| oxr（免费档，超 20 页/10MB 自动分片）",
+      "  --parser <name>   解析引擎：mineru（默认）| oxr（SoMark 正式版，需 OXR_BASE_URL + OXR_API_KEY）",
       "  --reuse-oxr       复用已有 oxr-response.json 重新转换（不调 OXR API；代码修复后重生成用）",
     ].join("\n"),
   );
@@ -402,7 +402,7 @@ async function main(): Promise<void> {
         console.log("\n[1/4] OXR 复用缓存响应（--reuse-oxr，不调 API）…");
         resp = JSON.parse(readFileSync(cachedOxr, "utf8"));
       } else {
-        console.log("\n[1/4] OXR 解析（免费档；超 20 页或 10MB 自动分片）…");
+        console.log("\n[1/4] OXR 解析（SoMark 正式版；需 OXR_BASE_URL + OXR_API_KEY，缺配置直接报错）…");
         resp = await parsePdfWithOxr(abs, { onProgress: (m) => console.log(`  ${m}`) });
         // 原始响应落盘：① 便于事后复现/复核 ② inferSource 靠它判定 parser="oxr"
         writeFileSync(cachedOxr, JSON.stringify(resp));

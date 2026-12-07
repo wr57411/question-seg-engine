@@ -5053,3 +5053,26 @@ B-36 语义体系立项 / 4070 字符级几何产线就绪 / 用户授权 49 页
 **验证**：新增 6 例测试（逐卷取值、未建档、数量阈值、百分比不参与、结构校验、`--baseline` 缺条目 exit 2）；
 `npm run audit:render:baseline` 7/7 通过；临时把《直线运动》基线降到 0 后审计 EXIT=1，恢复后再次 7/7。
 复核后补严：数量与容忍只接受安全整数，拒绝 `1e100` 等会漂移/失控的值。
+
+## 127. OXR 解析一律走 SoMark 正式版，禁止免费档（2026-12-07 · 用户定案）
+
+**背景**：`scripts/oxr-client.ts` 原默认 `OXR_BASE_URL = https://free-oxr.somark.cn/api/v1`（免费档、key 不校验），
+只有显式配 `OXR_BASE_URL` + `OXR_API_KEY` 才走正式版。实测同一批书两种通道产出的**响应形态不同**：
+
+| 书 | 响应顶层 | 块类型集合 | 通道 |
+|---|---|---|---|
+| 教材基础练 磁场-OXR | `{pages}` | Title/Text/Table/Formula/Picture/Caption | **免费档** |
+| 物理_教材基础练万有引力-OXR | `{pages}` | text/title/blank/choice/figure/header/footer/table/figure_caption | 富形态（正式/新版） |
+| 23必刷题 2相互作用-OXR | `{code,message,data.result.outputs.json}` | Caption/Picture/Text/Title | 正式版 |
+
+**问题**：未配置时**静默换通道**——违反「不静默失败」红线，且使「这本书为什么切得差」无法归因。
+
+**定案**：
+1. 解析一律走 SoMark 正式版；`OXR_BASE_URL` 与 `OXR_API_KEY` 必须显式配置。
+   正式版地址（用户 2026-12-07 提供）：`https://somark.cn/api/v1`。
+2. 缺配置或在 `BASE_URL` 里出现 `free-oxr` ⇒ `assertPaidChannel()` **响亮失败**，不回退、不降级。
+3. 新增 `tests/oxr-paid-only.test.ts`：断言守卫抛错 + 主链与 profile 两处源码都不得残留免费档默认值。
+4. 存量产物按新规视为**待重解析**：已知 `教材基础练 磁场-OXR`、`物理_教材基础练万有引力-OXR`
+   来自免费档（台账 B-95）。
+
+**跨领域依据**：与 `§71` 同一条思路——「静默换通道」和「静默丢弃内容」一样，都是让缺陷隐身。

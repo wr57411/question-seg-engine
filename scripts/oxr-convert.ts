@@ -281,6 +281,23 @@ function htmlTableToText(content: string): string {
     .trim();
 }
 
+/**
+ * 剥离正文里的图片地址与 markdown 图片语法。
+ *
+ * 背景（B-96，2026-12-07 实测）：**正式版** OXR 会把图片 URL 直接写进块 `content`
+ * （《磁场》响应 43 处 `*.aliyuncs.com/...`，免费版 0 处），导出后题干里出现
+ * `https://tec-test-cn.shanghai.aliyuncs.com/...` 乱码。图片本体是独立 Picture 块，
+ * 正文里的 URL 只是噪声 ⇒ 只删 URL 令牌，**不删周围文字**（红线：不丢内容）。
+ */
+export function stripImageUrls(content: string): string {
+  return content
+    .replace(/!\[[^\]]*\]\(\s*https?:\/\/[^)]*\)/g, " ")
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/[ \t]+$/gm, "")
+    .trim();
+}
+
 /** 从 markdown 图片语法或裸 URL 里剥出纯 URL */
 function pickImageUrl(block: OxrBlock): string | null {
   if (block.img_url) return block.img_url;
@@ -385,7 +402,8 @@ export async function convertOxrResponse(
         continue;
       }
 
-      const rawText = String(block.content ?? "");
+      // 先剥 URL 噪声，再做表格扁平化（正式版会把图片地址写进正文，见 B-96）
+      const rawText = stripImageUrls(String(block.content ?? ""));
       const text = lower === "table" ? htmlTableToText(rawText) : rawText;
       if (text.trim().length === 0) continue;
 

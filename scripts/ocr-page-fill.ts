@@ -34,7 +34,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { emWidthOf } from "../stages/font-metrics.js";
-import { cleanOcrLines, medianLineHeightPt, OcrMcp, readToken } from "./ocr-lib.js";
+import { cleanOcrLines, medianLineHeightPt } from "./ocr-lib.js";
+import { parseDocParsingJsonl, runJob } from "./paddle-client.js";
 
 const DOC = process.argv[2] ?? "23必刷题 2相互作用";
 const pagesArgIdx = process.argv.indexOf("--pages");
@@ -183,8 +184,44 @@ if (PAGES && existsSync(PAGE_JSON)) {
 }
 const keep = prev.filter((x) => !PAGES?.has(x.page + 1));
 
-const mcp = new OcrMcp(readToken());
-await mcp.init();
+/**
+ * 整页 OCR 通道：**作业 API + PaddleOCR-VL-1.6，只取 markdown，不用行级框**
+ * （2026-12-07 用户定案）。
+ *
+ * 为什么不走 MCP：MCP 通道逐页 42–90s（整册 7–15 分钟），作业接口整册一次 72s、
+ * 命中服务端字节去重后 2.4s，且两者拿到的都是纯文本 markdown，切分结论一致
+ * （实测《磁场》同一册：MCP 62/3827 通过 vs API 61/3827）。
+ *
+ * 为什么不引入 PP-StructureV3 行框：不同模型行框互不一致，混进补行只会添乱（B-92 / N-11）。
+ * 也**不设 MCP 回退**：API 不可用时直接抛错并说明原因，绝不静默换通道。
+ */
+let jobFetched = false;
+async function fetchAllPageTexts(): Promise<void> {
+  if (jobFetched) return;
+  jobFetched = true;
+  console.log("整页 OCR：作业 API（PaddleOCR-VL-1.6，只取 markdown）…");
+  let pages;
+  try {
+    const job = await runJob({
+      model: "PaddleOCR-VL-1.6",
+      filePath: PDF,
+      onProgress: (m: string) => console.log(m),
+    });
+    pages = parseDocParsingJsonl(job.jsonl);
+  } catch (e) {
+    throw new Error(
+      "整页 OCR 不可用：作业 API 调用失败 —— " + String(e).slice(0, 300) + "\n" +
+        "  请检查 PADDLEOCR_MCP_AISTUDIO_ACCESS_TOKEN / 网络 / 额度。\n" +
+        "  本步骤**不回退 MCP 通道**（2026-12-07 用户定案）：要么修好 API，要么显式接受「整页补行不跑」。",
+    );
+  }
+  mkdirSync(PAGE_DIR, { recursive: true });
+  for (const pg of pages) {
+    const stem = `p${String(pg.page + 1).padStart(2, "0")}`;
+    writeFileSync(join(PAGE_DIR, `${stem}.txt`), pg.markdown ?? "");
+  }
+  console.log(`整页 OCR 完成：${pages.length} 页（markdown 已落 ocr-page/pNN.txt）`);
+}
 
 const outPages: { page: number; fullText: string; items: OcrFillItem[] }[] = [...keep];
 let totalHoles = 0;
@@ -234,11 +271,8 @@ for (const p of snap.pages) {
         continue;
       }
       const t0 = Date.now();
-      try {
-        raw = await mcp.ocr(readFileSync(pngPath).toString("base64"));
-      } catch (e) {
-        console.log(`p${pno} 整页 OCR 异常（第${attempt}轮）: ${String(e).slice(0, 80)}`);
-      }
+      await fetchAllPageTexts(); // 首次调用时整本跑一次作业；失败会直接抛错
+      raw = existsSync(txtPath) ? readFileSync(txtPath, "utf8") : "";
       console.log(
         `p${pno} 整页 OCR ${((Date.now() - t0) / 1000).toFixed(1)}s ${dpi}dpi → ${raw.length} 字` +
           (raw.trim() ? "" : "（空，重试…）"),
@@ -552,7 +586,6 @@ for (const p of snap.pages) {
   outPages.push({ page: p.index, fullText, items });
   totalAccepted += acc;
 }
-mcp.close();
 
 outPages.sort((a, b) => a.page - b.page);
 writeFileSync(

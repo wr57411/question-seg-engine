@@ -36,6 +36,12 @@ export type ParsedBlock =
       /** 块内最大字号，用于大题标题/题号的启发判定 */
       maxFontSize: number;
       /**
+       * **上游表格 HTML**（`<table><tr><td rowspan colspan>…</table>`），只出现在
+       * `kind:"table"` 的块上。来源是上游 `spans[].html`，展示层据此画真网格
+       * （`DECISIONS §76`）——「按原坐标重建纸面」的同一条原则，不是从空白推断列宽。
+       */
+      html?: string;
+      /**
        * 该块是**从 OCR 候选补进来的**（不是 MinerU 的输出）。
        * 目前只用于「题号行」：MinerU 会整行漏识别，而 OCR 已读对（见 export-stages 的
        * `injectOcrQuestionLines`）。展示层以**候选**样式呈现，绝不当作引擎原文（G1）。
@@ -47,6 +53,8 @@ export type ParsedBlock =
        * 见 docs/oxr-evaluation.md §4.9。修正清单进仓库、可审计、可撤销。
        */
       fromCorrection?: boolean;
+      /** 该块文本来自两源融合（MinerU 几何 + OXR 文本）；展示/审计必须可见（G1） */
+      fromFusion?: boolean;
     }
   | {
       kind: "image";
@@ -58,6 +66,8 @@ export type ParsedBlock =
       bbox: BBox;
       /** LaTeX 表达式（不含 $ 包裹） */
       latex: string;
+      /** 该公式文本来自两源融合（MinerU 几何 + OXR 文本） */
+      fromFusion?: boolean;
     };
 
 export interface PageInfo {
@@ -67,10 +77,50 @@ export interface PageInfo {
   blocks: ParsedBlock[];
 }
 
+/**
+ * 跨页泄漏行记录（B-47）：MinerU `para_blocks` 里混进了**属于下一页**的行
+ * （行坐标是下一页页顶的，物理上压在上一页页眉/正文上 ⇒ 成品页叠印）。
+ *
+ * 判据（全部 AND，见 `src/normalize.ts` 的 `isCrossPageLeakText`）：
+ * 本页 `preproc_blocks` 无此行 + 下一页 `preproc_blocks` 有此行 + 全书 para 页频 < 3
+ * + 归一化长度 ≥ 4。命中即从**本页**滤除并迁回真页（`action:"moved"`），
+ * 真页已有近似副本时丢弃（`action:"dropped"`）——**内容不丢**（红线 G1）。
+ *
+ * 每条记录带页 index + bbox + text + 命中判据，供逐条回原卷核对。
+ */
+export interface CrossPageLeakRecord {
+  /** 被滤除时所在的页 index（0 基，`page_idx` 原值） */
+  fromPageIndex: number;
+  /** 迁回的目标页 index（= fromPageIndex + 1）；无目标时 = fromPageIndex */
+  toPageIndex: number;
+  bbox: BBox;
+  text: string;
+  /** moved=迁回真页；dropped=真页已有近似副本；kept=无真页可迁，留在本页 */
+  action: "moved" | "dropped" | "kept";
+  /** 命中判据快照（可核对，不写死结论） */
+  criteria: {
+    normLen: number;
+    inCurrentPreproc: boolean;
+    inNextPreproc: boolean;
+    bookParaFreq: number;
+  };
+}
+
 /** 规范化后的解析文档（上游即 MinerU Zip 中的 content_list.json） */
 export interface ParsedDocument {
   docId: string;
   pages: PageInfo[];
+  /**
+   * 被丢弃的**纯符号噪声行**计数（如把插图里的「× × ×」网格认成文字行）。
+   * 丢弃的是无词汇信息的符号串，但**必须可见**（红线「不静默」）——
+   * 由 `index.ts` 的摘要与 `daily` 体检打印；`layout.json` 原件不动，可复核。
+   */
+  droppedNoiseLines?: number;
+  /**
+   * 跨页泄漏行记录（B-47）。空/缺省 = 本页骨架无跨页泄漏（OXR 无 `preproc_blocks`
+   * ⇒ 整体跳过，逐字节不变）。非空 = 有行被滤除并迁回真页，逐条可核对。
+   */
+  crossPageLeaks?: CrossPageLeakRecord[];
 }
 
 /** 带文档内原始序号与页码的块，供决策层回溯 source.blockIndexes / ReviewNote */
@@ -121,6 +171,14 @@ export interface Question {
   stem: string;
   options: Option[];
   images: ImageRef[];
+  /**
+   * 本题目区域内出现的**表格**（`kind:"table"` 块归属而来，`DECISIONS §76`）。
+   *
+   * 为什么单独存而不是并进 `stem`：表格是**结构**，压平进 stem 就只剩一串文字，
+   * 列边界全丢（实验数据表尤其致命 —— 判分要取「第 3 次的 F 是多少」）。
+   * 这里保留上游 HTML，`stem` 一个字不改 ⇒ 切题结果与改动前逐字节一致。
+   */
+  tables?: { html: string; bbox: BBox; pageIndex: number }[];
   /** 来自参考答案区、按题号对号入座的答案 */
   answer?: string;
   /** 解析：本骨架不拆，预留字段由 LLM/人工补齐 */
@@ -128,9 +186,12 @@ export interface Question {
   source: {
     file: string;
     pageIndex: number;
-    /** 参与构成本题的块序号。语义：跨页全局序号（segmentWithRules 展平阅读流后
-     * 的连续编号，跨题页累进）——不是页内序号；映射回页内块需按阅读顺序重建，
-     * 见 scripts/export-stages.ts 的 buildStageSnapshot。 */
+    /** 参与构成本题的块序号。语义：跨页全局序号——**最终快照帧**（data/out/<docId>/stages.json
+     * 的 pages[].order 阅读序拍平，含 table-v3 插入块，跨题页累进）——不是页内序号。
+     * 导出期由 B-66 文本反查重建（scripts/lib/block-indexes-rebuild.ts）保证与 stages.json
+     * 同帧；反查不中的题保留引擎帧原值（stages.json 的 blockIndexesRebuild.keptIds 可查）。
+     * ⚠️ 2026-11-22 之前的旧快照是引擎帧（注入后 doc、不含 table 插入块），按 stages 帧
+     * 消费会系统性错位（B-66）；映射回页内块见 scripts/export-stages.ts 的 buildStageSnapshot。 */
     blockIndexes: number[];
   };
   confidence: number;
@@ -161,9 +222,43 @@ export interface SegmentationStats {
   columnsPerPage: number[];
 }
 
+/**
+ * **教辅栏目板块条目**（`DECISIONS §78`）：`教材实验 10 长度的测量…` / `教材知识萃取 …` /
+ * `教材素材变式 …` 这类栏目下的内容归属。
+ *
+ * 为什么单独一个结构、不塞进 `Question`：
+ * 1) 板块**没有题号**。`audit-numbering` 的 N1（纯数字）与 N6（1–99）**不可豁免**，
+ *    编一个号进去必然判红，还会污染 `(章, 节, 题号)` 唯一键与 `bank` 配对；
+ * 2) 板块是**结构容器**，一个板块内可能既有真题、也有知识条目 —— 它不抢题目的所有权。
+ *
+ * 块被题目认领时**同时**属于板块（双重引用）：板块只增加「这一段属于哪个栏目」的信息，
+ * 不改变任何切题判定。
+ */
+export interface Band {
+  /** 条目唯一键：`<docId>:p<pageIndex>:b<page 内序号>` */
+  id: string;
+  /** 同一板块跨页时共享的键：`<docId>:band<自增>` —— 用来把跨页的多条拼回一个板块 */
+  bandKey: string;
+  /** 板块头原文（含栏目标题，如 `教材实验 10 长度的测量及其测量工具的选取`） */
+  title: string;
+  /** 本条目所属页（0 基） */
+  pageIndex: number;
+  /**
+   * 归属本板块的块索引（**该页内的下标**，与 `stages.json` 的 `pages[].blocks` 直接对齐）。
+   * 引擎内部用的是全局块序，`buildBands()` 落库前已换算成页内下标。
+   */
+  blockIndexes: number[];
+  /** 本条目覆盖的文字（拼接，供检索/预览；不含图片） */
+  text: string;
+  /** 板块内容不保证被切成了正确题目 ⇒ 一律待人确认，不静默算「已通过」 */
+  status: "needs_review";
+}
+
 export interface SegmentationResult {
   docId: string;
   questions: Question[];
+  /** 教辅栏目板块条目（见 `Band`）；没有栏目头的册为空数组 */
+  bands: Band[];
   reviews: ReviewNote[];
   stats: SegmentationStats;
   /** 答案区原始条目（供调试/演进） */

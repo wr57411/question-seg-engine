@@ -1,0 +1,24 @@
+{
+  "profile": "oxr-nomineru-v1",
+  "files": {
+    "render/font-metrics.js": "ee94fd727cbeb60b18fc74bae5a9a25d88c9da0fe37c583fd1af86e0b5260d0b",
+    "scripts/export-stages.ts": "71fa120bec03e467b13386a89e99f071b26d6453cae9172f0c231581daccb6e6",
+    "scripts/lib/block-indexes-rebuild.ts": "bb27e5f3a20594dae8cd97878edb9be447c9a2f006e5e8bbebfbef8595e0906c",
+    "scripts/oxr-adapter.ts": "a40b8a0264970b4abb6a7250d14ed70fcc83aa8c64a58a8a136f06a61bf17aa7",
+    "scripts/oxr-client.ts": "893178c82929a956c005ee15b9d6687114caeb27c6ce21b4d9db7163a57c8b10",
+    "scripts/oxr-convert.ts": "b661f62387d2ff1ef6a4cb9da6785347c028ea886e3e6b4d3444cab1614ec8b3",
+    "src/corrections.ts": "639cff667a2736ec23f3525123da3e0264e19979f7f7d2fa484eacda60f7ba9a",
+    "src/formula.ts": "75b5bb7935cc86dba1206e0176a70baae51996b505ae4a93962ca2056b3ee54e",
+    "src/fuse.ts": "2ddfaa5802146c295883938dabc2484d420cc7588a1dacbd5c4e733da6f121c3",
+    "src/index.ts": "857f4ca94f9a5ebb2da5d2f39e2b9d94790146d5bca93650770a53a53f7916ed",
+    "src/layout.ts": "cf92b8f683724f698bd9ecb4635ab64db04c7cc910fb37b1e825ddb880957bdf",
+    "src/mineru/client.ts": "e8bb1a11d6bd3e773ca99b8d4fa45bd5bc1027a295af00a61d31fb9f2105b126",
+    "src/mineru/unpack.ts": "d8551092e4a500c22154fd43807023e5072924d8177363f789d573b5009fd613",
+    "src/normalize.ts": "9e4d8bbb0b9d0f3748abddb880a448977585b8005f33bff51646d597ff448a8b",
+    "src/patterns.ts": "371d0163e586328bac08b125a85a96fdd299515e8e0db523d547f4e58359f3d0",
+    "src/rule-engine.ts": "e82280642c514f3684ad95e71812d48d284b5be88ab70382274ba40f65bce654",
+    "src/strategy.ts": "936a5f4426470b2c3db8601e411bfc60004d7931c9dc0acdc6bca56f8939ec1b",
+    "src/types.ts": "410a2f126d6121f72cd72f45b58d6212c278f9af3d11811d774ffeae39b38a13",
+    "src/validation.ts": "44217f911e38f8c4655ee48ba7b132f17d78040bf6b887dcac6d2fc6da76d89f"
+  }
+}
