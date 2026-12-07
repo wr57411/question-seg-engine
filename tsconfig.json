@@ -15,7 +15,7 @@
     "types": ["node"]
   },
   "include": [
-    "src",
+    "profiles/oxr-early-v1/src",
     "tests",
     "scripts",
     "stages/tag-layout.js",
