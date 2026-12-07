@@ -1,6 +1,6 @@
 # BGX 开发治理资料索引
 
-- 更新时间：2026-12-07T15:47:00+08:00
+- 更新时间：2026-12-07T16:31:15+08:00
 - 技能版本：bgx 2.2.0
 - 项目：question-seg-engine（主入口仍是 [`docs/HANDOFF.md`](../../HANDOFF.md)，本索引只是 bgx 产物的从属导航）
 
@@ -19,14 +19,15 @@
 - 完成：最终代码全量测试 **641/641**；读库保护新增坏 JSON / 权限 000 两例（RED→GREEN）；浏览器复验修复优先级改后旧行 `scrollIntoView` 无效；首次打开与窄屏/旋转夹取通过。
 - 证据：`tmp/bgx-20261207T143938+0800/final-gates.log`、`store-guard-{red,green}.log`、`final-tail-check-{red,green}.log`、`feedback-tail-ipad-{portrait,landscape}.png`。
 
-## OXR 早期生产源成套迁移规划（2026-12-07 · v2）
+## OXR 早期生产源成套迁移规划（2026-12-07 · v3）
 
-- 状态：**v2 设计已确认，13 个原子 Task 已生成，待实施**；当前未迁移 v2 业务代码。
-- 基准：`c22559b` 早期 OXR 完整方案，只叠加 `bf72177` 纸宽修复；不采用 NoMinerU 后期 M1–M7/V3。
-- 设计：[OXR 早期生产源成套迁移设计 v2](../../specs/2026-12-07-oxr-primary-production-source-design.md)
-- 计划：[OXR 早期生产源成套迁移 Implementation Plan v2](../../plans/2026-12-07-oxr-primary-production-source.md)
-- WIP 恢复点：`7cd858d` / `0420776` / `9a74026` / `7434334` / `1e15057` / `a06f2ff` / `9e55aa6`（本地提交，未 push）。
-- 旧分支 `feat/oxr-primary-production` 的 `f2c27ce`/`5fc31b9` 不合入 v2。
+- 状态：**v3 基准已确认，13 个原子 Task 已生成，待实施**；当前未迁移 v3 业务代码。
+- 基准：`cfbce09`（2026-10-28 大批量 OXR 生成前夜），不叠加 `bf72177` 或 NoMinerU 后期 M1–M7/V3。
+- 证据：用《运动和力》《动量守恒》缓存产物重放，题目/块/墨迹零差异；正确预览为 `23必刷题 3 运动和力的关系-cfbce09预览`（15 页/907 块/62 题，正常单栏）。
+- 设计：[OXR 早期生产源成套迁移设计 v3](../../specs/2026-12-07-oxr-primary-production-source-design.md)
+- 计划：[OXR 早期生产源成套迁移 Implementation Plan v3](../../plans/2026-12-07-oxr-primary-production-source.md)
+- WIP 恢复点：`7cd858d` / `0420776` / `9a74026` / `7434334` / `1e15057` / `a06f2ff` / `9e55aa6` / `1eba5b9`（本地提交，未 push）。
+- 旧分支 `feat/oxr-primary-production` 的 `f2c27ce`/`5fc31b9` 不合入 v3；万有引力 `cfbce09` 预览仅 2 题，属第二批负例。
 - 下一项：T01 新建 `feat/oxr-early-primary` 干净工作树；提前授权已覆盖本地开发、两本书最多 6 次上游请求、验收后合回并推送 main。
 
 ## B-39 收口（2026-12-07）—— 墨迹基线逐卷标定
