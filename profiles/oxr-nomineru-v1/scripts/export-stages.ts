@@ -1596,6 +1596,11 @@ export function applyTitleGuard(
 function main(): void {
   const docId = process.argv[2];
   const layoutPath = process.argv[3];
+  /** T07：引擎标记（profile 包内固定为 oxr），透传自 daily。 */
+  const engineArg = (() => {
+    const i = process.argv.indexOf("--engine");
+    return i >= 0 ? process.argv[i + 1] ?? null : null;
+  })();
   // M5-B（no-MinerU）：拆掉 MinerU 默认输入（旧缺省 = data/smoke/unpacked/layout.json）。
   // 导出器源无关：喂哪份 layout 产哪份骨架，必须由调用方显式传参（daily/ocr-fill/fuse-doc 均显式传）；
   // 缺参 ⇒ 用法报错退出 2，绝不静默回退任何默认源（红线：不静默失败；拿默认源冒充本书=内容事故）。

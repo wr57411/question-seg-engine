@@ -977,6 +977,11 @@ export function injectOcrFullTextLines(doc: ParsedDocument, outDir: string): { i
 function main(): void {
   const docId = process.argv[2] ?? "23必刷题 2相互作用";
   const layoutPath = process.argv[3] ?? join("data", "smoke", "unpacked", "layout.json");
+  /** T07：引擎标记，仅用于日志/meta；不影响行为。 */
+  const engineArg = (() => {
+    const i = process.argv.indexOf("--engine");
+    return i >= 0 ? process.argv[i + 1] ?? null : null;
+  })();
   const raw = JSON.parse(readFileSync(layoutPath, "utf8"));
 
   const doc = normalizeLayout(raw, docId);

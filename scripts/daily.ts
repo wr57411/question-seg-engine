@@ -92,11 +92,31 @@ if (!input) {
 }
 
 const ROOT = resolve(import.meta.dirname, "..");
+/** 产物根目录。 */
 const OUT_ROOT = join(ROOT, "data", "out");
+/**
+ * profile 包目录（T07）。**唯一**允许主链调用包内 CLI 的入口：
+ * `--parser oxr` 时走 `profiles/oxr-nomineru-v1/scripts/export-stages.ts`
+ * （引擎钉在 `c4ea984`，实测题数 34 vs 主链 32）。其余情况仍用主链导出器。
+ * 依据：PLAN v6 / SPEC §5.1。
+ */
+const PROFILE_DIR = join(ROOT, "profiles", "oxr-nomineru-v1");
+/** 默认解析引擎：OXR（SoMark 正式版）。T12 定案；回退 MinerU 用 `--parser mineru`。 */
+const DEFAULT_PARSER = "oxr" as const;
 
-/** 跑一个 Node 脚本（tsx 直跑 TS），stdout 直接透传 */
+/**
+ * 跑一个 Node 脚本（tsx 直跑 TS），stdout 直接透传。
+ *
+ * 名字可以带 `profile:` 前缀 ⇒ 从 `profiles/oxr-nomineru-v1/scripts/` 取（T07 的唯一入口）；
+ * 不带前缀则取主链 `scripts/`。前缀只用于选目录，**不会**被拼进路径。
+ */
 function run(script: string, args: string[]): void {
-  execFileSync(process.execPath, ["--import", "tsx", join(ROOT, "scripts", script), ...args], {
+  const pkg = script.startsWith("profile:") ? PROFILE_DIR : null;
+  const bare = pkg ? script.slice("profile:".length) : script;
+  const scriptPath = pkg
+    ? join(pkg, "scripts", bare)
+    : join(ROOT, "scripts", bare);
+  execFileSync(process.execPath, ["--import", "tsx", scriptPath, ...args], {
     stdio: "inherit",
     cwd: ROOT,
     env: process.env,
@@ -391,9 +411,11 @@ async function main(): Promise<void> {
     // 而页图正是「解析漏了什么」的唯一地面真值（2026-10-27 实测踩过）。
     copyFileSync(abs, join(outDir, `${docId}_origin.pdf`));
     const cachedOxr = join(outDir, "oxr-response.json");
-    const reuseOxr = flags["reuse-oxr"] === true && existsSync(cachedOxr);
+    // T12：默认引擎改 OXR。`--parser` 显式给了就用它；`--reuse-oxr` 视同 oxr。
+    const wantParser = flags["parser"] ?? DEFAULT_PARSER;
+    const reuseOxr = (wantParser === "oxr" && flags["reuse-oxr"] === true) && existsSync(cachedOxr);
     const needParse = flags["force-parse"] === true || reuseOxr || !existsSync(layoutPath);
-    if (needParse && (flags["parser"] === "oxr" || reuseOxr)) {
+    if (needParse && (wantParser === "oxr" || reuseOxr)) {
       // OXR 第二解析源（分支 feature/oxr）。与 MinerU **走完全相同的下游**：
       // 产出的 layout.json 是同构格式，②导出 / ③OCR补行 / ④体检原样复用 —— 引擎一行不改。
       let resp;
@@ -482,13 +504,17 @@ async function main(): Promise<void> {
   }
 
   // ---- ② 导出快照（页图 + 墨迹覆盖率）----
+  // T07：OXR 一律走 profile 的导出器（引擎 `c4ea984`，题数更全：实测 34 vs 主链 32）；
+  // MinerU / prebuilt 走主链。两者产出的快照同构。
   console.log("\n[2/4] 导出快照（页图 / 墨迹覆盖率）…");
-  run("export-stages.ts", [docId, layoutPath]);
+  run(parser === "oxr" ? "profile:export-stages.ts" : "export-stages.ts", [docId, layoutPath]);
 
   // ---- ③ OCR 整页补行（可选，自己会重导快照）----
   // 来源以**产物**为准：`--no-ocr` 只表示「本次不调用 OCR」，不代表产物没有 OCR 数据
   // —— 重导快照仍会复用已有的 `ocr-page-fill.json`。记成 skipped 会让体检/成品页误报来源
   // （2026-11-02 实测：定向 OCR 后重跑 --no-ocr，meta 仍写 skipped）。
+  // T07：③ 的 OCR 补行内部会重导快照，必须知道当前引擎，否则会用错导出器。
+  if (parser === "oxr") process.env.QSE_ENGINE = "oxr";
   const ocrArtifact = existsSync(join(outDir, "ocr-page-fill.json"));
   let ocr: Meta["source"]["ocr"] = ocrArtifact ? "page" : "skipped";
   let ocrError: string | null = null;

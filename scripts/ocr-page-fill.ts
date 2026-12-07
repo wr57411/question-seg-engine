@@ -612,6 +612,12 @@ const layoutPath = existsSync(join(OUT_DIR, "layout.json"))
   ? join(OUT_DIR, "layout.json")
   : join("data", "smoke", "unpacked", "layout.json");
 console.log(`重导快照：export-stages.ts "${DOC}" "${layoutPath}"`);
-execFileSync(process.execPath, ["--import", "tsx", "scripts/export-stages.ts", DOC, layoutPath], {
+// T07：重导快照必须与 ② 步用**同一个**导出器，否则题数会被换引擎（实测 34 → 32）。
+// `QSE_ENGINE=oxr` 时走 profile 包内那份；否则主链。两处路径都是 cwd（仓库根）下的相对路径。
+const exportScript = process.env.QSE_ENGINE === "oxr"
+  ? join("profiles", "oxr-nomineru-v1", "scripts", "export-stages.ts")
+  : join("scripts", "export-stages.ts");
+const engineArgs = process.env.QSE_ENGINE === "oxr" ? ["--engine", "oxr"] : [];
+execFileSync(process.execPath, ["--import", "tsx", exportScript, DOC, layoutPath, ...engineArgs], {
   stdio: "inherit",
 });
