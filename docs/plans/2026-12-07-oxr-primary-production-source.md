@@ -445,7 +445,7 @@ T01 → T02 → T03 → T04 → T05 → T06 → T07 → T08 → T09 → T10 → 
 | T06 | 已完成（**描述更正**） | **撤销** `renderPaper` 的 profile 分派（`grep "profile ===" stages/reconstruct.js` 为空）；`render/` 只留 `font-metrics.js`；主链渲染一律走 `renderPaper` |
 | T07 | **待办** | `daily`/`batch` 路由；旧快照兼容 |
 | T08 | 已完成（扩充） | profile 测试 **13 例**（非 v4 所写 12）；另新增 `tests/decorative-images.test.ts` 4 例 |
-| T09 | **待办** | MinerU 回归 |
+| T09 | **已完成** | MinerU 回归：`--parser mineru` 实测 10 页 · 643 块 · 34 题 · 需校 1（2026-12-07 22:19） |
 | T10 | 部分完成 | 已有《磁场》《万有引力》的估位/正式版对照截图，未做系统化三组 A/B |
 | T11 | 已完成（提前） | 两本正式版重解析 + A/B（题数/块数/墨迹/图片数） |
 | T12 | **待办（闸门）** | 默认源切换**未执行** |
