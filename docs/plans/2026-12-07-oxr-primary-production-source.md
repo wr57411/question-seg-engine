@@ -429,3 +429,48 @@ T01 → T02 → T03 → T04 → T05 → T06 → T07 → T08 → T09 → T10 → 
 
 `typecheck` 0 错 · `typecheck:viewer` 0 错 · `npm test` 659 例 658 过 1 失败（该例为本会话沙箱
 `safe-delete` 拒绝删除导致，非产品缺陷）· profile 测试 12/12。
+
+---
+
+## v6 修订（2026-12-07 21:55）—— 渲染归主链后的实际进展
+
+**变更原因**：v5 已把渲染归属改为主链（用户定案 B），v4 的 **T06 / T15 描述因此被推翻**；
+此后本轮又完成了内嵌图落地、装饰图尺寸库、字号下限、参数显式化与文档存档。以下按**实测**更正。
+
+### 逐任务处置（更正版）
+
+| 任务 | 状态 | 现行做法（实测） |
+|---|---|---|
+| T01–T05 | 已完成 | 基准 `c4ea984`；profile 包 **19 文件**（`src/`13 + `scripts/`5 + `render/`1） |
+| T06 | 已完成（**描述更正**） | **撤销** `renderPaper` 的 profile 分派（`grep "profile ===" stages/reconstruct.js` 为空）；`render/` 只留 `font-metrics.js`；主链渲染一律走 `renderPaper` |
+| T07 | **待办** | `daily`/`batch` 路由；旧快照兼容 |
+| T08 | 已完成（扩充） | profile 测试 **13 例**（非 v4 所写 12）；另新增 `tests/decorative-images.test.ts` 4 例 |
+| T09 | **待办** | MinerU 回归 |
+| T10 | 部分完成 | 已有《磁场》《万有引力》的估位/正式版对照截图，未做系统化三组 A/B |
+| T11 | 已完成（提前） | 两本正式版重解析 + A/B（题数/块数/墨迹/图片数） |
+| T12 | **待办（闸门）** | 默认源切换**未执行** |
+| T13 | 部分完成 | `DECISIONS §127`、`AGENTS.md` 红线、`HANDOFF`、`BACKLOG`、`INDEX`、官方文档存档均已落盘；**合回推送未做** |
+| T14 | 已完成 | `npm test` 覆盖 `tests/profiles/**/*.test.ts` |
+| T15 | 已完成（**描述更正**） | 冻结策略仅适用于 `render/font-metrics.js`；主链 `stages/reconstruct.js` 是活跃代码，本轮在其内新增字号下限与「图让位」逻辑 |
+
+### 本轮新增能力（v5 之后，均已在 `1f32604` 提交）
+
+1. **正文内嵌图提取与下载**（B-96）：`extractInlineImages()` 抽图 → `stripImageUrls()` 剥网址，两步不可合并（合并会丢图）；
+2. **内嵌图落位**：整组共用一个 `k`、按组内**像素比例**缩放；`choice`/`table` 横向并排，其余纵向右对齐；图宽上限 35% 块宽；
+3. **装饰性内嵌图尺寸库**：`scripts/decorative-images.json`，按**像素尺寸区间**识别（实测徽标 41~47px vs 最小真实插图 120px，数量级落差）→ 给定显示尺寸；支持 `byDoc` 按书覆盖；
+4. **字号下限**：绕排不得把正文压到 **9pt** 以下（用户指定阈值），宽度不够则**缩小图片让位**；
+5. **OXR 参数显式化**：`element_formats` / `feature_config` 以 **JSON 字符串**传，锁定 `enable_inline_image=true`（依赖服务端默认值会导致内容静默增减）；
+6. **重切自动刷新 meta**：`export-stages` 收尾调 `daily --meta-only`；
+7. **官方文档存档**：`docs/refs/somark/`（18 文件 + 两份 OpenAPI），`AGENTS.md` 第 6 条已指向。
+
+### 未完成（截至 2026-12-07 21:55）
+
+| 项 | 说明 |
+|---|---|
+| T07 | `daily`/`batch` 路由未做——目前跑一本书仍需两条命令（先 `daily --parser oxr`，再 `profile export-stages`） |
+| T09 | MinerU 链路回归未做 |
+| T10 | 系统化三组 A/B 未做 |
+| **T12** | **默认源切换未执行**（闸门，须 T07–T11 完成后才可评估） |
+| T13 | 合回/推送未做 |
+| 遗留 1 | 表格内嵌图 15 张仍不可见——需渲染层支持「表格按 HTML 网格绘制」，属新立项 |
+| 遗留 2 | 免费版↔正式版**图片配对不可行**：字节哈希 0/20、aHash 误配、dHash 0/20（两版裁剪范围不同） |
