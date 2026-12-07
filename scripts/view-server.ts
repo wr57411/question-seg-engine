@@ -26,6 +26,24 @@ import {
   validateTeachPayload,
 } from "./teach-write-guards.js";
 import { countTeachUsage, planTeachManage, validateManageRequest } from "./teach-manage.js";
+import {
+  FEEDBACK_MAX_BODY,
+  feedbackWriteEnabled,
+  parseAction,
+  parseShotDataUrl,
+  shotFileName,
+  validateCreatePayload,
+  validateMutationPayload,
+  validateStoreShape,
+  validateAskPayload,
+  validateAnswerPayload,
+  validateSetPriorityPayload,
+  DEFAULT_FEEDBACK_PRIORITY,
+  assignFeedbackNumbers,
+  isFeedbackPriority,
+  nextFeedbackNo,
+  sortFeedbackQueue,
+} from "./feedback-write-guards.js";
 
 const ROOT = process.cwd();
 const PORT = Number(process.env.PORT ?? 4173);
@@ -35,6 +53,9 @@ const READ_ONLY = !tagsWriteEnabled();
 const docId = process.argv[2] ?? "23必刷题 2相互作用";
 
 const TAG_DIR = join(ROOT, "data", "out", "tags");
+const FEEDBACK_DIR = join(ROOT, "data", "out", "feedback");
+const FEEDBACK_FILE = join(FEEDBACK_DIR, "feedbacks.json");
+const REVIEW_VERDICTS_FILE = join(FEEDBACK_DIR, "ratio-verdicts.json");
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -52,14 +73,14 @@ const MIME: Record<string, string> = {
   ".pdf": "application/pdf",
 };
 
-function readBody(req: IncomingMessage): Promise<Buffer> {
+function readBody(req: IncomingMessage, cap = MAX_BODY): Promise<Buffer> {
   return new Promise((res, rej) => {
     const chunks: Buffer[] = [];
     let size = 0;
     req.on("data", (c: Buffer) => {
       size += c.length;
-      if (size > MAX_BODY) {
-        rej(new Error(`请求体超过 ${MAX_BODY} 字节上限`));
+      if (size > cap) {
+        rej(new Error(`请求体超过 ${cap} 字节上限`));
         req.destroy();
         return;
       }
@@ -391,6 +412,422 @@ async function listDocs(): Promise<DocListItem[]> {
   return items;
 }
 
+/* ── 反馈写通道（第三条写路径，2026-11-22）── */
+
+/**
+ * 读 feedbacks.json：**只有「文件不存在」**才当成空库（首次写入才建目录）。
+ * 文件在但读不了 / 不是合法 JSON ⇒ **抛错**（调用方用 readStoreOrFail 转 500），原文件一个字节不动。
+ *
+ * 为什么不能「出错一律当空库」（2026-12-07 修；原实现就是如此）：那样库里一旦有一处坏掉——手改 json
+ * 多个逗号、存了半截、文件权限不对——列表会显示「没有反馈」，下一次提交则用「空库 + 这一条」覆盖整库
+ * （落盘是「写 .tmp 再 rename」，rename 不受目标文件读权限限制），**之前的反馈全没且全程不报错**。
+ * 红线：不静默失败、不丢内容。
+ */
+async function readFeedbackStore(): Promise<Record<string, unknown>> {
+  let raw: string;
+  try {
+    raw = await readFile(FEEDBACK_FILE, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException)?.code === "ENOENT") return { version: 1, items: [] };
+    throw new Error(`反馈库读取失败（${FEEDBACK_FILE}）：${String((e as Error)?.message ?? e).slice(0, 200)}`);
+  }
+  try {
+    return JSON.parse(raw) as Record<string, unknown>;
+  } catch (e) {
+    throw new Error(
+      `反馈库不是合法 JSON（${FEEDBACK_FILE}）：${String((e as Error)?.message ?? e).slice(0, 200)}` +
+        "。文件未被改动——请对照同目录的 .bak-* 备份或手工修复。",
+    );
+  }
+}
+
+/**
+ * 读反馈库；读不出来就直接回 **500 + JSON 错误体**并返回 null（调用方 `if (!store) return;`）。
+ * 不交给外层 createServer 的兜底：那里回的是纯文本 `String(e)`，前端只能显示「HTTP 500」，说不出原因。
+ * @param {ServerResponse} res
+ * @returns {Promise<Record<string, unknown> | null>}
+ */
+async function readStoreOrFail(res: ServerResponse): Promise<Record<string, unknown> | null> {
+  try {
+    return await readFeedbackStore();
+  } catch (e) {
+    res.writeHead(500, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+    res.end(JSON.stringify({ ok: false, error: e instanceof Error ? e.message : String(e) }));
+    return null;
+  }
+}
+
+/**
+ * 反馈条目列表：先按处理队列排序（sortFeedbackQueue 是唯一权威规则），再按 doc 过滤。
+ * `order: "queue"` 是给前端的**能力标记**——有它就说明服务端已排好序，前端不必（也不该）再按时间重排。
+ * LAN 可读（验收场景需要）。
+ */
+async function handleFeedbackList(res: ServerResponse, url: URL): Promise<void> {
+  const doc = url.searchParams.get("doc") ?? "";
+  const store = await readStoreOrFail(res);
+  if (!store) return; // 库读不出来：已回 500 并说明原因，不拿空库冒充「没有反馈」
+  const invalid = validateStoreShape(store);
+  if (invalid) {
+    res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify({ ok: false, error: `反馈库形状非法：${invalid}` }));
+    return;
+  }
+  const items = sortFeedbackQueue(store["items"] as Record<string, unknown>[]).filter(
+    (it) => !doc || it["docId"] === doc,
+  );
+  res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+  res.end(JSON.stringify({ ok: true, items, order: "queue" }));
+}
+
+/**
+ * 把「新反馈」作为事件送进 agent-autoloop 中台（2026-11-23 用户需求）。
+ * 中台是**被动 HTTP 协议**（它不主动连任何东西）⇒ 由本服务主动 POST。
+ * 配置：AGENT_AUTOLOOP_URL + AGENT_AUTOLOOP_KEY（**无默认值**——见下）。
+ * 两者由 `.local/view-server-env.sh` 提供（密钥动态读 ~/.agent-autoloop/config.json，不硬编码明文）。
+ * **缺任一即打 warn 后返回**（反馈本身已落盘，用户可用 npm run feedback:collect 拉）。
+ *
+ * ⚠️ 2026-11-24 事故：`npm run view` 不会自动 source 那个 env 文件，直接在终端起服务就丢了中台接线
+ * （本函数静默 return ⇒ 反馈事件根本没发出，hub.db 查无此事件，中台因此从没处理过那条反馈）。
+ * 修法两条：①本函数把静默改成 warn；②新增 `npm run view:feedback` 脚本内部 source env 再启动（见 package.json）。
+ * 历史注释里的「默认 http://127.0.0.1:17171」是过期串（真实端口写在中台 config.json 的 hub.listen=3350），已删。
+ */
+async function notifyAutoloop(ev: {
+  id: string;
+  kind: string;
+  docId: unknown;
+  comment: unknown;
+}): Promise<void> {
+  const url = process.env["AGENT_AUTOLOOP_URL"];
+  const key = process.env["AGENT_AUTOLOOP_KEY"];
+  if (!url || !key) {
+    console.warn(
+      "[feedback] 中台事件未发送：缺 AGENT_AUTOLOOP_URL/KEY（用 `npm run view:feedback` 启动才会带；" +
+        "反馈已落盘，不影响提交）",
+    );
+    return;
+  }
+  try {
+    // 协议（docs/protocol.md）：id + type 必填；subject=标识符（进提示词）。
+    // summary/detail 只作记录不进提示词 ⇒ 反馈正文放 summary 会被 Agent 看到，需脱敏：正文放 detail。
+    const body = JSON.stringify({
+      id: ev.id,
+      type: "feedback.created",
+      subject: ev.id,
+      summary: `新反馈（${ev.kind}）：${String(ev.docId || "全站")}`,
+      detail: String(ev.comment ?? "").slice(0, 2000),
+    });
+    const r = await fetch(`${url.replace(/\/$/, "")}/v1/events`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+      body,
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!r.ok) console.warn(`[feedback] 中台事件发送失败 HTTP ${r.status}`);
+  } catch (e) {
+    console.warn(`[feedback] 中台不可达（忽略）：${String(e).slice(0, 120)}`);
+  }
+}
+
+/**
+ * 反馈写入入口：create（含截图 dataURL→文件）/ supplement / update / ask / answer / set-priority。
+ * 开关 FEEDBACK_WRITE=0 时 403（默认开——iPad 真机验收是本功能主场景）。
+ * doc 白名单语义与 tags 相同（目录名即白名单）。
+ *
+ * **写请求整段串行化**（2026-12-07 随短编号一起加）：模块级 promise 链，后到的写请求等前一个做完再开始。
+ * 为什么必须有——两台设备同时提交时若不排队，实测（去锁 10 轮 × 6 条并发，10 轮全坏）会出两种事：
+ *   ① 发号是「读库 → 取最大号 +1 → 落盘」三步，多个请求读到同一份库、算出同一个号（重号），
+ *      后写的还会把先写的整条覆盖掉（丢反馈）；
+ *   ② 更致命：多个请求同时写**同一个** `feedbacks.json.tmp` 再 rename，先 rename 的把临时文件搬走，
+ *      其余的 rename 直接 ENOENT → 500（实测 6 条里 3–5 条 500，磁盘最终只剩 2 条）。
+ * Node 单线程只保证「单步」不被打断，保证不了这几步连在一起。
+ * - 异常照常向上抛：run 原样返回给路由，外层 createServer 的 try/catch 转 500；
+ * - 链本身 catch 掉上一次的结果，只为让**下一个**请求照常排上来（否则一次失败会让后面所有写入永远挂着）；
+ * - 只管**本进程内**的并发：另起一个 view-server 指向同一份数据、或收集器 --assign-numbers 与服务端同时写，
+ *   不在保护范围内（原子写保证不留半截文件，但可能后写覆盖先写）。
+ */
+let feedbackWrites: Promise<unknown> = Promise.resolve();
+
+function handleFeedbackWrite(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const run = feedbackWrites.then(() => applyFeedbackWrite(req, res));
+  feedbackWrites = run.catch(() => undefined);
+  return run;
+}
+
+/** 真正的写入逻辑；在串行锁内执行——同一时刻最多一个请求走到这里。 */
+async function applyFeedbackWrite(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (!feedbackWriteEnabled()) {
+    res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify({ ok: false, error: "反馈写通道已关闭（FEEDBACK_WRITE=0）" }));
+    return;
+  }
+  let payload: Record<string, unknown>;
+  try {
+    payload = JSON.parse((await readBody(req, FEEDBACK_MAX_BODY)).toString("utf8")) as Record<string, unknown>;
+  } catch (e) {
+    res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify({ ok: false, error: `载荷读取/解析失败：${String(e).slice(0, 200)}` }));
+    return;
+  }
+  const action = parseAction(payload);
+  if (!action) {
+    res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify({ ok: false, error: "action 必须是 create|supplement|update|ask|answer|set-priority" }));
+    return;
+  }
+  // 库读不出来（坏了 / 读不了）⇒ 这里已经回了 500，下面任何写动作都不会碰到磁盘上的库
+  const store = await readStoreOrFail(res);
+  if (!store) return;
+  const invalid = validateStoreShape(store);
+  if (invalid) {
+    res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify({ ok: false, error: `反馈库形状非法：${invalid}` }));
+    return;
+  }
+  const items = store["items"] as Record<string, unknown>[];
+
+  if (action === "create") {
+    const item = payload["item"];
+    const invalidItem = validateCreatePayload(item);
+    if (invalidItem) {
+      res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ ok: false, error: invalidItem }));
+      return;
+    }
+    const it = item as Record<string, unknown>;
+    const isPageIssue = (it["kind"] ?? "page-issue") === "page-issue";
+    if (isPageIssue && !(await isKnownDoc(ROOT, it["docId"]))) {
+      res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ ok: false, error: "页面问题必须指向真实册（doc 不在白名单内）" }));
+      return;
+    }
+    const now = new Date().toISOString().replace(/[-:]/g, "").replace(/\..+/, "");
+    const rnd = Math.random().toString(36).slice(2, 6);
+    const id = `fb-${now}-${rnd}`;
+    // 发号前先给库里**缺号的旧条目**补号：外部写入者（人手改 json / Agent 直接落盘）可能绕过服务端。
+    // 补号只增不改、幂等，且与本次 create 同一次落盘（不单独写库）。
+    // 新号 = 现有最大号 + 1 ⇒ 永远接在后面，不复用任何发过的号。
+    assignFeedbackNumbers(items);
+    const no = nextFeedbackNo(items);
+    // doc 白名单：**只有页面问题**必须指向真实册；需求/想法/缺陷类可为空
+    const kind = typeof it["kind"] === "string" ? it["kind"] : "page-issue";
+    const record: Record<string, unknown> = {
+      id,
+      no,
+      // 载荷里的合法优先级才落盘，否则缺省「中」
+      // （validateCreatePayload 已拒掉非法值；这里再判一次是不让任何未校验的值进库）
+      priority: isFeedbackPriority(it["priority"]) ? it["priority"] : DEFAULT_FEEDBACK_PRIORITY,
+      kind,
+      docId: typeof it["docId"] === "string" ? it["docId"] : "",
+      page: Number.isFinite(it["page"] as number) ? Math.max(0, Math.floor(it["page"] as number)) : null,
+      questionNumber: typeof it["questionNumber"] === "string" ? it["questionNumber"] : "",
+      comment: (it["comment"] as string).trim(),
+      shot: null,
+      supplements: [],
+      questions: [],
+      status: "open",
+      reply: "",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    const shot = parseShotDataUrl(it["shotDataUrl"]);
+    if (typeof shot === "string") {
+      res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ ok: false, error: shot }));
+      return;
+    }
+    if (shot) {
+      const rel = shotFileName(id, shot.ext);
+      await mkdir(join(FEEDBACK_DIR, "shots"), { recursive: true });
+      await writeFile(join(FEEDBACK_DIR, rel), shot.bytes);
+      record["shot"] = rel;
+    }
+    items.push(record);
+    const text = `${JSON.stringify(store, null, 1)}\n`;
+    await mkdir(FEEDBACK_DIR, { recursive: true });
+    await atomicWrite(FEEDBACK_FILE, text);
+    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+    // 回 no / priority：前端据此提示「已提交 #N」（前端不必再拉一次列表）
+    res.end(JSON.stringify({ ok: true, id, no, priority: record["priority"] }));
+    // 通知中台（autoagentloop）：失败只记日志，绝不影响用户提交成功
+    void notifyAutoloop({ id, kind, docId: record["docId"], comment: record["comment"] });
+    return;
+  }
+
+  // ask / answer：追问清单的写入与回答（2026-11-23 双向对话）
+  if (action === "ask") {
+    const askErr = validateAskPayload(payload);
+    if (askErr) {
+      res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ ok: false, error: askErr }));
+      return;
+    }
+    const target = items.find((it) => it["id"] === payload["id"]);
+    if (!target) {
+      res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ ok: false, error: `反馈不存在：${String(payload["id"]).slice(0, 80)}` }));
+      return;
+    }
+    // 保留已有答案（幂等重写：追问文本可改，答案不丢）
+    const prev = Array.isArray(target["questions"]) ? (target["questions"] as Record<string, unknown>[]) : [];
+    const kept = new Map<string, unknown>(prev.map((q) => [String(q["id"]), q["answer"] ?? null]));
+    target["questions"] = (payload["questions"] as Record<string, unknown>[]).map((q, i) => ({
+      id: String(q["id"] ?? `q${i + 1}`),
+      text: String(q["text"]).trim(),
+      answer: kept.get(String(q["id"])) ?? null,
+      answeredAt: null,
+    }));
+    target["status"] = "need-info";
+    target["updatedAt"] = new Date().toISOString();
+    await mkdir(FEEDBACK_DIR, { recursive: true });
+    await atomicWrite(FEEDBACK_FILE, `${JSON.stringify(store, null, 1)}\n`);
+    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify({ ok: true, id: payload["id"], questions: target["questions"] }));
+    return;
+  }
+  if (action === "answer") {
+    const ansErr = validateAnswerPayload(payload);
+    if (ansErr) {
+      res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ ok: false, error: ansErr }));
+      return;
+    }
+    const target = items.find((it) => it["id"] === payload["id"]);
+    if (!target) {
+      res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ ok: false, error: `反馈不存在：${String(payload["id"]).slice(0, 80)}` }));
+      return;
+    }
+    const qs = (target["questions"] as Record<string, unknown>[]) ?? [];
+    const q = qs.find((x) => String(x["id"]) === String(payload["questionId"]));
+    if (!q) {
+      res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ ok: false, error: "该追问不存在" }));
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    q["answer"] = String(payload["answer"]).trim();
+    q["answeredAt"] = nowIso;
+    // 全部答完 ⇒ 回到处理队列；未答完 ⇒ 保持 need-info
+    target["status"] = qs.every((x) => x["answer"]) ? "working" : "need-info";
+    target["updatedAt"] = nowIso;
+    await mkdir(FEEDBACK_DIR, { recursive: true });
+    await atomicWrite(FEEDBACK_FILE, `${JSON.stringify(store, null, 1)}\n`);
+    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify({ ok: true, id: payload["id"], status: target["status"] }));
+    return;
+  }
+
+  // set-priority：改优先级（2026-12-07）。**任何状态都允许**——已修的也能改，便于回溯复盘，所以这里不看 status。
+  if (action === "set-priority") {
+    const prioErr = validateSetPriorityPayload(payload);
+    if (prioErr) {
+      res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ ok: false, error: prioErr }));
+      return;
+    }
+    const target = items.find((it) => it["id"] === payload["id"]);
+    if (!target) {
+      res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ ok: false, error: `反馈不存在：${String(payload["id"]).slice(0, 80)}` }));
+      return;
+    }
+    // null = 清除：条目回到「没设过 ⇒ 按中」的缺省态，而不是把 "medium" 写死进库
+    // （校验已保证这里是三档之一或 null）。
+    if (payload["priority"] === null) delete target["priority"];
+    else target["priority"] = payload["priority"];
+    target["updatedAt"] = new Date().toISOString();
+    await mkdir(FEEDBACK_DIR, { recursive: true });
+    await atomicWrite(FEEDBACK_FILE, `${JSON.stringify(store, null, 1)}\n`);
+    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+    res.end(
+      JSON.stringify({ ok: true, id: payload["id"], no: target["no"] ?? null, priority: target["priority"] ?? null }),
+    );
+    return;
+  }
+
+  // supplement / update：按 id 定位
+  const mutErr = validateMutationPayload(action, payload);
+  if (mutErr) {
+    res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify({ ok: false, error: mutErr }));
+    return;
+  }
+  const target = items.find((it) => it["id"] === payload["id"]);
+  if (!target) {
+    res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify({ ok: false, error: `反馈不存在：${String(payload["id"]).slice(0, 80)}` }));
+    return;
+  }
+  const now = new Date().toISOString();
+  if (action === "supplement") {
+    const sup = target["supplements"] as unknown[];
+    sup.push({ at: now, text: String(payload["text"]).trim() });
+  } else {
+    // update：仅 open 状态允许改正文（Agent 开始处理后只许补充，防覆盖已读上下文）
+    if (target["status"] !== "open") {
+      res.writeHead(409, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ ok: false, error: "该反馈已在处理中，只能追加补充，不能再改正文" }));
+      return;
+    }
+    target["comment"] = String(payload["comment"]).trim();
+  }
+  target["updatedAt"] = now;
+  const text = `${JSON.stringify(store, null, 1)}\n`;
+  await mkdir(FEEDBACK_DIR, { recursive: true });
+  await atomicWrite(FEEDBACK_FILE, text);
+  res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+  res.end(JSON.stringify({ ok: true, id: payload["id"] }));
+}
+
+
+
+/* ── 宽高比人工核查判定（独立记录，不进正式反馈库）── */
+
+/** 读判定库：不存在 → 空对象（key = `${docId}|${page}|${blockIdx}`）。 */
+async function readReviewVerdicts(): Promise<Record<string, unknown>> {
+  try {
+    return JSON.parse(await readFile(REVIEW_VERDICTS_FILE, "utf8")) as Record<string, unknown>;
+  } catch {
+    return { version: 1, verdicts: {} };
+  }
+}
+
+async function handleReviewVerdictsGet(res: ServerResponse): Promise<void> {
+  const store = await readReviewVerdicts();
+  jsonOut(res, 200, { ok: true, store });
+}
+
+/** 写一条判定。幂等：同 key 覆盖（改判）；不校验 doc 白名单（核查面板只展示已有产物）。 */
+async function handleReviewVerdictsPut(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  let payload: Record<string, unknown>;
+  try {
+    payload = JSON.parse((await readBody(req, FEEDBACK_MAX_BODY)).toString("utf8")) as Record<string, unknown>;
+  } catch (e) {
+    jsonOut(res, 400, { ok: false, error: `载荷解析失败：${String(e).slice(0, 200)}` });
+    return;
+  }
+  const key = String(payload["key"] ?? "").trim();
+  // key 只是 JSON 内部索引键（如「doc|p6」），不进文件路径；只挡控制字符与超长值。
+  if (!key || key.length > 200 || /[\x00-\x1f]/.test(key)) {
+    jsonOut(res, 400, { ok: false, error: "key 非法" });
+    return;
+  }
+  const verdict = payload["verdict"] === "wrong" ? "wrong" : "correct";
+  const store = await readReviewVerdicts();
+  const verdicts = (store["verdicts"] as Record<string, unknown>) ?? {};
+  verdicts[key] = {
+    verdict,
+    wrongTypes: Array.isArray(payload["wrongTypes"]) ? payload["wrongTypes"].slice(0, 20) : [],
+    note: String(payload["note"] ?? "").slice(0, 2000),
+    at: new Date().toISOString(),
+  };
+  store["version"] = 1;
+  store["verdicts"] = verdicts;
+  await mkdir(FEEDBACK_DIR, { recursive: true });
+  await atomicWrite(REVIEW_VERDICTS_FILE, `${JSON.stringify(store, null, 1)}\n`);
+  jsonOut(res, 200, { ok: true, key });
+}
+
 /* ── 静态读 ── */
 
 const server = createServer(async (req, res) => {
@@ -406,6 +843,14 @@ const server = createServer(async (req, res) => {
       await handleTeachUsage(res);
       return;
     }
+    if (req.method === "GET" && url.pathname === "/api/feedback") {
+      await handleFeedbackList(res, url);
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/ratio-review") {
+      await handleReviewVerdictsGet(res);
+      return;
+    }
     if (req.method === "POST") {
       // 只读开关（`TAGS_WRITE=0`）必须罩住**所有**写入口，否则「只读」是假承诺：
       // 合并后 teach 的两条写路径（归类 / 跨卷管理）与业务标签同级，一并受控。
@@ -417,6 +862,8 @@ const server = createServer(async (req, res) => {
       if (url.pathname === "/api/tags") await handleTagsWrite(req, res, url);
       else if (url.pathname === "/api/teach") await handleTeachWrite(req, res, url);
       else if (url.pathname === "/api/teach-manage") await handleTeachManage(req, res);
+      else if (url.pathname === "/api/feedback") await handleFeedbackWrite(req, res);
+      else if (url.pathname === "/api/ratio-review") await handleReviewVerdictsPut(req, res);
       else res.writeHead(405).end("method not allowed");
       return;
     }
