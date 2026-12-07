@@ -1,3 +1,9 @@
+// ── 受控差异（与基准提交相比）──────────────────────────────────────
+// 收尾新增 refreshMeta(docId)：通过子进程调 `scripts/daily.ts --meta-only` 刷新 meta.json。
+// 原因：重切会改题数/页数，而 meta.json 由 daily 生成；两步分离会留下「摘要与产物不一致」
+// （meta-consistency 实测 4 个目录同时中招）。此处不重算口径，直接复用权威实现，避免两处漂移。
+// 这是包内唯一运行时触碰主仓库的位置（仅调 CLI，不 import 其模块）。
+// ────────────────────────────────────────────────────────────────
 // scripts/export-stages.ts
 /**
  * 阶段样品展示快照导出（唯一允许 import 引擎 src/ 的展示层上游）。
@@ -13,7 +19,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdir
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { ruleStrategy } from "../src/index.js";
 import { looksLikeAnswerEntry, matchFirstLine } from "../src/patterns.js";
 import { normalizeLayout } from "../src/normalize.js";
@@ -1971,10 +1977,51 @@ function main(): void {
       `质检诊断 ${result.reviews.length} 条（需人工校对 ${flagged} 题）`,
   );
 
+  // ── 收尾：同步刷新 meta.json（2026-12-07 定案「甲」）──────────────────────
+  // 重切会改题数/页数，而 meta.json 由 `daily` 生成。两步分离会留下「摘要与产物不一致」
+  // 的状态（`meta-consistency` 报红，2026-12-07 实测 4 个目录同时中招）。
+  // 这里**调同一个权威实现**（`daily --meta-only`），不在本文件重算口径 ——
+  // 同一件事两处实现必然漂移（判据与实现同源的推论）。失败即抛错，不静默跳过。
+  refreshMeta(docId);
+
   // 墨迹分析出了非预期异常：快照已落库（审计据此判失败），这里再抛一次让导出自身也红 ——
   // 绝不静默（修复轮 1 发现 1）。
   if (snapshot.inkCoverageError) {
     throw new Error(snapshot.inkCoverageError);
+  }
+}
+
+/**
+ * 刷新产物目录的 `meta.json`（体检摘要）。
+ *
+ * **为什么用子进程调 `scripts/daily.ts --meta-only`，而不是在本文件里重算**：
+ * meta 的口径（组数 / 需校 / OCR 补回 / 抑制 / 墨迹覆盖率 / health）由 `daily` 单点维护。
+ * 在这里复制一份算一遍，两份实现迟早漂移，且漂移后「谁对」无法判定。
+ * 子进程调用保证用的是同一份实现，代价只是一次约 1 秒的启动。
+ *
+ * 这是包内唯一一处**运行时**触碰主仓库的地方（仅调 CLI，不 import 其模块），
+ * 属 2026-12-07 定案的受控差异：重切与刷摘要不可分离。
+ * 找不到 `daily.ts` 或它失败时**抛错而非跳过** —— 跳过会让「摘要过期」重新变成静默失败。
+ */
+function refreshMeta(docId: string): void {
+  const repoRoot = resolve(fileURLToPath(import.meta.url), "../../../..");
+  const daily = join(repoRoot, "scripts", "daily.ts");
+  if (!existsSync(daily)) {
+    throw new Error(
+      `重切后刷新 meta 失败：找不到 ${daily}。\n` +
+        `  meta.json 会与产物不一致（${docId}）。请手动执行：\n` +
+        `  npm run daily -- "data/out/${docId}" --id "${docId}" --meta-only`,
+    );
+  }
+  try {
+    execFileSync(
+      process.execPath,
+      ["--import", "tsx", daily, join(repoRoot, "data", "out", docId), "--id", docId, "--meta-only"],
+      { cwd: repoRoot, stdio: "pipe", encoding: "utf8" },
+    );
+  } catch (e) {
+    const err = e as { stderr?: string; message?: string };
+    throw new Error(`重切后刷新 meta 失败（${docId}）：${(err.stderr || err.message || "").slice(0, 400)}`);
   }
 }
 

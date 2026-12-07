@@ -24,14 +24,52 @@
  * font-metrics），因为「折行与渲染必须同一把尺子」——藏在暗处各写一份才是问题。
  */
 import { createHash } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { emWidthOf, renderedTextOf } from "../stages/font-metrics.js";
 
 /** 试卷纸宽（pt）。与 MinerU layout.json 的 page_size[0] 同口径；150dpi 光栅 1243px ⇒ 596pt */
 const A4_WIDTH_PT = 596;
 /** CJK 行高 / 字号。判遮挡一律用墨迹口径（HANDOFF §5-9），此处只用于反推行高 */
 const LINE_HEIGHT_RATIO = 1.45;
+
+/** 装饰性内嵌图的显示尺寸规则（见 scripts/decorative-images.json） */
+interface DecoRule {
+  id?: string;
+  note?: string;
+  /** 像素宽区间 */
+  w: [number, number];
+  /** 像素高区间 */
+  h: [number, number];
+  /** 显示尺寸上限（pt），按原比例缩放进这个框 */
+  box: [number, number];
+}
+
+let decoCache: { global: DecoRule[]; byDoc: Record<string, DecoRule[]> } | null = null;
+
+/**
+ * 读装饰图规则：本地图优先，其次全局规则。
+ * 读不到文件时返回空数组（行为退化为「全部按比例估」，不会报错）。
+ */
+function decorativeRules(docId: string): DecoRule[] {
+  if (!decoCache) {
+    let global: DecoRule[] = [];
+    let byDoc: Record<string, DecoRule[]> = {};
+    try {
+      const raw = JSON.parse(
+        readFileSync(fileURLToPath(new URL("./decorative-images.json", import.meta.url)), "utf8"),
+      ) as { rules?: DecoRule[]; byDoc?: Record<string, DecoRule[]> };
+      global = Array.isArray(raw.rules) ? raw.rules : [];
+      byDoc = raw.byDoc ?? {};
+    } catch {
+      /* 无配置 ⇒ 无装饰规则 */
+    }
+    decoCache = { global, byDoc };
+  }
+  return [...(decoCache.byDoc[docId] ?? []), ...decoCache.global];
+}
+
 
 interface OxrBlock {
   idx?: number;
@@ -510,49 +548,91 @@ export async function convertOxrResponse(
         for (const url of inline.urls) {
           const name = opts.noImages ? null : await fetchImage(url);
           const px = name ? imagePx.get(name) : undefined;
-          // 读不到尺寸时退回 4:3，宁可位置偏也不让比例变成随机值
           picked.push({ name: name ?? "missing.png", w: px?.w ?? 4, h: px?.h ?? 3 });
         }
 
+        // ── 统一缩放因子 ────────────────────────────────────────────────────
+        // **绝对尺寸在数据里是没有依据的**：上游下发的是原始高清图（实测一张 7725×1392
+        // 的图在页面上只占 322×97pt），像素尺寸与显示尺寸不成固定比例。
+        // 可靠的信息只有**图与图之间的相对大小**（同一批图同一分辨率裁出）。
+        //
+        // 早前按「每张图都占块宽 45%」放：小图被放大成巨图 —— 《磁场》第 2 页的「易错」
+        // 徽标原图仅 47×32px，渲染成 96×65pt，比题干字还大数倍（用户 2026-12-07 当场指出）。
+        //
+        // 现改为：整组图用**同一个 k**，按原比例缩放后刚好填进宿主块（留 10% 余量）。
+        // 多图时相对大小正确；单图时 k 另设上限，避免把一枚小徽标撑满整块。
         const horizontal = lower === "choice" || lower === "table";
         const n = picked.length;
 
+        // ── ① 装饰性图：像素尺寸命中规则 ⇒ 直接用固定显示尺寸 ──────────────
+        // 用户 2026-12-07 定案：装饰小图（题号旁「易错」徽标等）本就不该按比例还原，
+        // 按像素尺寸区间识别后给定尺寸显示。实测区间很干净：徽标 41~47px，
+        // 而最小的真实插图 120px，中间有数量级落差。规则见 scripts/decorative-images.json。
+        const rules = decorativeRules(opts.docId);
+        const disp: { w: number; h: number; deco: boolean }[] = picked.map((it) => {
+          const rule = rules.find(
+            (r) => it.w >= r.w[0] && it.w <= r.w[1] && it.h >= r.h[0] && it.h <= r.h[1],
+          );
+          if (!rule) return { w: 0, h: 0, deco: false };
+          const s = Math.min(rule.box[0] / Math.max(it.w, 1), rule.box[1] / Math.max(it.h, 1));
+          return { w: Math.max(it.w * s, 4), h: Math.max(it.h * s, 4), deco: true };
+        });
+
+        // ── ② 其余图：整组共用一个 k，按原比例缩放到刚好填进宿主块 ──────────
+        const real = disp.map((d, i) => (d.deco ? -1 : i)).filter((i) => i >= 0);
+        const maxW = Math.max(...real.map((i) => picked[i]!.w), 1);
+        const maxH = Math.max(...real.map((i) => picked[i]!.h), 1);
+        const sumW = real.reduce((a, i) => a + picked[i]!.w, 0);
+        const sumH = real.reduce((a, i) => a + picked[i]!.h, 0);
+        const kFit = real.length
+          ? horizontal
+            ? Math.min(blockWPt / Math.max(sumW, 1), blockHPt / Math.max(maxH, 1)) // 横向：总宽 + 最高
+            : Math.min(blockWPt / Math.max(maxW, 1), blockHPt / Math.max(sumH, 1)) // 纵向：最宽 + 总高
+          : 1;
+        // 单图：宽度上限取块宽 30%（经验值，宁可偏小也不放大成巨图）
+        const kSingle = Math.min((blockWPt * 0.3) / maxW, (blockHPt * 0.9) / maxH);
+        // ── 文字优先：纵向排布时，图最多占块宽 35% ──────────────────────────
+        // 用户 2026-12-07 定案：**先保证文字可读，再让图片让位**。
+        // 机制：主链压图绕排会把文字右边界收到「图片左缘 − 12pt」，图越宽、文字可用宽越窄，
+        // 字号就被压得越小（实测第 2 页题 1 曾被压到 6pt 以下，看不清）。
+        // 故在转换侧就把图宽钳住，给文字留出约 65% 的块宽 ⇒ 字号可维持在 7.5pt 以上。
+        // 副作用：图会比原卷略小（本例 91pt vs 原卷 85pt），方向是「宁小勿大」。
+        const IMG_MAX_W_RATIO = 0.35;
+        const kLimit = horizontal ? Infinity : (blockWPt * IMG_MAX_W_RATIO) / maxW;
+        const k = real.length === 1 ? Math.min(kSingle, kLimit) : Math.min(kFit * 0.9, kLimit);
+        const dispFinal = disp.map((d, i) =>
+          d.deco
+            ? d
+            : { w: Math.max(picked[i]!.w * k, 4), h: Math.max(picked[i]!.h * k, 4), deco: false },
+        );
+
         if (horizontal) {
-          const slotW = blockWPt / n;
+          let x = bbox[0];
+          const slotGap = Math.max(blockWPt * 0.01, 1);
           for (let i = 0; i < n; i++) {
             const it = picked[i];
             if (!it) continue;
-            const ratio = it.h / Math.max(it.w, 1);
-            let h = slotW * ratio;
-            // 超高就同时收窄，保持原比例（只截高度会压扁）
-            const w = h > blockHPt ? blockHPt / ratio : slotW;
-            h = Math.min(h, blockHPt);
-            const x0 = bbox[0] + i * slotW + (slotW - w) / 2;
-            const imgBox: [number, number, number, number] = [x0, bbox[1], x0 + w, bbox[1] + Math.max(h, 6)];
+            const w = dispFinal[i]!.w;
+            const h = dispFinal[i]!.h;
+            const imgBox: [number, number, number, number] = [x, bbox[1], x + w, bbox[1] + h];
             imageBlocks++;
             paraBlocks.push({
               type: "image",
               bbox: imgBox,
               blocks: [{ lines: [{ spans: [{ image_path: it.name }] }] }],
             });
+            x += w + slotGap;
           }
         } else {
-          // 纵向：宽取块宽 45%，高度跟原比例走；总高超出宿主块则整体等比缩小
-          const targetW = blockWPt * 0.45;
-          const heights = picked.map((it) => (targetW * it.h) / Math.max(it.w, 1));
-          const totalH = heights.reduce((a, b) => a + b, 0);
-          const scale = totalH > blockHPt ? blockHPt / totalH : 1;
-          const w = targetW * scale;
-          // **右对齐**：主链的压图绕排按「文字右缘对齐图片左缘 - 12pt」让位。
-          // 若图顶在块左缘（ix0 = x0），可用宽会被算成 20pt，字号压到 ~1pt，整段题干消失
-          // （2026-12-07 实测：第 2 页题 1 题干全没了就是这个原因）。
-          // 图放右侧，文字在左绕排，宽度至少还剩 55%，与原卷「文左图右」一致。
-          const x0 = Math.max(bbox[0], bbox[2] - w);
+          // 纵向：右对齐（左对齐会让绕排算出极窄可用宽，把题干字号压没，见文件上方说明），
+          // 自上而下依次堆叠
           let y = bbox[1];
           for (let i = 0; i < n; i++) {
             const it = picked[i];
             if (!it) continue;
-            const h = Math.max((heights[i] ?? 0) * scale, 6);
+            const w = dispFinal[i]!.w;
+            const h = dispFinal[i]!.h;
+            const x0 = Math.max(bbox[0], bbox[2] - w);
             const imgBox: [number, number, number, number] = [x0, y, x0 + w, y + h];
             imageBlocks++;
             paraBlocks.push({

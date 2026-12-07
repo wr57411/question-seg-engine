@@ -426,6 +426,11 @@ export function appendBlockNodes(c, p, canvasW, baseFont, mergeCtx, doc = "", ca
       if (tn) return tn;
     }
     const wl = reflow.get(b.i);
+    // 图片为让位给文字而被缩小（用户 2026-12-07「字号定下限、图让位」）：
+    // 直接用调整后的 bbox 渲染，不走下面的字号/绕排分支。
+    if (wl && /** @type {any} */ (wl).image === true) {
+      return blockNode({ ...b, bbox: wl.bbox }, p, canvasW, baseFont, mergeCtx, doc);
+    }
     // 重排块：换 bbox + 按行高定字号（pt→canvas px），不再受窄框夹制
     // 字号与正常块**同源**：用原始 bbox 走 fontForBlock（行高 ×1.03 + 与页基准融合），
     // 不能直接用裁窄后的 bbox（会被宽度项带小），也不能只取 bbox 高（少 1.03 系数）。
@@ -1017,7 +1022,7 @@ const ENABLE_IMAGE_REFLOW = true;
  * @returns {Map<number, { bbox: number[], fs: number, autoHeight?: boolean, availPx?: number }>} 块索引 → 新布局（未命中不在表里）
  */
 function reflowAroundImages(p) {
-  /** @type {Map<number, { bbox: number[], fs: number, autoHeight?: boolean, availPx?: number }>} */
+  /** @type {Map<number, { bbox: number[], fs: number, autoHeight?: boolean, availPx?: number, image?: boolean }>} */
   const layout = new Map();
   const imgs = (p.blocks ?? []).filter((b) => b.kind === "image" && Array.isArray(b.bbox));
   if (!imgs.length) return layout;
@@ -1052,14 +1057,38 @@ function reflowAroundImages(p) {
       // 迭代能自动吸收 em 估算误差（中文/公式估偏 10% 也收敛）。
       const boxH = Math.max(1, y1 - y0);
       const ems0 = emForReflow(t);
+      // ── 字号下限（用户 2026-12-07 定案）──────────────────────────────────
+      // 2026-11-26 的「宁可缩字」被推翻：缩到 4~5pt 的正文看不清。
+      // 用户指定以正文正常行作为阈值（实测《磁场》正文行高 9.4pt，见第 2 页
+      // 「整个装置处于垂直 ab 方向的匀强磁场中…」那行）⇒ 下限取 9pt。
+      // 规则：**字号不低于该阈值，宽度不够就把图缩小让位**（图可小，字不可小）。
+      // 若该行本来字号就低于阈值（如页眉/图注），则以其原字号为限，不放大。
+      const MIN_BODY_FS_PT = 9;
+      const floorFs = Math.min(fs, MIN_BODY_FS_PT);
+      // 要保住 floorFs 字号：框高 boxH 内最多放 maxLines 行，每行需 ems0/maxLines 个 em
+      const maxLinesForFs = Math.max(1, Math.floor(boxH / (floorFs * 1.15)));
+      const needW = (ems0 / maxLinesForFs) * floorFs;
+      const minRight = x0 + needW;
+      if (minRight > right && minRight <= x1) {
+        // 当前图太宽 → 缩图（左缘右移），把宽度还给文字，字号保持 floorFs
+        const newIx0 = Math.min(minRight + 12, ix1 - 4);
+        if (newIx0 > ix0 + 1) {
+          // fs 对图片无意义，填 0 满足同一 Map 的类型；渲染时走 image 分支，不读它
+          layout.set(im.i, { bbox: [newIx0, iy0, ix1, iy1], image: true, fs: 0 });
+          layout.set(b.i, { bbox: [x0, y0, newIx0 - 12, y1], fs: floorFs, autoHeight: false });
+          break;
+        }
+      }
       let size = (right - x0) / ems0;
       for (let k = 0; k < 8; k++) {
         const perLine = Math.max(1, (right - x0) / Math.max(0.1, size));
         const n = Math.max(1, Math.ceil(ems0 / perLine));
         if (n * size * 1.15 <= boxH + 0.5) break;
+        // 再兜一道：不许缩到 floorFs 以下（minRight 超块宽时才会走到这里）
+        if (size <= floorFs) break;
         size *= 0.88;
       }
-      layout.set(b.i, { bbox: [x0, y0, right, y1], fs: Math.min(fs, size), autoHeight: false });
+      layout.set(b.i, { bbox: [x0, y0, right, y1], fs: Math.min(floorFs, size), autoHeight: false });
       break;
     }
   }
