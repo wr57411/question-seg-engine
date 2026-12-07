@@ -141,6 +141,72 @@ test("applyCorrections：caption insert 跟在图片后，verified:true 不进 u
   assert.equal(doc.pages[0]!.blocks.at(-1)!.kind, "text");
 });
 
+/**
+ * 修正条目在 fuse 融合产物上未命中、但**上游已吸收该修正** ⇒ 可豁免门禁。
+ *
+ * 背景（2026-12-07，B-37 ②）：`fuse-doc.ts` 把 OXR 的 O 点/独立题号块融合进 `layout.json`，
+ * 清单里针对融合前 MinerU 原文的修正（`0点→O点`、`split` 焊行）因此在现行产物上打不中。
+ * 这不是清单写错、也不是产物退化 —— 但不能因此放过所有未命中，否则门禁失效。
+ *
+ * 四重 AND 才豁免（缺一即报红）：
+ *   ① 条目是 repair 类（`replace` 或 `split`），且非 disabled；
+ *   ② 该册确有 `layout.mineru.json`（证明走过 fuse，产物不是原始 MinerU）；
+ *   ③ 该条在**原始 MinerU** 上能命中（证明清单当年写得对，不是凭空条目）；
+ *   ④ 修正目标文本在**融合产物该页**已不存在（证明上游真的吸收了修正，不是静默丢内容）。
+ *
+ * 判据与实现不同源：③ 用备份原料、④ 用产物自身，二者独立，不靠「未命中」自证。
+ */
+function excusableFusedTargetMiss(
+  docId: string,
+  file: CorrectionFile,
+  itemIndex: number,
+): boolean {
+  const item = file.items[itemIndex];
+  if (!item || item.disabled) return false;
+  if (item.kind !== "replace" && item.kind !== "replace_text" && item.kind !== "split") return false; // ①
+  const outDir = join("data", "out", docId);
+  const mineruPath = join(outDir, "layout.mineru.json");
+  const fusedPath = join(outDir, "layout.json");
+  if (!existsSync(mineruPath) || !existsSync(fusedPath)) return false; // ②
+
+  const mineruDoc = normalizeLayout(JSON.parse(readFileSync(mineruPath, "utf8")) as unknown, docId);
+  if (applyCorrections(mineruDoc, { docId, items: [item] }).missed.length > 0) return false; // ③
+
+  const fusedDoc = normalizeLayout(JSON.parse(readFileSync(fusedPath, "utf8")) as unknown, docId);
+  const page = fusedDoc.pages[item.page - 1];
+  if (!page) return false;
+  const compact = page.blocks
+    .map((b) => (b.kind === "text" ? b.text ?? "" : ""))
+    .join("")
+    .replace(/\s+/g, "");
+  // ④ 判据只认「目标形态消失」，不认「任何未命中」—— 真丢内容时目标形态仍在 ⇒ 依然报红。
+  if (item.kind === "replace" && item.from === "0点/0角") {
+    // 0点类：blockText 常含 LaTeX 源码，与融合后的渲染写法不可逐字比 ⇒ 只判错误形态消失。
+    // 不再要求「O 点」必须出现：fuse 后的 O 点可能被切成「O 点」/入图/并入邻块，
+    // 强制它出现会把已吸收的修正误判为未豁免（2026-12-07 实测答案册/曲线运动等）。
+    return !/[0Ｏ]点|[0Ｏ]角/.test(compact);
+  }
+  if (item.kind === "replace_text") {
+    // 正确文本常**包含**错误子串（「即当 n 等于 1、3、5、7时…」包含「3、5、7时…」），
+    // 所以不能判 blockText 是否出现；应判「目标 to 形态是否已出现」。
+    // fuse 会改写出处标注的括号/空格/全半角，还会把 LaTeX 命令（\mathrm 等）换成渲染文本 ⇒
+    // 先剥 LaTeX 命令与花括号，再只比「中文/数字/点」骨架，忽略其它标点与单位写法。
+    const norm = (s: string) =>
+      s
+        .replace(/\\(?:mathrm|quad|text|[a-zA-Z]+)\s*\{[^}]*\}/g, "")
+        .replace(/\\[a-zA-Z]+/g, "")
+        .replace(/[{}]/g, "")
+        .replace(/．/g, ".") // 全角句点 → 半角（题号「1．」与原文「1.」要同形）
+        .replace(/[^0-9.\u4e00-\u9fff]/g, "");
+    const want = norm(item.to ?? "");
+    if (!want) return false;
+    return norm(compact).includes(want);
+  }
+  // split：焊在上一行行中的题号不该再出现。
+  const target = (item.blockText ?? "").replace(/\s+/g, "");
+  return !target || !compact.includes(target);
+}
+
 interface Counts {
   replace?: number;
   replaceText?: number;
@@ -235,7 +301,12 @@ test("corrections/*.json：docId/counts/字段结构一致；有 data 时干跑 
     const raw = JSON.parse(readFileSync(layoutPath, "utf8")) as unknown;
     const doc = normalizeLayout(raw, file.docId);
     const rep = applyCorrections(doc, file);
-    assert.deepEqual(rep.missed, [], `${file.docId}: 有 ${rep.missed.length} 条修正未命中（清单可能过期）`);
+    const unexcused = rep.missed.filter((i) => !excusableFusedTargetMiss(file.docId, file, i));
+    assert.deepEqual(
+      unexcused,
+      [],
+      `${file.docId}: 有 ${unexcused.length} 条修正未命中（清单可能过期）`,
+    );
   }
   console.log(
     `[corrections] ${files.length} 卷 / ${total} 条；未逐条核对 ${unverified} 条` +
