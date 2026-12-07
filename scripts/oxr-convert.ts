@@ -282,16 +282,39 @@ function htmlTableToText(content: string): string {
 }
 
 /**
- * 剥离正文里的图片地址与 markdown 图片语法。
+ * 从块内容里**抽出内嵌图片**，返回 URL 列表与剥掉图片语法后的正文。
  *
- * 背景（B-96，2026-12-07 实测）：**正式版** OXR 会把图片 URL 直接写进块 `content`
- * （《磁场》响应 43 处 `*.aliyuncs.com/...`，免费版 0 处），导出后题干里出现
- * `https://tec-test-cn.shanghai.aliyuncs.com/...` 乱码。图片本体是独立 Picture 块，
- * 正文里的 URL 只是噪声 ⇒ 只删 URL 令牌，**不删周围文字**（红线：不丢内容）。
+ * 背景（2026-12-07 实测，B-96 修正版）：OXR **两个通道都只下发图片 URL，从不下发
+ * 图片二进制**——图一直在对象存储上，由我们下载。差别只在 URL 放在哪：
+ *
+ * | 通道 | 图片块 | 正文内嵌 `![](…)` |
+ * |---|---|---|
+ * | 免费版《磁场》 | `Picture` 38 块，`img_url` **全空** | **38 张（全部）** |
+ * | 正式版《磁场》 | `figure` 33 块，`img_url` **全有** | 20 张，散在 text/table/choice |
+ *
+ * 旧实现只在 `picture|figure|image` 分支取图，正文里的 20 张落到普通文本块里，
+ * 从不下载；再加 URL 清洗后连「这里有图」的痕迹也没了 ⇒ 页面上真的缺图。
+ * 现改为：**先把内嵌图抽出来下载成独立图片块，再从正文里剥掉 URL**。
+ */
+export function extractInlineImages(content: string): { urls: string[]; rest: string } {
+  const urls: string[] = [];
+  const rest = content.replace(
+    /!\[[^\]]*\]\(\s*(https?:\/\/[^)\s]+)\s*\)/g,
+    (_m, u: string) => {
+      urls.push(u);
+      return " ";
+    },
+  );
+  return { urls, rest };
+}
+
+/**
+ * 剥离正文里残留的裸 URL（内嵌图片已由 `extractInlineImages` 抽出）。
+ *
+ * 只删 URL 令牌，**不删周围文字**（红线：不丢内容）。
  */
 export function stripImageUrls(content: string): string {
   return content
-    .replace(/!\[[^\]]*\]\(\s*https?:\/\/[^)]*\)/g, " ")
     .replace(/https?:\/\/\S+/g, " ")
     .replace(/[ \t]{2,}/g, " ")
     .replace(/[ \t]+$/gm, "")
@@ -320,6 +343,33 @@ export async function convertOxrResponse(
   let imageOk = 0;
   let imageFail = 0;
 
+  /** 下载时顺手记下的原始像素宽高（按落盘文件名索引）——内嵌图靠它保比例 */
+  const imagePx = new Map<string, { w: number; h: number }>();
+
+  /** 读 PNG/JPEG 的像素宽高。不引依赖；解析不出来返回 null（调用方退回缺省比例）。 */
+  function imageSize(buf: Buffer): { w: number; h: number } | null {
+    // PNG：IHDR 的宽高在第 16/20 字节起（大端）
+    if (buf.length >= 24 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e) {
+      return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) };
+    }
+    // JPEG：扫 SOF0..SOF3/SOF5..SOF15（排除 DHT/JPG/DAC）取段内高宽
+    if (buf.length > 4 && buf[0] === 0xff && buf[1] === 0xd8) {
+      let i = 2;
+      while (i + 9 < buf.length) {
+        if (buf[i] !== 0xff) {
+          i++;
+          continue;
+        }
+        const marker = buf[i + 1] ?? 0;
+        if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+          return { h: buf.readUInt16BE(i + 5), w: buf.readUInt16BE(i + 7) };
+        }
+        i += 2 + buf.readUInt16BE(i + 2);
+      }
+    }
+    return null;
+  }
+
   /** 下载并按内容哈希命名（同图去重；文件名不含特殊字符，符合「裸文件名」契约） */
   async function fetchImage(url: string): Promise<string | null> {
     try {
@@ -335,6 +385,8 @@ export async function convertOxrResponse(
       }
       const name = `${createHash("sha1").update(buf).digest("hex").slice(0, 12)}.png`;
       writeFileSync(join(imagesDir, name), buf);
+      const px = imageSize(buf);
+      if (px) imagePx.set(name, px);
       imageOk++;
       return name;
     } catch {
@@ -402,10 +454,16 @@ export async function convertOxrResponse(
         continue;
       }
 
-      // 先剥 URL 噪声，再做表格扁平化（正式版会把图片地址写进正文，见 B-96）
-      const rawText = stripImageUrls(String(block.content ?? ""));
+      // ── 内嵌图片（B-96 修正，2026-12-07）：OXR 会把一部分插图写进正文 `![](url)`，
+      // 既没有独立图片块、也没有自己的坐标（正式版《磁场》20 张，实测 `img_url` 为空串）。
+      // 旧实现只在 picture|figure|image 分支取图 ⇒ 这批从不下载；再叠加 URL 清洗后
+      // 连「这里有图」的痕迹都没了 ⇒ 页面上真的缺图。
+      // 现改为：先抽出→下载成独立 image 块，再从正文里剥掉 URL。
+      const inline = extractInlineImages(String(block.content ?? ""));
+      const rawText = stripImageUrls(inline.rest);
       const text = lower === "table" ? htmlTableToText(rawText) : rawText;
-      if (text.trim().length === 0) continue;
+      // 纯图块（如选项整组是图、只剩一个题号）必须保留，故不单以文本为空判丢弃
+      if (text.trim().length === 0 && inline.urls.length === 0) continue;
 
       // 拆行 + 反推字号（缺陷 B）。OXR 正文块**多数不带 \n**，不能靠数 \n 得行数。
       // 联立：① 文本填满块宽 ⇒ 每行 em 数 = 块宽/字号；② 行高 = 行高比×字号
@@ -439,6 +497,73 @@ export async function convertOxrResponse(
         });
         lineTotal++;
       });
+
+      // ── 内嵌图的落位（位置是**估算**，不是还原）──────────────────────────────
+      // 上游没给这批图坐标，能确定的只有两件事：① 它们在原文里的先后顺序；
+      // ② 它们各自的原始像素宽高（下载后读文件头得到）。
+      // 因此按「原比例 + 按块类型选排布方向」放置，绝不压扁单张图。
+      // 方向依据是原卷实测（`tmp/.../crops/q4-orig.png`）：选择题的选项图是**横向并排**的
+      // A/B/C/D 一排；表格里的「图示」行同理；只有题干内的插图是需要纵向堆叠的。
+      // 只用 OXR 自身数据，不引入其它模型的 bbox（跨模型混几何会把图放到错的题上，比缺图更难查，同 N-11）。
+      if (inline.urls.length > 0) {
+        const picked: { name: string; w: number; h: number }[] = [];
+        for (const url of inline.urls) {
+          const name = opts.noImages ? null : await fetchImage(url);
+          const px = name ? imagePx.get(name) : undefined;
+          // 读不到尺寸时退回 4:3，宁可位置偏也不让比例变成随机值
+          picked.push({ name: name ?? "missing.png", w: px?.w ?? 4, h: px?.h ?? 3 });
+        }
+
+        const horizontal = lower === "choice" || lower === "table";
+        const n = picked.length;
+
+        if (horizontal) {
+          const slotW = blockWPt / n;
+          for (let i = 0; i < n; i++) {
+            const it = picked[i];
+            if (!it) continue;
+            const ratio = it.h / Math.max(it.w, 1);
+            let h = slotW * ratio;
+            // 超高就同时收窄，保持原比例（只截高度会压扁）
+            const w = h > blockHPt ? blockHPt / ratio : slotW;
+            h = Math.min(h, blockHPt);
+            const x0 = bbox[0] + i * slotW + (slotW - w) / 2;
+            const imgBox: [number, number, number, number] = [x0, bbox[1], x0 + w, bbox[1] + Math.max(h, 6)];
+            imageBlocks++;
+            paraBlocks.push({
+              type: "image",
+              bbox: imgBox,
+              blocks: [{ lines: [{ spans: [{ image_path: it.name }] }] }],
+            });
+          }
+        } else {
+          // 纵向：宽取块宽 45%，高度跟原比例走；总高超出宿主块则整体等比缩小
+          const targetW = blockWPt * 0.45;
+          const heights = picked.map((it) => (targetW * it.h) / Math.max(it.w, 1));
+          const totalH = heights.reduce((a, b) => a + b, 0);
+          const scale = totalH > blockHPt ? blockHPt / totalH : 1;
+          const w = targetW * scale;
+          // **右对齐**：主链的压图绕排按「文字右缘对齐图片左缘 - 12pt」让位。
+          // 若图顶在块左缘（ix0 = x0），可用宽会被算成 20pt，字号压到 ~1pt，整段题干消失
+          // （2026-12-07 实测：第 2 页题 1 题干全没了就是这个原因）。
+          // 图放右侧，文字在左绕排，宽度至少还剩 55%，与原卷「文左图右」一致。
+          const x0 = Math.max(bbox[0], bbox[2] - w);
+          let y = bbox[1];
+          for (let i = 0; i < n; i++) {
+            const it = picked[i];
+            if (!it) continue;
+            const h = Math.max((heights[i] ?? 0) * scale, 6);
+            const imgBox: [number, number, number, number] = [x0, y, x0 + w, y + h];
+            imageBlocks++;
+            paraBlocks.push({
+              type: "image",
+              bbox: imgBox,
+              blocks: [{ lines: [{ spans: [{ image_path: it.name }] }] }],
+            });
+            y += h;
+          }
+        }
+      }
     }
 
     const pageHPt = Number(((A4_WIDTH_PT * h) / (w || 1)).toFixed(1));

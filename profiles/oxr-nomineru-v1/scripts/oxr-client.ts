@@ -1,6 +1,9 @@
-// ── 受控差异（与基准提交相比）───────────────────────────────────────
-// 基准版在未配 OXR_BASE_URL 时静默用免费档；本包按项目规定移除该默认值并加
-// assertPaidChannel 守卫（禁止静默降级）。行为差异只在「缺配置时响亮失败」。
+// ── 受控差异（与基准提交相比，两处）─────────────────────────────────
+// 1) 基准版在未配 OXR_BASE_URL 时静默用免费档；本包按项目规定移除该默认值并加
+//    assertPaidChannel 守卫（禁止静默降级）；
+// 2) 请求里显式传 element_formats / feature_config（JSON 字符串），锁定
+//    enable_inline_image=true —— 该项为 false 时正文里的图会被上游丢弃。
+// 依据：docs/refs/somark/api/sync.md。
 // ────────────────────────────────────────────────────────────────
 /**
  * oxr-client.ts —— OXR（SoMark）解析 API 客户端 + 自动分片
@@ -81,7 +84,28 @@ async function parseOne(pdfPath: string, retries: number): Promise<Page[]> {
       form.append("api_key", API_KEY);
       form.append("file", new Blob([readFileSync(pdfPath)], { type: "application/pdf" }), basename(pdfPath));
       form.append(FORMAL ? "output_formats[]" : "formats[]", "json");
-      form.append("keep_header_footer", "false");
+      // ── 显式声明输出口径（2026-12-07，依据 docs/refs/somark/api/sync.md）──────────
+      // 为什么不依赖服务端默认值：`feature_config` 的 `enable_inline_image` 直接决定
+      // 「正文里的图还给不给你」—— 实测 false 会让《磁场》的正文图从 20 张掉到 15 张
+      // （figure 块恒为 33，减少的是**被丢弃**，不是转为独立块）。
+      // 不显式传就等于把内容是否丢失交给别人的默认值，属于「静默失败」，
+      // 故此处逐项写死（`DECISIONS §127` 同一条思路）。
+      //
+      // 注意：这两个字段的值必须是 **JSON 字符串**（multipart 扁平字段），
+      // 写成 `feature_config[enable_inline_image]=false` 这种嵌套键会被服务端静默忽略。
+      form.append(
+        "element_formats",
+        JSON.stringify({ image: "url", formula: "latex", table: "html", cs: "image" }),
+      );
+      form.append(
+        "feature_config",
+        JSON.stringify({
+          enable_inline_image: true, // 必须 true：false 会丢掉正文里的图
+          enable_table_image: true, // 表格内图必须保留
+          enable_image_understanding: true, // 生成 alt 描述（图注/可检索性依赖它）
+          keep_header_footer: false, // 页眉页脚丢弃（放入 discarded_blocks，不静默删）
+        }),
+      );
 
       const resp = await fetch(ENDPOINT, {
         method: "POST",
