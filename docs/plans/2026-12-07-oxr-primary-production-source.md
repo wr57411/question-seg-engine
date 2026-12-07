@@ -449,7 +449,7 @@ T01 → T02 → T03 → T04 → T05 → T06 → T07 → T08 → T09 → T10 → 
 | T10 | **已完成** | 差异记录见 `docs/evidence/2026-12-07-oxr-early-profile-ab.md`；完成定义两项均达成（profile 复现早期、MinerU 无回归）。未做完整三栏截图，已在文档 §4.3 如实标注 |
 | T11 | 已完成（提前） | 两本正式版重解析 + A/B（题数/块数/墨迹/图片数） |
 | T12 | **待办（闸门）** | 默认源切换**未执行** |
-| T13 | 部分完成 | `DECISIONS §127`、`AGENTS.md` 红线、`HANDOFF`、`BACKLOG`、`INDEX`、官方文档存档均已落盘；**合回推送未做** |
+| T13 | **已完成** | 文档全部落盘；`git push origin main` 于 2026-12-07 22:24 完成（`13de8e7..796666f`，116 个提交） |
 | T14 | 已完成 | `npm test` 覆盖 `tests/profiles/**/*.test.ts` |
 | T15 | 已完成（**描述更正**） | 冻结策略仅适用于 `render/font-metrics.js`；主链 `stages/reconstruct.js` 是活跃代码，本轮在其内新增字号下限与「图让位」逻辑 |
 
