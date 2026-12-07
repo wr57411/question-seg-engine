@@ -5,7 +5,7 @@
 - 更新时间：2026-12-07T15:22:02+08:00
 - 状态：已确认（用户 2026-12-07 确认失败策略、默认切换时机与 WIP 先提交策略）
 - 项目：question-seg-engine
-- 目标基线：`main@35f00b1`
+- 目标基线：`main@1e15057`（WIP 恢复点；实施基线为规划文档提交后的 main HEAD）
 - 迁移来源：`feature/tool-no-mineru@36d8c33`（本地分支；远端 `origin/feature/tool-no-mineru@72e696d`，本地领先 25 个提交）
 - 方案选择：用户已确认「按依赖选择性迁移」，不整分支合并
 
@@ -167,6 +167,8 @@
 - 本设计不授权 commit、push、合并回 main、部署或真实 API 批量调用。
 - 原子任务将在本设计确认后单独生成，按依赖顺序执行。
 - 合回 main 前需再次确认目标工作区、未提交改动和用户授权。
+
+**实施计划**：[OXR 主力生产源迁移 Implementation Plan](../plans/2026-12-07-oxr-primary-production-source.md)（16 个原子 Task，待实施授权）。
 
 ## 8. Builder check 决议
 
