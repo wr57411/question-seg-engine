@@ -16,8 +16,9 @@
  * uncovered-layout / block-dedup），**不 import 引擎 src/**。
  */
 import { prettifyLatex } from "./latex-display.js";
-import { baseFontOfPage, clampByWidth, fontForBlock, isVerticalText } from "./font-metrics.js";
+import { baseFontOfPage, clampByWidth, emWidthOf, fontForBlock, hasTwoDimensionalMath, isVerticalText, renderedTextOf } from "./font-metrics.js";
 import { contentLabelPlacements } from "./uncovered-layout.js";
+import { columnBounds, detectOptionGroups, layoutOptionGroup } from "./option-columns.js";
 import { mergePlan } from "./block-dedup.js";
 import { stackContents, tagStackPlacements } from "./tag-layout.js";
 import { parseTableHtml } from "./table-html.js";
@@ -35,7 +36,7 @@ import { parseTableHtml } from "./table-html.js";
  * @typedef {{ width: number, height: number, blocks: Block[], questions: PageQuestion[], columns?: number, discarded?: Block[], uncovered?: Uncovered[], ocrFill?: OcrItem[] }} Page
  * @typedef {{ text: string, short: string, name: string, color: string }} TagLike
  * @typedef {{ key: string, q: PageQuestion, tags: TagLike[], side: "left" | "right", topPx: number }} TagEntry
- * @typedef {{ doc?: string, paneW: number, diagnostics?: boolean, candidateStyle?: boolean, onChipClick?: ((q: PageQuestion, p: Page) => void) | null, resolveTags?: ((q: PageQuestion, p: Page) => TagLike[] | null) | null, ocrFill?: boolean, assignmentBadge?: ((q: PageQuestion, p: Page) => { topics: number, categories: number } | null) | null }} RenderOpts
+ * @typedef {{ doc?: string, paneW: number, diagnostics?: boolean, uncovered?: boolean, candidateStyle?: boolean, optionLayout?: boolean, onChipClick?: ((q: PageQuestion, p: Page) => void) | null, resolveTags?: ((q: PageQuestion, p: Page) => TagLike[] | null) | null, ocrFill?: boolean, assignmentBadge?: ((q: PageQuestion, p: Page) => { topics: number, categories: number } | null) | null }} RenderOpts
  * @typedef {import("./table-html.js").ParsedTable} ParsedTable
  */
 
@@ -267,7 +268,10 @@ export function tableNode(b, p, canvasW = CANVAS_W, baseFont = null, doc = "") {
 export function blockNode(b, p, canvasW = CANVAS_W, baseFont = null, mergeCtx = null, doc = "") {
   if (mergeCtx?.drop.has(b.i)) return null;
   const m = mergeCtx?.keep.get(b.i);
-  const blk = m ? { ...b, text: m.text, bbox: m.bbox } : b;
+  // 绕排块（带 __forceFontPx）的 bbox 是**重排算出来的**，不能被去重合并的原始 bbox 覆盖，
+  // 否则绕排白算（2026-11-26 实测：第22页题5 的块被 merge 过，重排完全失效）。
+  const isReflowed = typeof /** @type {any} */ (b).__forceFontPx === "number";
+  const blk = m && !isReflowed ? { ...b, text: m.text, bbox: m.bbox } : b;
   const node = posStyle(el("div", `blk blk-line kind-${blk.kind}`), blk.bbox, p.width, p.height);
   node.title = m ? `${blk.text} ｜（上游把本行读成两个重叠块，已合并）` : (blk.text ?? "");
   if (blk.kind === "image" && blk.img) {
@@ -283,7 +287,26 @@ export function blockNode(b, p, canvasW = CANVAS_W, baseFont = null, mergeCtx = 
     // 宽度安全上限（R3/R5）：行高模型对个别行（页眉页脚/计划用时/短标签）会过冲，
     // 夹到 bbox 宽以免压到相邻块；纯 CJK 未溢出的块不受影响（见 font-metrics.js clampByWidth）。
     // Task 14：传入同页块池，供「同栏挤压」结构判据（框被撑大的碎尾退回基准字号）。
-    txt.style.fontSize = `${clampByWidth(fontForBlock(blk, p.width, canvasW, baseFont, p.blocks), blk, p.width, canvasW)}px`;
+    // 绕排块带 __forceFontPx（按行高定的字号）：再用 clampByWidth 按窄框压一遍，
+    // 就会把字压到 2px 级（2026-11-26 实测 1.65px）。故强制字号优先。
+    const autoH = /** @type {any} */ (b).__autoHeight === true;
+    if (autoH) {
+      // 自适应绕排：宽度已缩到图左缘，高度让内容自己撑开（绝对定位 + height:auto 可行）
+      node.style.height = "auto";
+      node.style.whiteSpace = "normal";
+      node.style.overflow = "visible";
+      // .txt 是 display:block + width:auto，在绝对定位父元素里会**按内容撑开**而越过框宽
+      // → 文字溢出压图（2026-11-26 实测题5）。强制等于框宽 + 允许在任意汉字间断行。
+      const tspan = /** @type {HTMLElement | null} */ (node.querySelector(".txt"));
+      if (tspan) {
+        tspan.style.width = "100%";
+        tspan.style.whiteSpace = "normal";
+        tspan.style.wordBreak = "break-all";
+        tspan.style.overflowWrap = "anywhere";
+      }
+    }
+    const forced = /** @type {any} */ (b).__forceFontPx;
+    txt.style.fontSize = `${typeof forced === "number" && forced > 0 ? forced : clampByWidth(fontForBlock(blk, p.width, canvasW, baseFont, p.blocks), blk, p.width, canvasW)}px`;
     node.append(txt);
     // 竖排块（R4）：字号已按 bboxW 定，排布方向也要竖排，否则文字仍横向越出窄框
     if (isVerticalText(blk.bbox, blk.text ?? "")) node.classList.add("blk-vertical");
@@ -319,6 +342,18 @@ export function appendBlockNodes(c, p, canvasW, baseFont, mergeCtx, doc = "", ca
   // 表格块自带 bbox（就是表格整块框）。被这个框**完整覆盖**的其它行块，其文本已由网格呈现
   // ⇒ 不再重复画（否则网格上叠一层压平文字，正是用户看到的「几行乱字」）。
   // 判据是**几何包含**（确定性），不是"猜哪些块属于表格"。
+  const reflow = ENABLE_IMAGE_REFLOW ? reflowAroundImages(p) : new Map();
+  // 页内选择题基准字号（用户 2026-11-26）：取本页所有「A./B./C./D. 开头」的选项块，
+  // 各自按行高模型算字号后取中位数 ⇒ 整页选项统一字号，不再逐行被「框宽÷字宽」夹小。
+  // 逐行夹会让同类选项字号不一致（第22页题4：A/B/C 2.70px vs D 3.15px），根源是内容长度不同。
+  const optionBase = (() => {
+    const sizes = p.blocks
+      .filter((b) => b.kind === "text" && /^[A-D][.．、]/.test(String(b.text ?? "").trim()))
+      .map((b) => fontForBlock(b, p.width, canvasW, baseFont, p.blocks))
+      .filter((n) => n > 0)
+      .sort((a, b2) => a - b2);
+    return sizes.length ? sizes[Math.floor(sizes.length / 2)] ?? null : null;
+  })();
   const tableBlocks = p.blocks.filter((b) => b.kind === "table" && b.html);
   /** @type {Set<number>} */
   const coveredByTable = new Set();
@@ -330,13 +365,89 @@ export function appendBlockNodes(c, p, canvasW, baseFont, mergeCtx, doc = "", ca
       if (x0 >= rx0 - 1 && y0 >= ry0 - 1 && x1 <= rx1 + 1 && y1 <= ry1 + 1) coveredByTable.add(b.i);
     }
   }
+  // ── 重复文本块（上游把同一段文字输出成两套）──
+  // 实测（2026-11-26 第23页题5）：OXR 同时对同一段正文给出「窄框版」和「全栏版」，
+  // 文本几乎相同、bbox 大面积重叠 ⇒ 两套叠着画 = 重影。oxr-convert 的 dedupe 比的是
+  // 「短块 vs 长块前缀」相似度，本例前缀不同（短块带题号「5. [安徽…] 如图所示,」、
+  // 长块从「示，」起）只有 ~0.5，被放过。
+  // 这里改用**包含关系**（几何重叠 ≥0.6 且短块文本被长块完整包含）⇒ 只画长块。
+  // 全库仅 2 处（另一处在《深度解析》），故放展示层：不必为 2 处重导出全库。
+  /** @type {Set<number>} */
+  const duplicateText = new Set();
+  {
+    const core = (/** @type {string} */ s) => String(s ?? "").replace(/\s+/g, "");
+    const texts = p.blocks.filter((b) => b.kind === "text" && Array.isArray(b.bbox) && (b.text ?? "").length >= 10);
+    for (let i = 0; i < texts.length; i++) {
+      for (let j = i + 1; j < texts.length; j++) {
+        const A = texts[i];
+        const B = texts[j];
+        const [ax0, ay0, ax1, ay1] = A.bbox;
+        const [bx0, by0, bx1, by1] = B.bbox;
+        const oy2 = Math.min(ay1, by1) - Math.max(ay0, by0);
+        const ox2 = Math.min(ax1, bx1) - Math.max(ax0, bx0);
+        if (oy2 <= 0 || ox2 <= 0) continue;
+        const hr = oy2 / Math.max(1, Math.min(ay1 - ay0, by1 - by0));
+        const wr = ox2 / Math.max(1, Math.min(ax1 - ax0, bx1 - bx0));
+        if (hr < 0.6 || wr < 0.6) continue;
+        const ca = core(/** @type {string} */ (A.text));
+        const cb = core(/** @type {string} */ (B.text));
+        if (ca.length < 10 || cb.length < 10) continue;
+        if (ca.length <= cb.length) {
+          if (cb.includes(ca)) duplicateText.add(A.i);
+        } else if (ca.includes(cb)) {
+          duplicateText.add(B.i);
+        }
+      }
+    }
+  }
+  // 分栏判定：只有「左右两侧都有块、且中线附近几乎无块跨越」才算分栏书。
+  // 不分栏的书 colCtx.twoCol=false ⇒ 跨栏约束不生效（用户 2026-11-26 明确要求）。
+  const colCtx = (() => {
+    const bs = p.blocks.filter((b) => Array.isArray(b.bbox));
+    const W = p.width || 596;
+    const bd = columnBounds(p);
+    const mid = bd.midEdge > 0 && bd.midEdge < W ? bd.midEdge : W / 2;
+    let left = 0;
+    let right = 0;
+    let cross = 0;
+    for (const b of bs) {
+      const [x0, , x1] = b.bbox;
+      if (x1 <= mid + 10) left++;
+      else if (x0 >= mid - 10) right++;
+      else cross++;
+    }
+    const twoCol = left >= 3 && right >= 3 && cross <= Math.max(1, bs.length * 0.1);
+    return { twoCol, mid };
+  })();
   const nodes = p.blocks.map((b) => {
-    if (coveredByTable.has(b.i)) return null;
+    if (coveredByTable.has(b.i) || duplicateText.has(b.i)) return null;
     if (b.kind === "table" && b.html) {
       const tn = tableNode(b, p, canvasW, baseFont, doc);
       if (tn) return tn;
     }
-    return blockNode(b, p, canvasW, baseFont, mergeCtx, doc);
+    const wl = reflow.get(b.i);
+    // 重排块：换 bbox + 按行高定字号（pt→canvas px），不再受窄框夹制
+    // 字号与正常块**同源**：用原始 bbox 走 fontForBlock（行高 ×1.03 + 与页基准融合），
+    // 不能直接用裁窄后的 bbox（会被宽度项带小），也不能只取 bbox 高（少 1.03 系数）。
+    const isOption = b.kind === "text" && /^[A-D][.．、]/.test(String(b.text ?? "").trim());
+    const baseFontPx = isOption && optionBase ? optionBase : undefined;
+    const base = wl
+      ? {
+          ...b,
+          bbox: wl.bbox,
+          // 绕排块字号：选项用页内选项基准；其他（题干等）用行高模型，**不按窄框夹**
+          // —— 夹了会把题干压到 2.85px，与未绕排的下一行（4px）不一致（2026-11-26 实测题5）。
+          // 取「基准字号」与「绕排算出的可容纳字号」中较小者（用户：宁可字小，不许改框高）
+          __forceFontPx: Math.min(
+            baseFontPx ?? fontForBlock(b, p.width, canvasW, baseFont, p.blocks),
+            (wl.fs / p.width) * canvasW,
+          ),
+          __autoHeight: wl.autoHeight === true,
+        }
+      : baseFontPx
+        ? { ...b, __forceFontPx: baseFontPx }
+        : b;
+    return blockNode(avoidImageOverlap(base, p, colCtx), p, canvasW, baseFont, mergeCtx, doc);
   });
   // `ocr: true` 的块是**从 OCR 候选补进来的题号行**（上游整行漏识别，见 export-stages 的
   // injectOcrQuestionLines）⇒ 默认用青绿候选样式渲染，绝不与引擎原文混淆（G1）。
@@ -359,6 +470,7 @@ export function appendBlockNodes(c, p, canvasW, baseFont, mergeCtx, doc = "", ca
     if (n) n.dataset.bi = String(i); // 块索引 = p.blocks 下标（stages.json 的 i）
   });
   for (const n of nodes) if (n) c.append(n);
+  applyReflowShift(c, p, reflow);
   return nodes;
 }
 
@@ -619,6 +731,9 @@ export function legend(items) {
  * @param opts.paneW           该栏可用宽度（px）；字号换算与留白都按它算
  * @param opts.diagnostics     是否画审计标记（解析遗漏 + 丢弃块）。**默认 false**
  *                             —— 这些标记原版书上没有，默认画就不像原版书了
+ * @param opts.uncovered       是否画「解析遗漏」标记（内容级洋红框 / 家具级灰虚线）。
+ *                             **默认 true**（仅当 diagnostics 为真时才有意义）——
+ *                             对比视图再叠一层用户开关（默认关），见 stages.js 的 state.uncovered
  * @param opts.candidateStyle  是否给 OCR 补入内容加候选样式。**默认 true**
  *                             —— 红线 G1：候选不得与引擎原文混淆
  * @param opts.onChipClick     点题号牌的回调 `(question, page) => void`
@@ -639,6 +754,8 @@ export function renderPaper(p, opts = {}) {
     doc = "",
     paneW = 0,
     diagnostics = false,
+    uncovered = true,
+    optionLayout = false,
     candidateStyle = true,
     onChipClick = null,
     resolveTags = null,
@@ -680,6 +797,7 @@ export function renderPaper(p, opts = {}) {
   if (diagnostics) renderDiscardedInto(c, p, innerW); // 对比栏宽口径：丢弃块也必须用 innerW（R2）
   const baseFont = baseFontOfPage(p.blocks, p.width, innerW);
   appendBlockNodes(c, p, innerW, baseFont, mergeContext(p), doc, candidateStyle); // 同页块级重复并集合并（Task 15）
+  if (optionLayout) applyOptionLayout(c, p); // 选项组列布局还原（见 option-columns.js）
 
   // ⚠️ 号牌**不能**挂在画布内部：`.canvas` 有 `overflow: hidden`（「画布边界裁切」的既定决策，不改），
   // 挂在画布外侧的号牌会被**裁掉**（DOM 里有、位置也对，就是看不见 —— 2026-10-12 实测踩到）。
@@ -772,7 +890,7 @@ export function renderPaper(p, opts = {}) {
   }
 
   if (ocrFill) ocrFillInto(c, p, innerW, candidateStyle); // 候选补行：默认不画（见 opts.ocrFill）
-  if (diagnostics) uncoveredInto(c, p, innerW); // 再画遗漏标记（盖得住候选，符合原顺序）
+  if (diagnostics && uncovered) uncoveredInto(c, p, innerW); // 再画遗漏标记（盖得住候选，符合原顺序）；开关见 opts.uncovered
   // 注意：**不要再次 append(c)** —— c 已经在 wrap 里；重复 append 会把它移出容器，
   // 号牌就又回到被 `.canvas{overflow:hidden}` 裁掉的状态。
   // 表格字号适配必须在**挂载后**做：节点进文档才有 clientHeight。
@@ -780,4 +898,213 @@ export function renderPaper(p, opts = {}) {
   if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => fitTables(wrap));
 
   return { wrap, canvas: c, innerW };
+}
+
+/**
+ * 把「被压成一列」的选项组按列还原（见 `option-columns.js` 的判据与阈值）。
+ * 只改节点定位，**不改数据**（检测不改写）；文字变窄后允许折行。
+ * @param {HTMLElement} c 内容画布
+ * @param {Page} p 整页快照
+ */
+function applyOptionLayout(c, p) {
+  const groups = detectOptionGroups(p);
+  if (!groups.length) return;
+  const bounds = columnBounds(p);
+  for (const g of groups) {
+    for (const { i, bbox } of layoutOptionGroup(g, bounds, p.width)) {
+      const node = /** @type {HTMLElement | null} */ (c.querySelector(`[data-bi="${i}"]`));
+      if (!node) continue;
+      posStyle(node, bbox, p.width, p.height);
+      node.style.whiteSpace = "normal"; // 列变窄：允许折行，否则会被裁掉
+      node.style.overflow = "visible"; // 分式/上标可能超出墨迹框，别裁（高度已按行距给足）
+    }
+  }
+}
+
+/** 文字绕排是否启用（见下方 avoidImageOverlap 的说明）。 */
+const ENABLE_IMAGE_WRAP = false;
+
+/**
+ * **文字绕排：文字框横跨图片时，把右边界收到图片左缘**（不改数据，只改渲染用的副本）。
+ *
+ * 用户 2026-11-26 给的两条特征（原话：「图片的 y 坐标与文本框的 y 坐标重合；文本框的左边缘
+ * 与图片的右边缘挤压」）落成可计算判据，四条同时满足才算「压过去」：
+ *   ① y 方向有重叠（同一行）
+ *   ② 文字左缘在图左缘**左侧**（否则是图内文字）。实测这条仍拦下 **59 处**，
+ *      样例都不是「压图」而是「本来就是图里的东西」：页脚「翻开即得 快速对答案」跨小图标、
+ *      栏目名「题图剖析」「方法总结」、$\sqrt[4]{…}$ 被读成文本、图注「图(a) 圆盘在水平雪地」。
+ *   ③ 横向覆盖图片 ≥60%（只是擦边不算）—— 实测「文字宽 > 图宽」这条**完全不起作用**
+ *      （全库被它排除而 ③ 没排除的为 0 例），已删；图注靠 ②「起点在图内」即可排除。
+ *
+ * 反例（必须放过的）：图注「甲」`[94.3,251.6,103.9,261.7]` 落在图 `[51.3,174.8,281.3,262.5]`
+ * 内部 —— 文字比图窄、起点在图内，②③ 都不满足 ⇒ 不动。
+ *
+ * 实测（《新高考版》）：第22页题1/2/4/5 共 10 处命中；第23页题5 因数据已按原卷绕排对齐而 0 处。
+ *
+ * ④ **分栏书必须同栏**（用户 2026-11-26 补充）：文字与图片要落在一页中线同一侧；
+ *    跨栏说明是相邻栏的内容，不算压图。不分栏的书（`col.twoCol=false`）不做此约束。
+ *
+ * @param {Block} b
+ * @param {Page} p
+ * @param {{ twoCol: boolean, mid: number }} col
+ * @returns {Block} 原块或裁剪后的副本
+ */
+function avoidImageOverlap(b, p, col) {
+  // ⚠️ 暂时关闭：单纯裁窄会让 clampByWidth 把字号压到 ~1.6px（正常 ~11px），不可读。
+  // 正确的绕排必须「保持字号 + 重新折行 + 后续块下移」，属排版重排，待方案确认后再接。
+  // 识别部分（判据）已验证有效，保留代码供启用。
+  if (!ENABLE_IMAGE_WRAP) return b;
+  if (b.kind !== "text" || !String(b.text ?? "").trim()) return b;
+  if (!Array.isArray(b.bbox)) return b;
+  const [x0, y0, x1, y1] = b.bbox;
+  const w = x1 - x0;
+  if (!(w > 0)) return b;
+  let right = x1;
+  for (const im of p.blocks) {
+    if (im.kind !== "image" || !Array.isArray(im.bbox)) continue;
+    const [ix0, iy0, ix1, iy1] = im.bbox;
+    if (Math.min(y1, iy1) - Math.max(y0, iy0) <= 0) continue; // ① y 不重叠
+    if (x0 >= ix0) continue;                                   // ② 起点不在图左边 ⇒ 图内文字（图注/栏目标题/被读成文本的图内公式）
+    if (col.twoCol) {
+      const bMid = (x0 + x1) / 2;
+      const iMid = (ix0 + ix1) / 2;
+      if ((bMid < col.mid) !== (iMid < col.mid)) continue;      // ④ 跨栏 ⇒ 不是压图
+    }
+    const imW = Math.max(1, ix1 - ix0);
+    const ov = Math.min(x1, ix1) - Math.max(x0, ix0);
+    if (ov < imW * 0.6) continue;                              // ③ 覆盖不足
+    right = Math.min(right, ix0 - 2);
+  }
+  if (right >= x1 - 0.5) return b;
+  return { ...b, bbox: [x0, y0, Math.max(x0 + 8, right), y1] };
+}
+
+
+/**
+ * 绕排专用的文字宽度估算（em）。
+ * 在 `emWidthOf`（ASCII 逐字实测、CJK=1.0）基础上修正两类高估：
+ *   · 希腊字母 U+0370–03FF（α β θ）：实际约 0.6em，`emWidthOf` 记 1.0 ⇒ 每个 −0.4
+ *   · 数学运算符/箭头 U+2190–22FF（× ° √ ≈ ≤）：实际约 0.7em ⇒ 每个 −0.3
+ * 实测「α β θ × ° √ ≈ ≤」：原算 9.75em，修正后 6.55em（实测更接近 6.5）。
+ * @param {string} text
+ */
+function emForReflow(text) {
+  const r = renderedTextOf(text);
+  let em = emWidthOf(r);
+  for (const ch of r) {
+    const c = ch.codePointAt(0) ?? 0;
+    if (c >= 0x370 && c <= 0x3ff) em -= 0.4;
+    else if (c >= 0x2190 && c <= 0x22ff) em -= 0.3;
+  }
+  return Math.max(1, em);
+}
+
+/** 图片旁文字绕排重排是否启用（见 reflowAroundImages）。 */
+const ENABLE_IMAGE_REFLOW = true;
+
+/**
+ * **图片旁文字绕排**：与图片纵向重叠的文本行，按「图左缘」的可用宽重新断行；
+ * 折出的行顺延，题内后续行随之下移。
+ *
+ * 背景（2026-11-26 实测第6页题2）：OXR 给的行 bbox 比实际文字宽得多（把行末空白、
+ * 甚至图片占位都算进去），渲染时 `clampByWidth` 又按这个虚宽定字号 ⇒ 字号被压到 2.65px、
+ * 文字被拉长盖到图片上。原卷上那行本来是**折成两行、止于图片左侧**的。
+ * 所以这里按「可用宽 = 图左缘 − 行左缘」重新断行，并用行高定字号（不按框宽）。
+ *
+ * 只在**题内**重排；若重排后整体超出原题范围过多（会压到下一题），整题放弃，保持原样。
+ *
+ * @param {Page} p
+ * @returns {Map<number, { bbox: number[], fs: number, autoHeight?: boolean, availPx?: number }>} 块索引 → 新布局（未命中不在表里）
+ */
+function reflowAroundImages(p) {
+  /** @type {Map<number, { bbox: number[], fs: number, autoHeight?: boolean, availPx?: number }>} */
+  const layout = new Map();
+  const imgs = (p.blocks ?? []).filter((b) => b.kind === "image" && Array.isArray(b.bbox));
+  if (!imgs.length) return layout;
+  const CM = 28.35; // 1cm = 28.35pt（A4 宽 596pt / 21cm）
+
+  for (const b of p.blocks) {
+    if (b.kind !== "text" || !Array.isArray(b.bbox)) continue;
+    const t = String(b.text ?? "").trim();
+    if (!t) continue;
+    // 不再限定「只处理选项块」：题干行压图同样要绕（用户 2026-11-26：第22页题1/题5 的题干
+    // 一直压在图上）。图注仍靠下面的 x0 >= ix0 排除。
+    const [x0, y0, x1, y1] = b.bbox;
+    const fs = Math.max(6, y1 - y0); // 字号≈行高
+
+    for (const im of imgs) {
+      const [ix0, iy0, ix1, iy1] = im.bbox;
+      // Y 方向必须**实质**重叠：只擦边 1pt 不算压图。
+      // 反例（2026-11-26 第27页题10 的 A 选项）：框 y 489.6–500.8、图到 490.5，只重叠 0.9pt，
+      // 被判压图后裁到图左缘（可用宽仅 60pt），字号被压到 2.76px 几乎消失。
+      const oy = Math.min(y1, iy1) - Math.max(y0, iy0);
+      if (oy <= 0 || oy < (y1 - y0) * 0.3) continue;
+      // X 方向必须相交（否则是另一栏的图）
+      if (x0 >= ix1) continue;
+      // **判据（用户 2026-11-26）：选项框右缘超过图片左缘 1cm 以上 ⇒ 压图**
+      if (x1 <= ix0 + CM) continue;
+
+      // 处理：右边界对齐图片左缘，宽度缩一点避免贴住；文字从这里**自适应换行**
+      // （高度交给浏览器按内容撑开，不再用 em 估算行数 —— 估算对公式/符号不准）
+      const right = Math.max(x0 + 20, ix0 - 12); // 与图片留 12pt 间隙
+      // 用户 2026-11-26 定案：**框的总高度不能改，宁可把字缩小**。
+      // 做法：从「一行放下」的字号起，按 em 估算行数迭代缩小，直到 n 行 × 行高 装进原框高。
+      // 迭代能自动吸收 em 估算误差（中文/公式估偏 10% 也收敛）。
+      const boxH = Math.max(1, y1 - y0);
+      const ems0 = emForReflow(t);
+      let size = (right - x0) / ems0;
+      for (let k = 0; k < 8; k++) {
+        const perLine = Math.max(1, (right - x0) / Math.max(0.1, size));
+        const n = Math.max(1, Math.ceil(ems0 / perLine));
+        if (n * size * 1.15 <= boxH + 0.5) break;
+        size *= 0.88;
+      }
+      layout.set(b.i, { bbox: [x0, y0, right, y1], fs: Math.min(fs, size), autoHeight: false });
+      break;
+    }
+  }
+  return layout;
+}
+
+/**
+ * 绕排块折行后**把多出来的高度顺延给同题后续块**（否则折出来的行会压住下一块）。
+ *
+ * 为什么要等渲染：折几行由浏览器按真实字形决定，JS 拿不到；只能在插入文档后用
+ * `offsetHeight` 实测，和「按原 bbox 比例应有的高度」比对得到增量。
+ * 用 requestAnimationFrame + isConnected 重试，避免 renderPaper 返回时节点还没进文档。
+ *
+ * @param {HTMLElement} c 内容画布
+ * @param {Page} p 整页快照
+ * @param {Map<number, unknown>} reflown 参与绕排的块索引
+ */
+function applyReflowShift(c, p, reflown) {
+  if (!reflown.size) return;
+  const run = (/** @type {number} */ tries = 0) => {
+    if (!c.isConnected || !c.clientHeight) {
+      if (tries < 30) requestAnimationFrame(() => run(tries + 1));
+      return;
+    }
+    const canvasH = c.clientHeight;
+    for (const q of p.questions ?? []) {
+      const qb = q.blocks ?? [];
+      if (!qb.some((i) => reflown.has(i))) continue;
+      const items = qb
+        .map((i) => ({ i, el: /** @type {HTMLElement | null} */ (c.querySelector(`[data-bi="${i}"]`)), b: p.blocks[i] }))
+        .filter((x) => x.el && x.b);
+      items.sort((a, b) => a.b.bbox[1] - b.b.bbox[1]);
+      let shift = 0;
+      for (const it of items) {
+        if (shift > 0.01 && it.el) {
+          const top = parseFloat(String(it.el.style.top)) || 0;
+          it.el.style.top = `${top + shift}%`;
+        }
+        if (reflown.has(it.i) && it.el) {
+          const expected = ((it.b.bbox[3] - it.b.bbox[1]) / p.height) * canvasH;
+          const d = it.el.offsetHeight - expected;
+          if (d > 1) shift += (d / canvasH) * 100;
+        }
+      }
+    }
+  };
+  requestAnimationFrame(() => run());
 }

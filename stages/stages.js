@@ -125,8 +125,34 @@ const CANDIDATE_STYLE = new URLSearchParams(location.search).get("ocr") === "1";
  */
 const SHOW_OCR_FILL = new URLSearchParams(location.search).get("fill") === "1";
 
-/** @type {{ doc: string | null, effectiveDoc: string | null, data: Snapshot | null, stage: number, page: number, highlight: string | null }} */
-const state = { doc: null, effectiveDoc: null, data: null, stage: 0, page: 0, highlight: null };
+/** 对比视图「解析遗漏」开关的本机记忆键（换视图/重载保持；与 URL 参数同口径）。 */
+const UNCOVERED_KEY = "stages.uncovered";
+
+/**
+ * 对比视图是否显示「解析遗漏」标记（内容级洋红框 / 家具级灰虚线 + 底部图例）：**默认关**。
+ *
+ * 三处一致（照 final 页 `?audit=1` 的风格）：
+ *   ① URL 参数 `?uncovered=1` 开、`?uncovered=0` 关（可分享/收藏，优先级最高）；
+ *   ② 工具栏复选框（仅「对比」阶段可见，触屏目标 ≥44px）；
+ *   ③ localStorage 记忆（`stages.uncovered`），无参数时按上次选择。
+ *
+ * 默认关的理由与 `ocr` / `fill` 同：这些标记原版书上没有，默认糊在页面上不像原版书，
+ * 需要核查漏识别时再开。
+ * @returns {boolean}
+ */
+function resolveUncovered() {
+  const q = new URLSearchParams(location.search).get("uncovered");
+  if (q === "1") return true;
+  if (q === "0") return false;
+  try {
+    return localStorage.getItem(UNCOVERED_KEY) === "1";
+  } catch {
+    return false; // 隐私模式等 localStorage 不可用：不猜，按默认关
+  }
+}
+
+/** @type {{ doc: string | null, effectiveDoc: string | null, data: Snapshot | null, stage: number, page: number, highlight: string | null, uncovered: boolean }} */
+const state = { doc: null, effectiveDoc: null, data: null, stage: 0, page: 0, highlight: null, uncovered: resolveUncovered() };
 
 /**
  * 取页面骨架（index.html）里的固定节点。这些 id 全部写死在骨架里、本文件的每次调用都命中，
@@ -186,6 +212,8 @@ async function load() {
   viewerLink.href = `/viewer/?doc=${enc(/** @type {string} */ (state.effectiveDoc))}`;
   buildStepper();
   buildPager();
+  initCompareToggle();
+  initPageFloat();
   render();
 }
 
@@ -242,18 +270,82 @@ function buildPager() {
     sel.append(o);
   });
   sel.addEventListener("change", () => {
-    state.page = Number(sel.value);
-    render();
+    goPage(Number(sel.value));
   });
   const prev = /** @type {HTMLButtonElement} */ ($("page-prev"));
   const next = /** @type {HTMLButtonElement} */ ($("page-next"));
-  prev.addEventListener("click", () => {
-    if (state.page > 0) { state.page--; render(); }
-  });
-  next.addEventListener("click", () => {
-    if (state.page < data.pages.length - 1) { state.page++; render(); }
+  prev.addEventListener("click", () => goPage(state.page - 1));
+  next.addEventListener("click", () => goPage(state.page + 1));
+}
+
+/**
+ * 翻页并**保持滚动位置**（2026-11-22 用户需求：翻完页直接定位到当前位置，
+ * 不用重新往下滑）。为什么必须显式保存/恢复：render() 先 `replaceChildren()`
+ * 清空画布，页面高度瞬间塌陷，浏览器把 scrollTop 钳到 0，新页渲染完就停在顶部。
+ * 同页不滚（跳页下拉选当前页不应有动作）；越界静默忽略（与既有按钮语义一致）。
+ * @param {number} n 目标页（0 基）
+ */
+function goPage(n) {
+  const data = /** @type {Snapshot} */ (state.data);
+  if (!Number.isInteger(n) || n < 0 || n >= data.pages.length || n === state.page) return;
+  const y = window.scrollY;
+  state.page = n;
+  render();
+  window.scrollTo(0, y);
+  // 页图是异步加载：render() 同步返回时文档高度塌陷，上面的 scrollTo 会被钳到 0；
+  // 等新页未就位的图全部加载完，再校准一次滚动位置（2026-11-22 实测第 1 次校准被钳）。
+  const pending = (
+    /** @type {NodeListOf<HTMLImageElement>} */ (document.querySelectorAll("#canvas-wrap img"))
+  );
+  const loading = [...pending].filter((im) => !im.complete);
+  if (!loading.length) return;
+  let left = loading.length;
+  for (const im of loading) {
+    im.addEventListener("load", () => {
+      left -= 1;
+      if (left === 0) window.scrollTo(0, y);
+    }, { once: true });
+    im.addEventListener("error", () => {
+      left -= 1;
+      if (left === 0) window.scrollTo(0, y);
+    }, { once: true });
+  }
+}
+
+/* ── 右侧就地翻页按钮（视口右缘垂直居中；质检列表页无页码，隐藏）── */
+function initPageFloat() {
+  const mk = (/** @type {string} */ cls, /** @type {string} */ label) => {
+    const b = /** @type {HTMLButtonElement} */ (el("button", `page-float ${cls}`, label));
+    b.type = "button";
+    b.setAttribute("aria-label", cls === "prev" ? "上一页" : "下一页");
+    return b;
+  };
+  const fp = mk("prev", "‹");
+  const fn = mk("next", "›");
+  fp.addEventListener("click", () => goPage(state.page - 1));
+  fn.addEventListener("click", () => goPage(state.page + 1));
+  document.body.append(fp, fn);
+}
+
+/* ── 对比视图「解析遗漏」开关 ── */
+/**
+ * 绑定工具栏复选框（仅「对比」阶段可见，见 render）。
+ * 勾选变化：更新 state → 写 localStorage（换视图/重载保持）→ 重渲染当前页。
+ */
+function initCompareToggle() {
+  const box = /** @type {HTMLInputElement} */ ($("uncovered-check"));
+  box.checked = state.uncovered;
+  box.addEventListener("change", () => {
+    state.uncovered = box.checked;
+    try {
+      localStorage.setItem(UNCOVERED_KEY, box.checked ? "1" : "0");
+    } catch {
+      /* localStorage 不可写（隐私模式等）：只本次会话生效，不猜 */
+    }
+    render();
   });
 }
+
 
 /** @param {Page} p */
 function syncToolbar(p) {
@@ -265,6 +357,10 @@ function syncToolbar(p) {
   const nextBtn = /** @type {HTMLButtonElement} */ ($("page-next"));
   prev.disabled = p.index === 0;
   nextBtn.disabled = p.index === last;
+  const fp = /** @type {HTMLButtonElement | null} */ (document.querySelector(".page-float.prev"));
+  const fn = /** @type {HTMLButtonElement | null} */ (document.querySelector(".page-float.next"));
+  if (fp) fp.disabled = p.index === 0;
+  if (fn) fn.disabled = p.index === last;
   /** @type {HTMLSelectElement} */ ($("page-jump")).value = String(p.index);
   const origin = /** @type {HTMLAnchorElement} */ ($("origin-link"));
   origin.href = `/data/out/${enc(doc)}/origin.pdf#page=${p.index + 1}`;
@@ -573,6 +669,7 @@ function renderFinal(p) {
       doc,
       paneW: CANVAS_W,
       diagnostics: false,
+      optionLayout: true, // 选项组列还原（4列）：成品视图与对比页同口径
       candidateStyle: CANDIDATE_STYLE,
       ocrFill: SHOW_OCR_FILL,
       onChipClick: showDetail,
@@ -628,6 +725,8 @@ function renderCompare(p) {
     doc,
     paneW,
     diagnostics: true,
+    uncovered: state.uncovered,
+    optionLayout: true, // 选项组列还原：识别 2列/4列 后按栏宽重排（见 option-columns.js）
     candidateStyle: CANDIDATE_STYLE,
     ocrFill: SHOW_OCR_FILL,
     onChipClick: showDetail,
@@ -636,12 +735,14 @@ function renderCompare(p) {
 
   row.append(left, right);
   $("canvas-wrap").append(row);
-  $("canvas-wrap").append(
-    legend([
-      ["rgba(216,27,96,.85)", "解析遗漏·内容级：原卷有墨迹、解析块未覆盖（疑似漏识别正文）"],
-      ["transparent", "解析遗漏·家具级：页眉装饰/栏间竖线/页边标等版式墨迹（灰细虚线，悬停看详情）"],
-    ]),
-  );
+  if (state.uncovered) {
+    $("canvas-wrap").append(
+      legend([
+        ["rgba(216,27,96,.85)", "解析遗漏·内容级：原卷有墨迹、解析块未覆盖（疑似漏识别正文）"],
+        ["transparent", "解析遗漏·家具级：页眉装饰/栏间竖线/页边标等版式墨迹（灰细虚线，悬停看详情）"],
+      ]),
+    );
+  }
 
   // 整页 OCR 全文（`scripts/ocr-page-fill.ts` 的产物）：**没有 bbox**，所以不能画在纸面上定位；
   // 但它有整页的**完整上下文** —— 单给一份「可通读」的对照文本，用户核对时能一眼看到
@@ -674,6 +775,12 @@ function render() {
   const noToolbar = state.stage === 4; // 质检是列表视图、无页码；成品是逐页重建 ⇒ 要翻页栏
   $("toolbar").hidden = noToolbar;
   $("origin-link").hidden = noToolbar;
+  $("uncovered-toggle").hidden = state.stage !== 6;
+  const floatShown = state.stage !== 4;
+  const fpFloat = /** @type {HTMLButtonElement | null} */ (document.querySelector(".page-float.prev"));
+  const fnFloat = /** @type {HTMLButtonElement | null} */ (document.querySelector(".page-float.next"));
+  if (fpFloat) fpFloat.hidden = !floatShown;
+  if (fnFloat) fnFloat.hidden = !floatShown;
 
   const wrap = $("canvas-wrap");
   const extra = $("stage-extra");

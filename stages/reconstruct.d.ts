@@ -16,6 +16,10 @@ export interface PaperOptions {
   doc?: string;
   paneW: number;
   diagnostics?: boolean;
+  /** 是否画「解析遗漏」标记（仅 diagnostics 为真时生效；默认 true，对比视图另有用户开关）。 */
+  uncovered?: boolean;
+  /** 是否按列还原被压扁的选项组（见 option-columns.js；默认 false）。 */
+  optionLayout?: boolean;
   candidateStyle?: boolean;
   onChipClick?: ((q: any, p: any) => void) | null;
   /** 标签解析器：返回该题的标签（纸面**只读渲染**，不做增删）。 */
