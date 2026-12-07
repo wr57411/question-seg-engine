@@ -1,6 +1,6 @@
 # BGX 开发治理资料索引
 
-- 更新时间：2026-12-07T15:34:12+08:00
+- 更新时间：2026-12-07T15:47:00+08:00
 - 技能版本：bgx 2.2.0
 - 项目：question-seg-engine（主入口仍是 [`docs/HANDOFF.md`](../../HANDOFF.md)，本索引只是 bgx 产物的从属导航）
 
@@ -15,17 +15,19 @@
 
 ## 反馈交接尾项续做（2026-12-07）—— C04
 
-- 状态：**自动化尾项完成，未提交**；iPad 真机验收待用户，质量门仍有 B-39/B-88 既存红。交接正文在主入口 [`docs/HANDOFF.md` §0.7.1](../../HANDOFF.md)。
+- 状态：**自动化尾项完成并已提交**；iPad 真机验收待用户，质量门仅剩 B-88 两处既存红。交接正文在主入口 [`docs/HANDOFF.md` §0.7.1](../../HANDOFF.md)。
 - 完成：最终代码全量测试 **641/641**；读库保护新增坏 JSON / 权限 000 两例（RED→GREEN）；浏览器复验修复优先级改后旧行 `scrollIntoView` 无效；首次打开与窄屏/旋转夹取通过。
 - 证据：`tmp/bgx-20261207T143938+0800/final-gates.log`、`store-guard-{red,green}.log`、`final-tail-check-{red,green}.log`、`feedback-tail-ipad-{portrait,landscape}.png`。
 
-## OXR 主力生产源迁移规划（2026-12-07）
+## OXR 早期生产源成套迁移规划（2026-12-07 · v2）
 
-- 状态：**设计已确认，16 个原子 Task 已生成，待实施授权**；当前未迁移业务代码。
-- 设计：[OXR 主力生产源迁移设计](../../specs/2026-12-07-oxr-primary-production-source-design.md)
-- 计划：[OXR 主力生产源迁移 Implementation Plan](../../plans/2026-12-07-oxr-primary-production-source.md)
-- WIP 恢复点：`7cd858d` / `0420776` / `9a74026` / `7434334` / `1e15057`（本地提交，未 push）。
-- 下一项：T01 建立隔离任务工作树；真实 API 探针与合回 main 需另行授权。
+- 状态：**v2 设计已确认，13 个原子 Task 已生成，待实施**；当前未迁移 v2 业务代码。
+- 基准：`c22559b` 早期 OXR 完整方案，只叠加 `bf72177` 纸宽修复；不采用 NoMinerU 后期 M1–M7/V3。
+- 设计：[OXR 早期生产源成套迁移设计 v2](../../specs/2026-12-07-oxr-primary-production-source-design.md)
+- 计划：[OXR 早期生产源成套迁移 Implementation Plan v2](../../plans/2026-12-07-oxr-primary-production-source.md)
+- WIP 恢复点：`7cd858d` / `0420776` / `9a74026` / `7434334` / `1e15057` / `a06f2ff` / `9e55aa6`（本地提交，未 push）。
+- 旧分支 `feat/oxr-primary-production` 的 `f2c27ce`/`5fc31b9` 不合入 v2。
+- 下一项：T01 新建 `feat/oxr-early-primary` 干净工作树；提前授权已覆盖本地开发、两本书最多 6 次上游请求、验收后合回并推送 main。
 
 ## B-39 收口（2026-12-07）—— 墨迹基线逐卷标定
 

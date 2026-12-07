@@ -23,27 +23,31 @@
   测试 357 例 / 配对 420 条 / 渲染基线 7 卷）；`feat/pick-classify` @ `6cc6185`（测试 355 例）。
   oxr 线交接包：[`docs/dev/bgx/reports/2026-10-30-2204-REPORT-会话交接给下一位Agent.md`](dev/bgx/reports/2026-10-30-2204-REPORT-会话交接给下一位Agent.md)
 
-## 0.9 本轮（2026-12-07 · OXR 主力生产源迁移规划与 WIP 恢复点）
+## 0.9 本轮（2026-12-07 · OXR 早期生产源成套迁移规划与 WIP 恢复点）
 
-**一句话**：用户确认把 `feature/tool-no-mineru` 的 OXR 生产链选择性迁到 main，OXR 做默认主力源，MinerU 保留为显式替换源。当前只完成规划与本地恢复点，**尚未开始迁移代码**。
+**一句话**：用户更正迁移目标——要 **OXR 最早那套生产 + 排版方案**，不是 NoMinerU 分支后期 M1–M7/V3 方案。v2 已改为版本化打包 `c22559b + bf72177`，OXR 默认，MinerU 保留 main 当前链为显式替换源。当前只完成规划与本地恢复点，**尚未开始 v2 业务代码迁移**。
 
 **WIP 已提交（用户明确授权本地 commit）**：
 - `7cd858d` B-39 逐卷墨迹基线；
 - `0420776` 反馈优先级/短编号/拖动尾项；
 - `9a74026` 展示层压图绕排与选项列；
 - `7434334` B-37 锚点与 fuse 未命中豁免；
-- `1e15057` 交接文档与 OXR 迁移设计。
+- `1e15057` 交接文档与 OXR 迁移设计；
+- `a06f2ff` 16 个旧原子 Task（已被 v2 取代）；
+- `9e55aa6` 提前授权记录。
 
-工作区现仅剩 `.mimosa/`、`.qoder/`、`.serena/`、`.worktrees/`、`graphify-out/` 等本地工具目录未跟踪，未纳入提交。
+旧任务分支 `feat/oxr-primary-production` 的 `f2c27ce`/`5fc31b9` 仅作调查记录，**不合入 v2**。
+
+**关键证据**：同一份《2相互作用》OXR layout 在 `c22559b` 与当前代码下均为 15 页/1054 块/83 题，块 bbox/文本/类型零差异；当前代码丢 10 处题干末尾 `()` 作答空位，根因是后期噪声规则 `77d7678`。NoMinerU 后期 V3 表格/巨带裁图/标题守卫/V3 行框不属于本包。
 
 **已确认边界**：
-- 不整分支合并；迁移源为本地 `feature/tool-no-mineru@36d8c33`。
-- OXR 失败不自动切 MinerU，只提示 `--parser mineru`；batch 同口径。
-- 最小探针通过后，默认源切换单独成一个提交。
-- 排除反馈、6 维解析册、图谱、图压字审计、V3 真实行框替换等无关能力。
-- 真实 PDF API 探针、合回 main、push 均需另行授权。
+- 行为基准固定 `c22559b`，只叠加 `bf72177` 纸宽修复。
+- 新增 `profiles/oxr-early-v1/` 冻结转换、引擎、导出、排版闭包。
+- `renderPaper` 仍是唯一公共入口，按 snapshot profile 分派；MinerU 当前渲染不变。
+- OXR 失败不自动切 MinerU；最小探针通过后默认源单独提交。
+- 提前授权本地开发/提交、两本书最多 6 次上游请求、带 B-88 既存红继续、验收后合回并推送 main；不部署。
 
-**下一项**：按 [OXR 迁移原子 Task](plans/2026-12-07-oxr-primary-production-source.md) 的 T01 建立隔离任务工作树；当前不开始业务代码迁移。
+**下一项**：按 [OXR 早期迁移 v2 原子 Task](plans/2026-12-07-oxr-primary-production-source.md) 的 T01 新建 `feat/oxr-early-primary` 干净工作树；不复用旧任务分支。
 
 ---
 
