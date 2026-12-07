@@ -104,7 +104,11 @@ interface OutBlock {
   bbox: [number, number, number, number];
   lines?: OutLine[];
   /** 图片块必须嵌套 blocks→lines→spans（直接放 lines 顶层会「图片归属 0」，实测踩中） */
-  blocks?: { lines: { spans: { image_path: string }[] }[] }[];
+  /**
+   * 嵌套块（`normalize` 的 table 分支读这里）：`spans[].html` 承载**上游表格 HTML**，
+   * 展示层据此画真网格与单元格插图（B-97）。普通块用外层 `lines`，不走这里。
+   */
+  blocks?: { lines: { spans: { image_path?: string; html?: string }[] }[] }[];
 }
 
 export interface ConvertOptions {
@@ -443,6 +447,8 @@ export async function convertOxrResponse(
   let lineTotal = 0;
   let blockTotal = 0;
   let imageBlocks = 0;
+  /** 走了 html 网格的表格块数（B-97，用于日志可见） */
+  let tableHtmlBlocks = 0;
   let mergedBadgeTotal = 0;
   const droppedTotal: { page: number; type: string; bbox: number[]; content: string }[] = [];
   const fontSamples: number[] = [];
@@ -499,6 +505,35 @@ export async function convertOxrResponse(
       // 现改为：先抽出→下载成独立 image 块，再从正文里剥掉 URL。
       const inline = extractInlineImages(String(block.content ?? ""));
       const rawText = stripImageUrls(inline.rest);
+      // ── 含内嵌图的表格：整块输出 html（B-97）──────────────────────────────
+      // 上游把表格给成 `<table>…</table>`，单元格里的图写成 markdown `![](url)`。
+      // 若按普通文本逐行拆，图片会被 `stripImageUrls` 清成空、网格也传不下去
+      // （`normalize` 只对 `pb.blocks[].lines[].spans[].html` 认表格网格）。
+      // 故这里整块输出嵌套 html，并把图片换成**本地文件名**的 `<img src>`，
+      // 展示层 `tableNode` 即可画真网格 + 单元格插图。
+      // 仅对**含图**的表格启用：不含图的表格维持原有逐行行为，避免影响既有 7 卷的版面。
+      if (lower === "table" && inline.urls.length > 0) {
+        const names: string[] = [];
+        for (const url of inline.urls) {
+          const nm = opts.noImages ? null : await fetchImage(url);
+          names.push(nm ?? "missing.png");
+        }
+        let html = String(block.content ?? "");
+        let k = 0;
+        html = html.replace(
+          /!\[[^\]]*\]\((https?:\/\/[^)\s]+)\)/g,
+          () => `<img src="${names[k++] ?? "missing.png"}">`,
+        );
+        html = stripImageUrls(html);
+        paraBlocks.push({
+          type: "table",
+          bbox,
+          blocks: [{ lines: [{ spans: [{ html }] }] }],
+        });
+        tableHtmlBlocks++;
+        continue;
+      }
+
       const text = lower === "table" ? htmlTableToText(rawText) : rawText;
       // 纯图块（如选项整组是图、只剩一个题号）必须保留，故不单以文本为空判丢弃
       if (text.trim().length === 0 && inline.urls.length === 0) continue;

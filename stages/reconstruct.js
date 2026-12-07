@@ -236,12 +236,24 @@ export function tableNode(b, p, canvasW = CANVAS_W, baseFont = null, doc = "") {
       td.style.cssText = "border:1px solid rgba(0,0,0,.35);padding:1px 3px;vertical-align:top;white-space:normal;word-break:break-word;overflow-wrap:anywhere;";
       td.innerHTML = prettifyLatex(cell.text);
       // 单元格里的插图（上游 `<img src>`）：表格里的曲线图/示意图不能丢（对照原卷 2026-10-29）
-      for (const name of cell.images ?? []) {
-        const img = /** @type {HTMLImageElement} */ (el("img"));
-        img.src = `/data/out/${enc(doc)}/images/${enc(name)}`;
-        img.alt = "表格内插图";
-        img.style.cssText = "max-width:100%;max-height:100%;object-fit:contain;display:block;margin:2px 0;";
-        td.append(img);
+      const cellImages = cell.images ?? [];
+      if (cellImages.length > 0) {
+        // B-97：同一单元格常有多张图（原卷「图 a 图 b 图 c」是**一行横排**）。
+        // 竖着堆会超出单元格、压住下方正文；inline-block 又会因空白间隙折行。
+        // 用 flex 容器强制**单行均分**，再给每张图设高度上限（td 高度由内容决定，
+        // `max-height:100%` 在这里没有参照，实测会让图撑破单元格）。
+        const wrap = el("div", "imgrow");
+        wrap.style.cssText =
+          "display:flex;flex-wrap:nowrap;gap:2px;align-items:flex-start;justify-content:center;";
+        td.append(wrap);
+        for (const name of cellImages) {
+          const img = /** @type {HTMLImageElement} */ (el("img"));
+          img.src = `/data/out/${enc(doc)}/images/${enc(name)}`;
+          img.alt = "表格内插图";
+          img.style.cssText =
+            "flex:1 1 0;min-width:0;width:auto;height:auto;max-width:100%;max-height:64px;object-fit:contain;";
+          wrap.append(img);
+        }
       }
       tr.append(td);
     }
