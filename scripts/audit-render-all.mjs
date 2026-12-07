@@ -9,8 +9,9 @@
 //   --baseline 只审 7 卷基线（npm run check 用；新入批的书另由批次验收审）
 // 退出码：0 = 全部通过；1 = 有卷失败；2 = 没有可审计的快照。
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { missingRenderInkBaselineDocs, validateRenderInkBaseline } from "./render-ink-baseline.js";
 
 const ROOT = process.cwd();
 const BASELINE_MODE = process.argv.includes("--baseline");
@@ -41,6 +42,23 @@ const docs = readdirSync(outRoot, { withFileTypes: true })
   .sort((a, b) => a.localeCompare(b, "zh"));
 
 if (BASELINE_MODE) {
+  let inkBaseline;
+  try {
+    inkBaseline = JSON.parse(readFileSync(new URL("./render-ink-baseline.json", import.meta.url), "utf8"));
+  } catch (e) {
+    console.error(`基线渲染审计：墨迹基线文件读取失败（${String(e)}）`);
+    process.exit(2);
+  }
+  const baselineError = validateRenderInkBaseline(inkBaseline);
+  if (baselineError) {
+    console.error(`基线渲染审计：墨迹基线文件非法（${baselineError}）`);
+    process.exit(2);
+  }
+  const missingBaselines = missingRenderInkBaselineDocs(inkBaseline, BASELINE_DOCS);
+  if (missingBaselines.length) {
+    console.error(`基线渲染审计：缺逐卷墨迹基线 ${missingBaselines.join("、")}`);
+    process.exit(2);
+  }
   const missing = BASELINE_DOCS.filter((name) => !docs.includes(name));
   if (missing.length) {
     console.error(`基线渲染审计：缺卷 ${missing.join("、")}（先 npm run stages:export）`);

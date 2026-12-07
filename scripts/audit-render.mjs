@@ -67,6 +67,7 @@ import { readFileSync } from "node:fs";
 import { prettifyLatex, KNOWN_COMMANDS, findCommandAmbiguities, collapseImmediateRepeat, spaceEmptyParens } from "../stages/latex-display.js";
 import { emWidthOf, fontFromLineHeight, fontForBlock, baseFontOfPage, isVerticalText, hasTwoDimensionalMath, renderedTextOf, clampByWidth } from "../stages/font-metrics.js";
 import { crossBlockMerges } from "../stages/block-dedup.js";
+import { judgeRenderInk, resolveRenderInkBaseline, validateRenderInkBaseline } from "./render-ink-baseline.js";
 
 const ARGS = process.argv.slice(2);
 const ALLOW_MISSING = ARGS.includes("--allow-missing");
@@ -87,6 +88,19 @@ try {
     process.exit(0);
   }
   console.error(`${msg} —— 渲染审计未运行，不能当通过（离线跳过请显式加 --allow-missing）`);
+  process.exit(2);
+}
+
+let renderInkBaseline;
+try {
+  renderInkBaseline = JSON.parse(readFileSync(new URL("./render-ink-baseline.json", import.meta.url), "utf8"));
+} catch (e) {
+  console.error(`渲染审计：墨迹基线文件读取失败（${String(e)}）`);
+  process.exit(2);
+}
+const renderInkBaselineError = validateRenderInkBaseline(renderInkBaseline);
+if (renderInkBaselineError) {
+  console.error(`渲染审计：墨迹基线文件非法（${renderInkBaselineError}）`);
   process.exit(2);
 }
 
@@ -624,14 +638,9 @@ for (const p of snap.pages) {
 //      判定项 = 「内容级条数 > 基线 + 容忍量」→ 失败。
 //
 // 判定项语义（写死在这里，也是给读者的说明）：**单行漏识别靠提示项清单发现（人看），
-//   成批回归靠判定项拦住**。
-//   容忍量 5 的依据（实测全卷内容级条数 = 31，逐页最多 8 条）：
-//     · 「单点」= 单行漏识别（+1 区域）或单组选项漏识别（本题实测最多 +5 区域，如第 5 页
-//       热狗题 A/B 组共 5 条）——这类正是提示项清单要人逐条看的对象，不该让判定项因它翻红；
-//     · 「成批」= 同一页整块丢失（该页内容级 ≥6 条）或多页各丢一组（合计 ≥6 条）；
-//   取 5 恰好容下「单组选项」这一档（≤5 条不触发），再多 1 条（≥6）即视为成批而翻红。
-const INK_CONTENT_BASELINE = 31; // 实测全卷内容级条数基线（分类判据见 export-stages.ts）
-const INK_CONTENT_TOLERANCE = 5; // 容忍量：容下单组（≤5 条），成批（≥6 条）即拦
+//   成批回归靠判定项拦住**。基线按卷保存在 scripts/render-ink-baseline.json：
+//   融合把原始块级框拆成紧贴文字的行级框后，内容级条数会因框边缘噪声变化，
+//   不能把旧块级口径的 31 套到所有卷。百分比仍只作诊断，不参与判定。
 {
   // 门自身的失败（非 ENOENT 的异常）优先：见 export-stages.ts 的 catch 分类。
   if (snap.inkCoverageError) {
@@ -643,16 +652,23 @@ const INK_CONTENT_TOLERANCE = 5; // 容忍量：容下单组（≤5 条），成
     console.log("     优雅降级：本节点不报错、不计入退出码；重跑 `npm run stages:export`（需 pdftoppm）即可启用。");
   } else {
     const ic = snap.inkCoverage;
-    const over = ic.contentCount > INK_CONTENT_BASELINE + INK_CONTENT_TOLERANCE;
-    console.log(
-      `\n${over ? "❌" : "✅"} 墨迹覆盖率（Task 16，判定项：内容级条数 ≤ 基线 ${INK_CONTENT_BASELINE} + 容忍 ${INK_CONTENT_TOLERANCE} = ${INK_CONTENT_BASELINE + INK_CONTENT_TOLERANCE}）`,
-    );
+    const inkBaseline = resolveRenderInkBaseline(renderInkBaseline, docId);
+    const judgment = judgeRenderInk(ic, inkBaseline);
+    const over = judgment.over;
+    if (!judgment.configured) {
+      console.log("\n⚠️ 墨迹覆盖率（Task 16）：本卷未建立内容级基线，本次只列区域、不判数量回归");
+    } else {
+      console.log(
+        `\n${over ? "❌" : "✅"} 墨迹覆盖率（Task 16，判定项：内容级条数 ≤ 本卷基线 ${judgment.baseline} + 容忍 ${judgment.tolerance} = ${judgment.limit}）`,
+      );
+    }
     console.log(
       `     参数：dpi=${ic.dpi} 阈值=${ic.threshold} 外扩=${ic.expandPx}px 膨胀=${ic.dilatePx}px 面积下限=${ic.minAreaPx}px`,
     );
     console.log(
       `     内容级 ${ic.contentCount} 条 / 家具级 ${ic.furnitureCount} 条 · 未覆盖占比 ${(ic.ratio * 100).toFixed(2)}%（${ic.uncoveredPx}/${ic.totalInkPx}px）`,
     );
+    if (inkBaseline.note) console.log(`     基线说明：${inkBaseline.note}`);
     console.log(
       "     说明：单行漏识别靠下面**提示项清单**发现（人看）；**成批回归**靠本判定项拦住（内容级条数越界）。",
     );
@@ -664,7 +680,7 @@ const INK_CONTENT_TOLERANCE = 5; // 容忍量：容下单组（≤5 条），成
     }
     if (over)
       console.log(
-        `     ❌ 内容级条数 ${ic.contentCount} > ${INK_CONTENT_BASELINE + INK_CONTENT_TOLERANCE}：疑似成批新增漏识别，逐区域回原卷核对`,
+        `     ❌ 内容级条数 ${ic.contentCount} > 本卷基线 ${judgment.baseline} + 容忍 ${judgment.tolerance} = ${judgment.limit}：疑似成批新增漏识别，逐区域回原卷核对`,
       );
     // 提示项：未覆盖区域清单（内容级在前，全量列出，G1）
     const regions = [];
