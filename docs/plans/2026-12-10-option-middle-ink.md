@@ -27,7 +27,7 @@ T05 为真实样本审板（闸门），T06 为决策台账，T07 为**成品页
 - Produces: 可独立测试的判据函数，`data/` 不依赖
 
 - [ ] Step 1：`inkRateAtMidline(image, groupBBox, bandPt, pageW, pageH)` —— 按 pt→px 换算，返回 `{ rate, dark, total }`
-- [ ] Step 2：`classifyOptionColumns(rate)` —— `rate < INK_EMPTY` → `split`（2列/空），否则 `keep`
+- [ ] Step 2：`classifyOptionColumns(ratio, rate)` —— **ratio≥5 先判 4 列**（用户 12-10 补充）；否则 `rate < INK_EMPTY` → `cols2`；否则 `keep`
 - [ ] Step 3：单元测试：造灰度夹具（中点全白 / 中点有字），验 0% 与 >阈值；验 pt→px 换算
 - [ ] Step 4：`npm test` 新增用例全过
 

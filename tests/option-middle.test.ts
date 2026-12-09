@@ -9,7 +9,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  classifyByMiddleInk,
+  classifyOptionColumns,
+  COLS4_RATIO,
   inkRateAtMidline,
   isUniformOptionGroup,
   MIDLINE_BAND_PT,
@@ -33,7 +34,7 @@ test("中线全空 ⇒ 墨迹率 0，判为左右分列", () => {
   assert.equal(r.rate, 0);
   assert.equal(r.dark, 0);
   assert.ok(r.total > 0);
-  assert.equal(classifyByMiddleInk(r.rate), "split");
+  assert.equal(classifyOptionColumns(2.7, r.rate), "cols2");
 });
 
 test("中线有墨迹 ⇒ 墨迹率显著高于阈值，判为保持竖排", () => {
@@ -41,7 +42,7 @@ test("中线有墨迹 ⇒ 墨迹率显著高于阈值，判为保持竖排", () 
   const img = makeImage(100, 100, [[40, 20, 60, 80]]);
   const r = inkRateAtMidline(img, [10, 20, 90, 80], 100, 100, 10);
   assert.ok(r.rate > 0.3, `墨迹率应显著偏高，实际 ${r.rate}`);
-  assert.equal(classifyByMiddleInk(r.rate), "keep");
+  assert.equal(classifyOptionColumns(2.09, r.rate), "keep");
 });
 
 test("墨迹在组外侧（不影响中线）不应误判", () => {
@@ -49,7 +50,7 @@ test("墨迹在组外侧（不影响中线）不应误判", () => {
   const img = makeImage(100, 100, [[10, 20, 15, 80]]);
   const r = inkRateAtMidline(img, [10, 20, 90, 80], 100, 100, 10);
   assert.equal(r.dark, 0);
-  assert.equal(classifyByMiddleInk(r.rate), "split");
+  assert.equal(classifyOptionColumns(2.7, r.rate), "cols2");
 });
 
 test("pt→px 换算：页图分辨率加倍时取到同一物理带", () => {
@@ -61,10 +62,19 @@ test("pt→px 换算：页图分辨率加倍时取到同一物理带", () => {
   assert.ok(Math.abs(r1.rate - r2.rate) < 1e-6, `${r1.rate} vs ${r2.rate}`);
 });
 
+test("★ 4 列组中线也空白：ratio≥5 必须优先判 4 列，不得降成 2 列", () => {
+  // 实测反例：p9 i=8 ratio=6.97、p21 i=56 ratio=7.17、p25 i=9 ratio=12.3，墨迹率全 0
+  for (const ratio of [6.97, 7.17, 12.3, COLS4_RATIO]) {
+    assert.equal(classifyOptionColumns(ratio, 0), "cols4", `ratio=${ratio} 应判 4 列`);
+  }
+  // 4.49 是「ratio<5 但中线空」的真实 2 列/横排样本（p19 i=6），应判 2 列
+  assert.equal(classifyOptionColumns(4.49, 0), "cols2");
+});
+
 test("阈值可覆盖：边界率值按传入阈值判定", () => {
-  assert.equal(classifyByMiddleInk(0.019, MIDLINE_INK_EMPTY), "split");
-  assert.equal(classifyByMiddleInk(0.021, MIDLINE_INK_EMPTY), "keep");
-  assert.equal(classifyByMiddleInk(0.019, 0.01), "keep");
+  assert.equal(classifyOptionColumns(2.7, 0.019, MIDLINE_INK_EMPTY), "cols2");
+  assert.equal(classifyOptionColumns(2.7, 0.021, MIDLINE_INK_EMPTY), "keep");
+  assert.equal(classifyOptionColumns(2.7, 0.019, 0.01), "keep");
 });
 
 test("非法 bbox / 尺寸返回零统计，不抛错", () => {

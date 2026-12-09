@@ -32,7 +32,16 @@ export interface InkRateResult {
   total: number;
 }
 
-export type ColumnDecision = "split" | "keep";
+export type ColumnDecision = "cols4" | "cols2" | "keep";
+
+/**
+ * 4 列判据阈值（与 stages/option-columns.js 的 COLS4_RATIO 同源）。
+ *
+ * 用户 2026-12-10 补充：**ratio ≥ 5 的组一律先判 4 列，不受中线像素影响**。
+ * 反例已实测：4 列组的中线也可能是空白（p9 i=8 ratio=6.97 墨迹率 0、p21 i=56 ratio=7.17 为 0、
+ * p25 i=9 ratio=12.3 为 0）——只用像素会把它们全误拉成 2 列。
+ */
+export const COLS4_RATIO = 5.0;
 
 /** 中线取样带半宽（pt）。T01 实测校准：±6pt 空组全为 0，有字组最低 0.066；±14pt 会混进 0.023 的边界值。 */
 export const MIDLINE_BAND_PT = 6;
@@ -83,14 +92,23 @@ export function inkRateAtMidline(
 }
 
 /**
- * 按中线墨迹率判列：空 ⇒ 左右分列（split），有字 ⇒ 保持竖排（keep）。
- * 阈值单独成函数，便于 T01 用真实样本扫描校准，不用改调用方。
+ * 按「ratio 优先 + 中线像素」判列数（用户 2026-12-10 算法）：
+ *
+ * 1. `ratio ≥ 5` ⇒ **4 列**（一行四个），优先确认；因为 4 列的中线也空白，
+ *    不能只靠像素把它降成 2 列；
+ * 2. 否则看中线墨迹率：空 ⇒ **2 列**（左A右B、左C右D）；有字 ⇒ **保持竖排**。
+ *
+ * @param ratio 块宽 / (4 × 行间距)
+ * @param rate 中线墨迹率（inkRateAtMidline 的结果）
  */
-export function classifyByMiddleInk(
+export function classifyOptionColumns(
+  ratio: number,
   rate: number,
   emptyThreshold: number = MIDLINE_INK_EMPTY,
+  cols4Ratio: number = COLS4_RATIO,
 ): ColumnDecision {
-  return rate < emptyThreshold ? "split" : "keep";
+  if (ratio >= cols4Ratio) return "cols4";
+  return rate < emptyThreshold ? "cols2" : "keep";
 }
 
 /**
