@@ -20,6 +20,14 @@ import { detectColumnCenters, detectColumns, layoutPage } from "../src/layout.js
 import { applyCorrections, type ApplyReport, type CorrectionFile } from "../src/corrections.js";
 import { scanFormulaNoise, type FormulaNoiseReport } from "../src/formula.js";
 import type { BBox, IndexedBlock, ParsedBlock, ParsedDocument, SegmentationResult } from "../src/types.js";
+import {
+  classifyOptionColumns,
+  COLS4_RATIO,
+  inkRateAtMidline,
+  MIDLINE_BAND_PT,
+  MIDLINE_INK_EMPTY,
+  type ColumnDecision,
+} from "./option-middle.js";
 
 /** 阶段 1：MinerU 原始段级块（保留 MinerU 自身 type，只截断文本） */
 export interface RawStageBlock {
@@ -146,6 +154,47 @@ export interface StagePage {
    * 缺失时为空串。**仅新增字段。**
    */
   ocrFullText: string;
+  /**
+   * 选项组「中线像素判定」注入（2026-12-10，SPEC-20261210-OPTION-MIDDLE-INK T02）。
+   * 展示层同步读 `p.optionMiddle.groups`（按 groupStart 对齐本页 blocks），
+   * 不再 fetch 独立 JSON。旧快照/未渲染原卷页图时缺省为 undefined。
+   */
+  optionMiddle?: OptionMiddlePage;
+}
+
+/**
+ * 一组选项的中线判定结果。`page` 是**人类页码（1-based）**，对应设计文档「第19页」；
+ * `groupStart` 是该组 A 块在 StagePage.blocks 中的下标。
+ */
+export interface OptionMiddleGroup {
+  page: number;
+  groupStart: number;
+  /** 组自身宽度中点（PDF pt），不是页面分栏中线 */
+  midX: number;
+  /** 四个选项块的并集（PDF pt） */
+  bbox: BBox;
+  /** 块宽 / (4 × 行间距中位数) */
+  ratio: number;
+  /** 中线 ±bandPt 内的墨迹率（0~1） */
+  rate: number;
+  decision: ColumnDecision;
+}
+
+/** 单页判定清单（注入到 StagePage.optionMiddle） */
+export interface OptionMiddlePage {
+  page: number;
+  groups: OptionMiddleGroup[];
+  error?: string;
+}
+
+/** 全卷判定汇总（注入到 StageSnapshot.optionMiddle，并落 option-middle.json 供人工核查） */
+export interface OptionMiddleSummary {
+  dpi: number;
+  bandPt: number;
+  inkEmpty: number;
+  cols4Ratio: number;
+  pages: OptionMiddlePage[];
+  error?: string;
 }
 
 /** OCR 候选补全的一条（见 StagePage.ocrFill）。 */
@@ -199,6 +248,16 @@ export interface StageSnapshot {
    * 让「检查自身出 bug」不再静默假绿（G1 同样适用于门自身）。
    */
   inkCoverageError: string | null;
+  /**
+   * 选项组中线像素判定汇总（T02；同步注入到每页 `StagePage.optionMiddle`）。
+   * undefined = 未跑（旧快照 / 无原卷 PDF / pdftoppm 缺失）。展示层只读每页字段。
+   */
+  optionMiddle?: OptionMiddleSummary;
+  /**
+   * 选项中线判定的降级/异常说明。ENOENT（无 PDF / pdftoppm 缺失）也写这里，
+   * 但**不抛错**（优雅降级）；非 ENOENT 同时使导出失败（G1 不静默吞）。
+   */
+  optionMiddleError: string | null;
   /**
    * 修正清单应用报告（2026-10-28 新增）。null = 本卷无清单。
    * `unverified` 非空 = 有未逐条回原卷核对但已应用的条目（不静默，meta 体检会显示）。
@@ -383,6 +442,8 @@ export function buildStageSnapshot(
     inkCoverage: null,
     /** 墨迹分析异常：由 main() 在非 ENOENT 失败时回填（见下方 catch） */
     inkCoverageError: null,
+    /** 选项中线判定：由 main() 在渲染灰度页时回填；本函数只造纯快照 */
+    optionMiddleError: null,
     /** 修正清单应用报告：由 main() 在应用清单后回填 */
     corrections: null,
     /** OCR 输入解析错误：由 main() 在读取 OCR 产物后回填 */
@@ -685,8 +746,10 @@ export function computeInkCoverage(
   pdfPath: string,
   pages: StagePage[],
   dpi = INK_DPI,
+  /** 已渲染好的灰度页（T02 与墨迹检查共用一次 renderGrayPages；不传则按旧行为自己渲染） */
+  rendered?: GrayImage[],
 ): { byPage: UncoveredRegion[][]; coverage: InkCoverage } {
-  const images = renderGrayPages(pdfPath, dpi);
+  const images = rendered ?? renderGrayPages(pdfPath, dpi);
   const opts = {
     threshold: INK_THRESHOLD,
     expandPx: INK_EXPAND_PX,
@@ -747,6 +810,126 @@ export function computeInkCoverage(
       pages: stats,
     },
   };
+}
+
+/* ── 选项组中线像素判定（2026-12-10，SPEC-20261210-OPTION-MIDDLE-INK T02）──────
+ * 与 stages/option-columns.js 的 detectOptionGroups **同源几何判据**：
+ * A/B/C/D 连续四行、x 相同（±1pt）、行距均匀（±20%）；但这里**不按 ratio 过滤**
+ * （ratio 只参与最终两段式判定，且 Must ratio≥5 先判 4 列）。
+ * scripts 不 import stages/（红线），故在导出期复刻同一份纯几何判据。
+ *
+ * 纯函数 `collectOptionMiddleGroups` 接受 `rateAt(bbox)` 回调 ⇒ 测试可注入固定 rate，
+ * 完全不依赖 pdftoppm / 原卷 PDF；真实渲染时才用 `inkRateAtMidline`。
+ */
+const OPTION_LETTERS = ["A", "B", "C", "D"] as const;
+
+function startsWithOptionLetter(text: string | undefined, k: number): boolean {
+  return String(text ?? "").trim().startsWith(`${OPTION_LETTERS[k]}.`);
+}
+
+function medianStepOf3(steps: readonly number[]): number {
+  return [...steps].sort((a, b) => a - b)[1]!;
+}
+
+function round(n: number, digits = 4): number {
+  const f = 10 ** digits;
+  return Math.round(n * f) / f;
+}
+
+/**
+ * 纯函数：页块 → 该页判定清单。几何分组 + ratio + 注入的 rate → decision。
+ * 判据本体来自 T01 `classifyOptionColumns`（ratio≥5 优先 4 列，否则 rate 空→2 列）。
+ */
+export function collectOptionMiddleGroups(
+  page: Pick<StagePage, "index" | "width" | "height" | "blocks">,
+  rateAt: (bbox: BBox) => number,
+): OptionMiddlePage {
+  const groups: OptionMiddleGroup[] = [];
+  const blocks = page.blocks ?? [];
+  for (let i = 0; i + 3 < blocks.length; i++) {
+    const g = [blocks[i]!, blocks[i + 1]!, blocks[i + 2]!, blocks[i + 3]!];
+    if (!g.every((b, k) => startsWithOptionLetter(b.text, k))) continue;
+
+    // x 必须一致（被同一个块左缘压出来，差 >1pt 说明不是同组）
+    const firstX = g[0]!.bbox[0];
+    if (g.some((b) => Math.abs(b.bbox[0] - firstX) > 1)) continue;
+
+    const steps = [1, 2, 3].map((k) => g[k]!.bbox[1] - g[k - 1]!.bbox[1]);
+    if (steps.some((s) => !(s > 0))) continue;
+    const stepMed = medianStepOf3(steps);
+    // 行距均匀（±20%）：真排版的四行可能间距不等，那种不碰
+    if (steps.some((s) => Math.abs(s - stepMed) > stepMed * 0.2)) continue;
+
+    const x0 = Math.min(...g.map((b) => b.bbox[0]));
+    const y0 = Math.min(...g.map((b) => b.bbox[1]));
+    const x1 = Math.max(...g.map((b) => b.bbox[2]));
+    const y1 = Math.max(...g.map((b) => b.bbox[3]));
+    const width = x1 - x0;
+    if (!(width > 0)) continue;
+
+    const ratio = width / (4 * stepMed);
+    const bbox: BBox = [x0, y0, x1, y1];
+    const rate = rateAt(bbox);
+    groups.push({
+      page: page.index + 1,
+      groupStart: i,
+      midX: round((x0 + x1) / 2, 2),
+      bbox: bbox.map((v) => round(v, 2)) as BBox,
+      ratio: round(ratio, 2),
+      rate: round(rate, 6),
+      decision: classifyOptionColumns(ratio, rate),
+    });
+  }
+  return { page: page.index + 1, groups };
+}
+
+/**
+ * 真实渲染路径：灰度页（150dpi）→ 逐页 `inkRateAtMidline` → 全卷判定汇总。
+ * 页数/尺寸不符视为非 ENOENT 异常，由调用方记 error 并 fail（G1）。
+ */
+export function computeOptionMiddleSummary(
+  pages: readonly Pick<StagePage, "index" | "width" | "height" | "blocks">[],
+  images: readonly GrayImage[],
+  dpi = INK_DPI,
+): OptionMiddleSummary {
+  if (images.length !== pages.length) {
+    throw new Error(`选项中线判定：灰度页数 ${images.length} 与快照页数 ${pages.length} 不符`);
+  }
+  return {
+    dpi,
+    bandPt: MIDLINE_BAND_PT,
+    inkEmpty: MIDLINE_INK_EMPTY,
+    cols4Ratio: COLS4_RATIO,
+    pages: pages.map((p, i) => {
+      const img = images[i];
+      if (!img || !(img.width > 0) || !(img.height > 0)) {
+        throw new Error(`选项中线判定：第 ${p.index + 1} 页灰度图缺失或尺寸非法`);
+      }
+      return collectOptionMiddleGroups(p, (bbox) =>
+        inkRateAtMidline(img, bbox, p.width, p.height, MIDLINE_BAND_PT).rate,
+      );
+    }),
+  };
+}
+
+/** 人工核查清单（主路径是 stages.json 注入；此文件不参与展示层 fetch）。 */
+function writeOptionMiddleReport(
+  outDir: string,
+  docId: string,
+  summary: OptionMiddleSummary | null,
+  error?: string,
+): void {
+  const base: OptionMiddleSummary = summary ?? {
+    dpi: INK_DPI,
+    bandPt: MIDLINE_BAND_PT,
+    inkEmpty: MIDLINE_INK_EMPTY,
+    cols4Ratio: COLS4_RATIO,
+    pages: [],
+  };
+  writeFileSync(
+    join(outDir, "option-middle.json"),
+    JSON.stringify({ version: 1, docId, generatedAt: new Date().toISOString(), ...base, ...(error ? { error } : {}) }, null, 1),
+  );
 }
 
 /**
@@ -1166,33 +1349,91 @@ function main(): void {
     }
   }
 
-  // 墨迹覆盖率检查（Task 16）：用原卷页图当地面真值，找「解析漏掉的墨迹」。
+  // 选项中线像素判定 + 墨迹覆盖率检查（Task 16）：**共用一次 renderGrayPages**。
+  // T02 主路径是把判定注入 stages.json（展示层同步读 p.optionMiddle，禁止 fetch）；
+  // option-middle.json 只是人工核查清单，不参与展示层。
   //
-  // 异常分两类（修复轮 1，勿再合并成 `catch {}`）：
-  //   · **ENOENT**（pdftoppm 不存在 / PDF 缺失）→ **优雅降级**：inkCoverage=null，继续，exit 0。
-  //     `npm run check` 要能在无 PDF 的环境跑。
-  //   · **其它异常**（PGM 解析失败、尺寸不符、逻辑错）→ **绝不吞**：记入 `inkCoverageError`
-  //     落库（审计据此判失败 → check 红）**并**抛出（export 自身也红）。
-  //     理由：门自身出 bug 若被静默降级，检查会**假绿**——违背 G1「不静默失败」。
+  // 异常分两类（沿用墨迹检查范式，勿再合并成 `catch {}`）：
+  //   · **ENOENT**（pdftoppm 不存在 / PDF 缺失）→ 优雅降级：写 `optionMiddleError` /
+  //     `inkCoverage=null`，继续，exit 0；**不静默判空**。
+  //   · **其它异常**（PGM 解析失败、页数不符、逻辑错）→ **绝不吞**：写 error 落库
+  //     （审计据此判失败）并抛出。理由：门自身出 bug 若被静默降级，检查会假绿（G1）。
   let inkNote = "";
-  if (originPdf) {
+  let optionNote = "";
+  let optionMiddleFatal = "";
+  const grayPdfPath = join(outDir, "origin.pdf");
+  if (!originPdf) {
+    const msg = "未找到原卷 PDF，选项组中线判定跳过（不静默判空）";
+    snapshot.optionMiddleError = msg;
+    writeOptionMiddleReport(outDir, docId, null, msg);
+    console.log(`  ${msg}（option-middle.json 已写 error）`);
+  } else {
+    let gray: GrayImage[] | undefined;
     try {
-      const { byPage, coverage } = computeInkCoverage(join(outDir, "origin.pdf"), snapshot.pages);
-      snapshot.pages.forEach((p, i) => {
-        p.uncovered = byPage[i] ?? [];
-      });
-      snapshot.inkCoverage = coverage;
-      inkNote =
-        `  墨迹覆盖率：全卷未覆盖占比 ${(coverage.ratio * 100).toFixed(2)}%` +
-        `（${coverage.uncoveredPx}/${coverage.totalInkPx}px）· 内容级 ${coverage.contentCount} / 家具级 ${coverage.furnitureCount}`;
+      gray = renderGrayPages(grayPdfPath, INK_DPI);
     } catch (e) {
       const err = e as NodeJS.ErrnoException;
       if (err?.code === "ENOENT") {
-        console.log("  pdftoppm 不存在（或 PDF 缺失），墨迹覆盖率检查优雅降级跳过（inkCoverage=null）");
+        const msg = "pdftoppm 不存在（或 PDF 缺失），选项中线判定优雅降级跳过";
+        snapshot.optionMiddleError = msg;
+        writeOptionMiddleReport(outDir, docId, null, msg);
+        console.log(`  ${msg}（optionMiddleError 已写入，不失败）`);
+        console.log("  墨迹覆盖率检查优雅降级跳过（inkCoverage=null）");
       } else {
-        snapshot.inkCoverageError = `墨迹分析失败：${err?.stack ?? String(e)}`;
-        console.error(`  ❌ 墨迹分析出现非预期异常（非 pdftoppm 缺失）：${err?.message ?? e}`);
-        console.error("     → 记入快照 inkCoverageError（审计将判失败），并终止导出。");
+        const detail = err?.stack ?? String(e);
+        snapshot.optionMiddleError = `选项中线页图渲染失败：${detail}`;
+        snapshot.inkCoverageError = `墨迹分析失败：${detail}`;
+        optionMiddleFatal = snapshot.optionMiddleError;
+        writeOptionMiddleReport(outDir, docId, null, snapshot.optionMiddleError);
+        console.error(`  ❌ 选项中线页图渲染出现非预期异常（非 pdftoppm 缺失）：${err?.message ?? e}`);
+        console.error("     → 记入 optionMiddleError/inkCoverageError（审计将判失败），并终止导出。");
+      }
+    }
+
+    if (gray) {
+      // 先算判定再算墨迹：墨迹检查失败也不丢主路径产物
+      try {
+        const summary = computeOptionMiddleSummary(snapshot.pages, gray, INK_DPI);
+        snapshot.optionMiddle = summary;
+        summary.pages.forEach((op, i) => {
+          const p = snapshot.pages[i];
+          if (p) p.optionMiddle = op;
+        });
+        writeOptionMiddleReport(outDir, docId, summary);
+        const all = summary.pages.flatMap((pg) => pg.groups);
+        const n4 = all.filter((g) => g.decision === "cols4").length;
+        const n2 = all.filter((g) => g.decision === "cols2").length;
+        const nk = all.filter((g) => g.decision === "keep").length;
+        optionNote = `  选项中线判定：${all.length} 组（4列 ${n4} / 2列 ${n2} / 保持 ${nk}）→ stages.json + option-middle.json`;
+      } catch (e) {
+        const err = e as NodeJS.ErrnoException;
+        const detail = err?.stack ?? String(e);
+        snapshot.optionMiddleError = `选项中线判定失败：${detail}`;
+        optionMiddleFatal = snapshot.optionMiddleError;
+        writeOptionMiddleReport(outDir, docId, snapshot.optionMiddle ?? null, snapshot.optionMiddleError);
+        console.error(`  ❌ 选项中线判定出现非预期异常：${err?.message ?? e}`);
+        console.error("     → 记入快照 optionMiddleError（审计将判失败），并终止导出。");
+      }
+
+      try {
+        const { byPage, coverage } = computeInkCoverage(grayPdfPath, snapshot.pages, INK_DPI, gray);
+        snapshot.pages.forEach((p, i) => {
+          p.uncovered = byPage[i] ?? [];
+        });
+        snapshot.inkCoverage = coverage;
+        inkNote =
+          `  墨迹覆盖率：全卷未覆盖占比 ${(coverage.ratio * 100).toFixed(2)}%` +
+          `（${coverage.uncoveredPx}/${coverage.totalInkPx}px）· 内容级 ${coverage.contentCount} / 家具级 ${coverage.furnitureCount}`;
+      } catch (e) {
+        const err = e as NodeJS.ErrnoException;
+        if (err?.code === "ENOENT") {
+          if (!snapshot.optionMiddleError) snapshot.optionMiddleError = "pdftoppm 不存在（或 PDF 缺失），墨迹检查降级";
+          console.log("  pdftoppm 不存在（或 PDF 缺失），墨迹覆盖率检查优雅降级跳过（inkCoverage=null）");
+        } else {
+          snapshot.inkCoverageError = `墨迹分析失败：${err?.stack ?? String(e)}`;
+          console.error(`  ❌ 墨迹分析出现非预期异常（非 pdftoppm 缺失）：${err?.message ?? e}`);
+          console.error("     → 记入快照 inkCoverageError（审计将判失败），并终止导出。");
+        }
       }
     }
   }
@@ -1204,6 +1445,7 @@ function main(): void {
   console.log(`阶段快照已写入 ${join(outDir, "stages.json")}`);
   if (originPdf) console.log(`原卷 PDF 已复制 ${join(outDir, "origin.pdf")}`);
   if (originPages > 0) console.log(`原卷页图 ${originPages} 张 → ${join(outDir, "pages")}`);
+  if (optionNote) console.log(optionNote);
   if (inkNote) console.log(inkNote);
   console.log(
     `  ${snapshot.pages.length} 页 · ${totalBlocks} 行级块 · ${result.questions.length} 题 · ` +
@@ -1214,6 +1456,10 @@ function main(): void {
   // 绝不静默（修复轮 1 发现 1）。
   if (snapshot.inkCoverageError) {
     throw new Error(snapshot.inkCoverageError);
+  }
+  // 同上：选项中线判定的非 ENOENT 异常必须让导出自身也红（ENOENT 只写 error 不抛）。
+  if (optionMiddleFatal) {
+    throw new Error(optionMiddleFatal);
   }
 }
 
