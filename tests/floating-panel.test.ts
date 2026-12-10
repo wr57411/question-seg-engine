@@ -119,4 +119,22 @@ test("wiring 契约: 两面板都 import 本模块且挂指针/持久化（防�
   assert.match(rv, /qseg\.rvFabPos/);
   // feedback 老形状迁移读：parsePanelRect 读 {x,y} 是其在 feedback 的实际调用面
   assert.match(fb, /parsePanelRect\(lsGet\(POS_KEY\)\)/);
+  // Important-1 回归锁：四角（se/sw/ne/nw）不能吃边条的纵/横拉满修正——
+  // endsWith("e"/"s") 会误中四角，把南角全部顶到 r.top+18（底角够不着）。
+  // 守卫必须是单字符边才做 span 修正（length===1），四角只走 includes() 落位。
+  const syncBody = /function syncRzHandles\(\) \{([\s\S]*?)\n\}/.exec(rv)?.[1] ?? "";
+  assert.ok(syncBody, "syncRzHandles 应可定位");
+  assert.match(syncBody, /edge\.length === 1 && \(edge === "e" \|\| edge === "w"\)/, "横边条 span 修正仅单字符边");
+  assert.match(syncBody, /edge\.length === 1 && \(edge === "n" \|\| edge === "s"\)/, "纵边条 span 修正仅单字符边");
+  assert.doesNotMatch(syncBody, /endsWith\(/, "syncRzHandles 不得再用 endsWith 判边（误中四角）");
+  assert.match(syncBody, /edge\.includes\("s"\)\) y = r\.bottom - hh \/ 2/, "南角/南边 y 应落底边（r.bottom）");
+  assert.match(syncBody, /edge\.includes\("e"\)\) x = r\.right - w \/ 2/, "东角/东边 x 应落右边（r.right）");
+  // Minor-1：只有 pointerup 路径设 suppressFabClick，cancel 路径清掉不残留吞下一次真点击
+  assert.match(rv, /suppressFabClick = e\.type === "pointerup"/);
+  // Minor-2：加/删类型重建内容后把手要跟面板新尺寸同步；RO 在 panelRect 为 null 时也要同步把手
+  assert.match(rv, /drawTypes\(checks\.filter[\s\S]*?syncRzHandles\(\)/);
+  assert.match(rv, /else syncRzHandles\(\); \}/, "RO 在 panelRect 为 null 时也要同步把手");
+  assert.match(rv, /\(\(\) => \{ if \(!panel\.hidden\) \{ if \(panelRect\)/, "RO 回调先判可见再分支");
+  // Minor-3：fabRect 只存 x/y（旧存档带 w/h 时读后剥掉，尺寸不参与落位）
+  assert.doesNotMatch(rv, /fabRect\?\.\w|fabRect\.w|fabRect\.h/, "fabRect 不应再存/读 w/h");
 });

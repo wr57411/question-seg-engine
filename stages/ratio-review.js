@@ -281,6 +281,8 @@ function render() {
       drawTypes([...checks.filter((x) => x.checked).map((x) => x.value), name]);
     });
     typesBox.append(other, add);
+    // 加/删类型重建内容后面板可能变高：同步把手到底部（否则停在旧底边够不着）。
+    syncRzHandles();
   }
 
   const verdict = state.store?.verdicts?.[pageKey(pg)];
@@ -366,8 +368,8 @@ const RV_MARGIN = 8;
 const RV_MIN = { minW: 320, minH: 200 };
 /** @type {import("./floating-panel.js").PanelRect | null} */
 let panelRect = readRect(RV_PANEL_KEY);
-/** @type {import("./floating-panel.js").PanelRect | null} */
-let fabRect = readRect(RV_FAB_KEY);
+/** 浮标只存坐标（尺寸由钮自身决定、不参与落位）；旧存档可能带 w/h，读时剥掉。 @type {import("./floating-panel.js").PanelRect | null} */
+let fabRect = (() => { const r = readRect(RV_FAB_KEY); return r ? { x: r.x, y: r.y } : null; })();
 /** 刚拖完浮标时吞掉紧随的 click（拖动尾巴不该把面板开/关掉）。 */
 let suppressFabClick = false;
 
@@ -416,8 +418,9 @@ function syncRzHandles() {
     if (edge.includes("w")) x = r.left - w / 2;
     if (edge.includes("n")) y = r.top - hh / 2;
     if (edge.includes("s")) y = r.bottom - hh / 2;
-    if (edge.endsWith("e") || edge.endsWith("w")) { /* 横边条已定横向，纵向拉满 */ y = r.top + 18; }
-    if (edge.endsWith("n") || edge.endsWith("s")) { /* 纵边条已定纵向，横向拉满 */ x = r.left + 18; }
+    // 四角（se/sw/ne/nw）不得吃边条的 span 拉满修正：以尾字判边会误中四角把南角顶到顶部。
+    if (edge.length === 1 && (edge === "e" || edge === "w")) { /* 横边条已定横向，纵向拉满 */ y = r.top + 18; }
+    if (edge.length === 1 && (edge === "n" || edge === "s")) { /* 纵边条已定纵向，横向拉满 */ x = r.left + 18; }
     hd.style.left = `${x}px`;
     hd.style.top = `${y}px`;
     if (edge === "e" || edge === "w") { hd.style.width = `${w}px`; hd.style.height = `${Math.max(0, r.height - 36)}px`; }
@@ -552,9 +555,10 @@ for (const hd of rzHandles) {
 /* 浮标拖动：整钮是把手，点击（未过 slop）仍开合面板；位置持久化，回来用存的坐标。 */
 function applyFabRect() {
   if (!fabRect) return;
+  // 只存 x/y：夹取时 w/h 取钮当前实测尺寸仅供边界计算，不回写 fabRect。
   const r = fab.getBoundingClientRect();
   const clamped = clampPanelRect(
-    { x: fabRect.x, y: fabRect.y, w: fabRect.w ?? r.width, h: fabRect.h ?? r.height },
+    { x: fabRect.x, y: fabRect.y, w: r.width, h: r.height },
     rvViewport(), { minW: 1, minH: 1 }, RV_MARGIN,
   );
   fab.style.left = `${clamped.x}px`;
@@ -579,10 +583,10 @@ fab.addEventListener("pointermove", (e) => {
     if (!passedSlop(dx, dy)) return;
     fabDrag.moved = true;
     const r = fab.getBoundingClientRect();
-    fabRect = { x: r.left, y: r.top, w: fabRect?.w ?? r.width, h: fabRect?.h ?? r.height };
+    fabRect = { x: r.left, y: r.top };
   }
   const clamped = clampPanelRect(
-    { x: fabDrag.origX + dx, y: fabDrag.origY + dy, w: fabRect?.w ?? fab.offsetWidth, h: fabRect?.h ?? fab.offsetHeight },
+    { x: fabDrag.origX + dx, y: fabDrag.origY + dy, w: fab.offsetWidth, h: fab.offsetHeight },
     rvViewport(), { minW: 1, minH: 1 }, RV_MARGIN,
   );
   fabRect = { ...fabRect, x: clamped.x, y: clamped.y };
@@ -593,10 +597,10 @@ function endFabDrag(e) {
   if (!fabDrag || e.pointerId !== fabDrag.id) return;
   const moved = fabDrag.moved;
   fabDrag = null;
-  if (moved) {
-    suppressFabClick = true;
-    if (fabRect) saveRect(RV_FAB_KEY, fabRect);
-  }
+  // 只有正常抬手（pointerup）后才会跟一个 click，需吞掉；pointercancel/lostpointercapture 无 click 跟随，
+  // 此时若置 true 会把下一次真点击吞掉，故只在 pointerup 置位，其余路径清残留。
+  suppressFabClick = e.type === "pointerup" && moved;
+  if (moved && fabRect) saveRect(RV_FAB_KEY, fabRect);
 }
 fab.addEventListener("pointerup", endFabDrag);
 fab.addEventListener("pointercancel", endFabDrag);
@@ -613,7 +617,8 @@ window.addEventListener("orientationchange", () => { rvReclamp(); setTimeout(rvR
 const rvVv = window.visualViewport;
 if (rvVv) rvVv.addEventListener("resize", rvReclamp);
 if (typeof ResizeObserver !== "undefined") {
-  new ResizeObserver(() => { if (!panel.hidden && panelRect) applyPanelRect(); }).observe(panel);
+  // panelRect 为 null（未拖过、走样式表停靠）时手动同步把手：面板长高后底边把手不跟丢。
+  new ResizeObserver(() => { if (!panel.hidden) { if (panelRect) applyPanelRect(); else syncRzHandles(); } }).observe(panel);
 }
 // 初次落位（在 fab/panel 已挂 body 后执行）：恢复上次拖过的浮标位置
 applyFabRect();
