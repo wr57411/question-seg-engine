@@ -54,6 +54,8 @@ test("collectOptionMiddleGroups：A/B/C/D 几何分组 + ratio + 注入 rate →
 });
 
 test("profile 导出器与主流导出器中线判据一致（OXR 目标卷路径）", () => {
+  // 单一来源：两个导出器再导出的必须是同一个函数引用，而不是两份同逻辑副本
+  assert.equal(collectProfileOptionMiddleGroups, collectOptionMiddleGroups);
   const page = makePage([
     ...group(100, 16.46, 51, 228.8, 8),
     ...group(200, 21.53, 49, 229, 8),
@@ -134,7 +136,7 @@ test("computeOptionMiddleSummary：灰度夹具走 inkRateAtMidline，白/黑中
     ["cols2", "keep"],
   );
   assert.ok(summary.pages[1]!.groups[0]!.rate > 0.3);
-  assert.throws(() => computeOptionMiddleSummary([page], [white, dark]), /灰度页数/);
+  assert.throws(() => computeOptionMiddleSummary([page], [white, dark], 100), /灰度页数/);
 });
 
 test("真实产物（若已导出）：第19页三组的注入结果与 Spec §6.2 一致", (t) => {

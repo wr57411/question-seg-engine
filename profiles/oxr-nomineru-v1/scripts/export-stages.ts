@@ -1,7 +1,7 @@
 // ── 受控差异（与基准提交相比）──────────────────────────────────────
 // T02（2026-12-10）：profile 导出器与主流导出器同步生成「选项组中线像素判定」，
-// 注入 StagePage/StageSnapshot.optionMiddle，并写 option-middle.json。为了保持
-// profile 冻结闭包自包含，判据/常量在本文件内联，不 import 主链 scripts/。
+// 注入 StagePage/StageSnapshot.optionMiddle，并写 option-middle.json。判据与清单逻辑
+// 统一从主仓 `scripts/option-middle.ts` import（单一来源），本文件只负责渲染/注入/落库。
 // 收尾新增 refreshMeta(docId)：通过子进程调 `scripts/daily.ts --meta-only` 刷新 meta.json。
 // 原因：重切会改题数/页数，而 meta.json 由 daily 生成；两步分离会留下「摘要与产物不一致」
 // （meta-consistency 实测 4 个目录同时中招）。此处不重算口径，直接复用权威实现，避免两处漂移。
@@ -35,6 +35,17 @@ import {
   type RebuildReport,
 } from "./lib/block-indexes-rebuild.js";
 import type { BBox, CrossPageLeakRecord, IndexedBlock, ParsedBlock, ParsedDocument, SegmentationResult } from "../src/types.js";
+import {
+  COLS4_RATIO,
+  computeOptionMiddleSummary,
+  MIDLINE_BAND_PT,
+  MIDLINE_INK_EMPTY,
+  type OptionMiddlePage,
+  type OptionMiddleSummary,
+} from "../../../scripts/option-middle.js";
+
+/** 与主流导出器共用同一份实现（单一来源），此处仅再导出便于契约测试 */
+export { collectOptionMiddleGroups, computeOptionMiddleSummary } from "../../../scripts/option-middle.js";
 
 /** 本 profile 的版本标识：写进 stages.json 与逐页，供 `renderPaper` 分派 */
 export const PROFILE_ID = "oxr-nomineru-v1";
@@ -218,33 +229,8 @@ export interface StagePage {
   optionMiddle?: OptionMiddlePage;
 }
 
-/** 一组选项的中线判定结果。`page` 是 1-based 人类页码，`groupStart` 是页内块下标。 */
-export interface OptionMiddleGroup {
-  page: number;
-  groupStart: number;
-  midX: number;
-  bbox: BBox;
-  ratio: number;
-  rate: number;
-  decision: "cols4" | "cols2" | "keep";
-}
-
-/** 单页判定清单（注入到 StagePage.optionMiddle） */
-export interface OptionMiddlePage {
-  page: number;
-  groups: OptionMiddleGroup[];
-  error?: string;
-}
-
-/** 全卷判定汇总（注入到 StageSnapshot.optionMiddle，并落 option-middle.json） */
-export interface OptionMiddleSummary {
-  dpi: number;
-  bandPt: number;
-  inkEmpty: number;
-  cols4Ratio: number;
-  pages: OptionMiddlePage[];
-  error?: string;
-}
+/** 判定类型同样单一来源再导出，契约测试可直接 import */
+export type { OptionMiddleGroup, OptionMiddlePage, OptionMiddleSummary } from "../../../scripts/option-middle.js";
 
 /** OCR 候选补全的一条（见 StagePage.ocrFill）。 */
 export interface OcrFillItem {
@@ -887,127 +873,6 @@ export function computeInkCoverage(
   };
 }
 
-/* ── 选项组中线像素判定（2026-12-10，SPEC-20261210-OPTION-MIDDLE-INK T02）──────
- * profile 冻结闭包自包含：判据/常量在此内联（与 scripts/option-middle.ts T01 同值），
- * 不 import 主链。几何判据与 stages/option-columns.js 的 detectOptionGroups 同源：
- * A/B/C/D 连续四行、x ±1pt、行距 ±20%；ratio≥5 先判 4 列，否则 rate<0.02 判 2 列。
- */
-const OPTION_LETTERS = ["A", "B", "C", "D"] as const;
-const MIDLINE_BAND_PT = 6;
-const MIDLINE_INK_EMPTY = 0.02;
-const OPTION_COLS4_RATIO = 5.0;
-type OptionDecision = "cols4" | "cols2" | "keep";
-
-function startsWithOptionLetter(text: string | undefined, k: number): boolean {
-  return String(text ?? "").trim().startsWith(`${OPTION_LETTERS[k]}.`);
-}
-
-function medianStepOf3(steps: readonly number[]): number {
-  return [...steps].sort((a, b) => a - b)[1]!;
-}
-
-function round4(n: number, digits = 4): number {
-  const f = 10 ** digits;
-  return Math.round(n * f) / f;
-}
-
-/** 组自身宽度中点 ±bandPt 内的墨迹率（pt→px 按比例换算），与 T01 同口径。 */
-function midlineInkRate(image: GrayImage, bbox: BBox, pageW: number, pageH: number): number {
-  const [x0, y0, x1, y1] = bbox;
-  if (!(x1 > x0) || !(y1 > y0) || !(pageW > 0) || !(pageH > 0)) return 0;
-  const sx = image.width / pageW;
-  const sy = image.height / pageH;
-  const midX = ((x0 + x1) / 2) * sx;
-  const halfBand = MIDLINE_BAND_PT * sx;
-  const px0 = Math.max(0, Math.floor(midX - halfBand));
-  const px1 = Math.min(image.width, Math.ceil(midX + halfBand));
-  const py0 = Math.max(0, Math.floor(y0 * sy));
-  const py1 = Math.min(image.height, Math.ceil(y1 * sy));
-  let dark = 0;
-  let total = 0;
-  for (let y = py0; y < py1; y++) {
-    for (let x = px0; x < px1; x++) {
-      total++;
-      if (image.data[y * image.width + x]! < INK_THRESHOLD) dark++;
-    }
-  }
-  return total > 0 ? dark / total : 0;
-}
-
-/** ratio 优先确认 4 列（4 列中线也可能空），否则按像素空/非空区分 2 列与竖排。 */
-function classifyOptionMiddleColumns(ratio: number, rate: number): OptionDecision {
-  if (ratio >= OPTION_COLS4_RATIO) return "cols4";
-  return rate < MIDLINE_INK_EMPTY ? "cols2" : "keep";
-}
-
-/**
- * 纯函数：页块 → 该页判定清单。`rateAt` 可注入固定 rate，测试无需 pdftoppm。
- */
-export function collectOptionMiddleGroups(
-  page: Pick<StagePage, "index" | "width" | "height" | "blocks">,
-  rateAt: (bbox: BBox) => number,
-): OptionMiddlePage {
-  const groups: OptionMiddleGroup[] = [];
-  const blocks = page.blocks ?? [];
-  for (let i = 0; i + 3 < blocks.length; i++) {
-    const g = [blocks[i]!, blocks[i + 1]!, blocks[i + 2]!, blocks[i + 3]!];
-    if (!g.every((b, k) => startsWithOptionLetter(b.text, k))) continue;
-
-    const firstX = g[0]!.bbox[0];
-    if (g.some((b) => Math.abs(b.bbox[0] - firstX) > 1)) continue;
-
-    const steps = [1, 2, 3].map((k) => g[k]!.bbox[1] - g[k - 1]!.bbox[1]);
-    if (steps.some((s) => !(s > 0))) continue;
-    const stepMed = medianStepOf3(steps);
-    if (steps.some((s) => Math.abs(s - stepMed) > stepMed * 0.2)) continue;
-
-    const x0 = Math.min(...g.map((b) => b.bbox[0]));
-    const y0 = Math.min(...g.map((b) => b.bbox[1]));
-    const x1 = Math.max(...g.map((b) => b.bbox[2]));
-    const y1 = Math.max(...g.map((b) => b.bbox[3]));
-    const width = x1 - x0;
-    if (!(width > 0)) continue;
-
-    const ratio = width / (4 * stepMed);
-    const bbox: BBox = [x0, y0, x1, y1];
-    const rate = rateAt(bbox);
-    groups.push({
-      page: page.index + 1,
-      groupStart: i,
-      midX: round4((x0 + x1) / 2, 2),
-      bbox: bbox.map((v) => round4(v, 2)) as BBox,
-      ratio: round4(ratio, 2),
-      rate: round4(rate, 6),
-      decision: classifyOptionMiddleColumns(ratio, rate),
-    });
-  }
-  return { page: page.index + 1, groups };
-}
-
-/** 灰度页 → 全卷判定汇总；页数/尺寸不符视为非 ENOENT 异常。 */
-export function computeOptionMiddleSummary(
-  pages: readonly Pick<StagePage, "index" | "width" | "height" | "blocks">[],
-  images: readonly GrayImage[],
-  dpi = INK_DPI,
-): OptionMiddleSummary {
-  if (images.length !== pages.length) {
-    throw new Error(`选项中线判定：灰度页数 ${images.length} 与快照页数 ${pages.length} 不符`);
-  }
-  return {
-    dpi,
-    bandPt: MIDLINE_BAND_PT,
-    inkEmpty: MIDLINE_INK_EMPTY,
-    cols4Ratio: OPTION_COLS4_RATIO,
-    pages: pages.map((p, i) => {
-      const img = images[i];
-      if (!img || !(img.width > 0) || !(img.height > 0)) {
-        throw new Error(`选项中线判定：第 ${p.index + 1} 页灰度图缺失或尺寸非法`);
-      }
-      return collectOptionMiddleGroups(p, (bbox) => midlineInkRate(img, bbox, p.width, p.height));
-    }),
-  };
-}
-
 /** 人工核查清单（主路径是 stages.json 注入；此文件不参与展示层 fetch）。 */
 function writeOptionMiddleReport(
   outDir: string,
@@ -1019,7 +884,7 @@ function writeOptionMiddleReport(
     dpi: INK_DPI,
     bandPt: MIDLINE_BAND_PT,
     inkEmpty: MIDLINE_INK_EMPTY,
-    cols4Ratio: OPTION_COLS4_RATIO,
+    cols4Ratio: COLS4_RATIO,
     pages: [],
   };
   writeFileSync(

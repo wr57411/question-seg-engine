@@ -129,3 +129,139 @@ export function isUniformOptionGroup(
   const med = sorted[1]! + (sorted[2]! - sorted[1]!) / 2;
   return steps.every((s) => Math.abs(s - med) <= med * stepTolerance);
 }
+
+/* ── T02 共享导出：主链 / OXR profile 两个导出器共用同一份判定清单逻辑 ─────────
+ * 判据本体仍是本文件上面的 `classifyOptionColumns` / 常量，下面只把「几何分组 +
+ * ratio + 给定 rate → decision」和「灰度页 → 全卷汇总」封成可复用纯函数。
+ * 两个 export-stages 都必须 import 这里，禁止各自复制业务规则。
+ */
+
+/** 判定清单里的 bbox（PDF pt） */
+export type OptionBBox = [number, number, number, number];
+
+export interface OptionMiddleGroup {
+  /** 1-based 人类页码（第19页 = 19） */
+  page: number;
+  /** 该组 A 块在页内 blocks 中的下标 */
+  groupStart: number;
+  /** 组自身宽度中点（PDF pt） */
+  midX: number;
+  bbox: OptionBBox;
+  /** 块宽 / (4 × 行间距中位数) */
+  ratio: number;
+  rate: number;
+  decision: ColumnDecision;
+}
+
+export interface OptionMiddlePage {
+  page: number;
+  groups: OptionMiddleGroup[];
+  error?: string;
+}
+
+export interface OptionMiddleSummary {
+  dpi: number;
+  bandPt: number;
+  inkEmpty: number;
+  cols4Ratio: number;
+  pages: OptionMiddlePage[];
+  error?: string;
+}
+
+/** 导出器页的最小结构（结构性类型，避免本纯逻辑模块依赖 StagePage/SRC） */
+export interface OptionMiddlePageInput {
+  index: number;
+  width: number;
+  height: number;
+  blocks: readonly { text?: string; bbox: readonly [number, number, number, number] }[];
+}
+
+const OPTION_LETTERS = ["A", "B", "C", "D"] as const;
+
+function startsWithOptionLetter(text: string | undefined, k: number): boolean {
+  return String(text ?? "").trim().startsWith(`${OPTION_LETTERS[k]}.`);
+}
+
+function medianStepOf3(steps: readonly number[]): number {
+  return [...steps].sort((a, b) => a - b)[1]!;
+}
+
+function roundTo(n: number, digits: number): number {
+  const f = 10 ** digits;
+  return Math.round(n * f) / f;
+}
+
+/**
+ * 纯函数：页块 → 该页判定清单。几何分组 + ratio + 注入 rate → decision。
+ * `rateAt` 可注入固定 rate，测试无需 pdftoppm / 原卷 PDF。
+ *
+ * 几何判据与 stages/option-columns.js 的 detectOptionGroups 同源：
+ * A/B/C/D 连续四行、x 相同（±1pt）、行距均匀（±20%）；但这里不按 ratio 过滤
+ * （ratio 只参与最终两段式判定，且 ratio≥5 先判 4 列）。
+ */
+export function collectOptionMiddleGroups(
+  page: OptionMiddlePageInput,
+  rateAt: (bbox: OptionBBox) => number,
+): OptionMiddlePage {
+  const groups: OptionMiddleGroup[] = [];
+  const blocks = page.blocks ?? [];
+  for (let i = 0; i + 3 < blocks.length; i++) {
+    const g = [blocks[i]!, blocks[i + 1]!, blocks[i + 2]!, blocks[i + 3]!];
+    if (!g.every((b, k) => startsWithOptionLetter(b.text, k))) continue;
+
+    const firstX = g[0]!.bbox[0];
+    if (g.some((b) => Math.abs(b.bbox[0] - firstX) > 1)) continue;
+
+    const steps = [1, 2, 3].map((k) => g[k]!.bbox[1] - g[k - 1]!.bbox[1]);
+    if (steps.some((s) => !(s > 0))) continue;
+    const stepMed = medianStepOf3(steps);
+    if (steps.some((s) => Math.abs(s - stepMed) > stepMed * 0.2)) continue;
+
+    const x0 = Math.min(...g.map((b) => b.bbox[0]));
+    const y0 = Math.min(...g.map((b) => b.bbox[1]));
+    const x1 = Math.max(...g.map((b) => b.bbox[2]));
+    const y1 = Math.max(...g.map((b) => b.bbox[3]));
+    const width = x1 - x0;
+    if (!(width > 0)) continue;
+
+    const ratio = width / (4 * stepMed);
+    const bbox: OptionBBox = [x0, y0, x1, y1];
+    const rate = rateAt(bbox);
+    groups.push({
+      page: page.index + 1,
+      groupStart: i,
+      midX: roundTo((x0 + x1) / 2, 2),
+      bbox: bbox.map((v) => roundTo(v, 2)) as OptionBBox,
+      ratio: roundTo(ratio, 2),
+      rate: roundTo(rate, 6),
+      decision: classifyOptionColumns(ratio, rate),
+    });
+  }
+  return { page: page.index + 1, groups };
+}
+
+/** 灰度页 → 全卷判定汇总；页数/尺寸不符视为非 ENOENT 异常，由导出器记错并 fail（G1）。 */
+export function computeOptionMiddleSummary(
+  pages: readonly OptionMiddlePageInput[],
+  images: readonly GrayImageLike[],
+  dpi: number,
+): OptionMiddleSummary {
+  if (images.length !== pages.length) {
+    throw new Error(`选项中线判定：灰度页数 ${images.length} 与快照页数 ${pages.length} 不符`);
+  }
+  return {
+    dpi,
+    bandPt: MIDLINE_BAND_PT,
+    inkEmpty: MIDLINE_INK_EMPTY,
+    cols4Ratio: COLS4_RATIO,
+    pages: pages.map((p, i) => {
+      const img = images[i];
+      if (!img || !(img.width > 0) || !(img.height > 0)) {
+        throw new Error(`选项中线判定：第 ${p.index + 1} 页灰度图缺失或尺寸非法`);
+      }
+      return collectOptionMiddleGroups(p, (bbox) =>
+        inkRateAtMidline(img, bbox, p.width, p.height, MIDLINE_BAND_PT).rate,
+      );
+    }),
+  };
+}

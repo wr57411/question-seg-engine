@@ -21,12 +21,12 @@ import { applyCorrections, type ApplyReport, type CorrectionFile } from "../src/
 import { scanFormulaNoise, type FormulaNoiseReport } from "../src/formula.js";
 import type { BBox, IndexedBlock, ParsedBlock, ParsedDocument, SegmentationResult } from "../src/types.js";
 import {
-  classifyOptionColumns,
   COLS4_RATIO,
-  inkRateAtMidline,
+  computeOptionMiddleSummary,
   MIDLINE_BAND_PT,
   MIDLINE_INK_EMPTY,
-  type ColumnDecision,
+  type OptionMiddlePage,
+  type OptionMiddleSummary,
 } from "./option-middle.js";
 
 /** 阶段 1：MinerU 原始段级块（保留 MinerU 自身 type，只截断文本） */
@@ -163,39 +163,11 @@ export interface StagePage {
 }
 
 /**
- * 一组选项的中线判定结果。`page` 是**人类页码（1-based）**，对应设计文档「第19页」；
- * `groupStart` 是该组 A 块在 StagePage.blocks 中的下标。
+ * 判定结果类型/函数只从 `scripts/option-middle.ts` 单一来源再导出：
+ * 主链与 OXR profile 导出器都 import 同一份实现，禁止两处复制业务规则。
  */
-export interface OptionMiddleGroup {
-  page: number;
-  groupStart: number;
-  /** 组自身宽度中点（PDF pt），不是页面分栏中线 */
-  midX: number;
-  /** 四个选项块的并集（PDF pt） */
-  bbox: BBox;
-  /** 块宽 / (4 × 行间距中位数) */
-  ratio: number;
-  /** 中线 ±bandPt 内的墨迹率（0~1） */
-  rate: number;
-  decision: ColumnDecision;
-}
-
-/** 单页判定清单（注入到 StagePage.optionMiddle） */
-export interface OptionMiddlePage {
-  page: number;
-  groups: OptionMiddleGroup[];
-  error?: string;
-}
-
-/** 全卷判定汇总（注入到 StageSnapshot.optionMiddle，并落 option-middle.json 供人工核查） */
-export interface OptionMiddleSummary {
-  dpi: number;
-  bandPt: number;
-  inkEmpty: number;
-  cols4Ratio: number;
-  pages: OptionMiddlePage[];
-  error?: string;
-}
+export { collectOptionMiddleGroups, computeOptionMiddleSummary } from "./option-middle.js";
+export type { OptionMiddleGroup, OptionMiddlePage, OptionMiddleSummary } from "./option-middle.js";
 
 /** OCR 候选补全的一条（见 StagePage.ocrFill）。 */
 export interface OcrFillItem {
@@ -809,106 +781,6 @@ export function computeInkCoverage(
       furnitureCount,
       pages: stats,
     },
-  };
-}
-
-/* ── 选项组中线像素判定（2026-12-10，SPEC-20261210-OPTION-MIDDLE-INK T02）──────
- * 与 stages/option-columns.js 的 detectOptionGroups **同源几何判据**：
- * A/B/C/D 连续四行、x 相同（±1pt）、行距均匀（±20%）；但这里**不按 ratio 过滤**
- * （ratio 只参与最终两段式判定，且 Must ratio≥5 先判 4 列）。
- * scripts 不 import stages/（红线），故在导出期复刻同一份纯几何判据。
- *
- * 纯函数 `collectOptionMiddleGroups` 接受 `rateAt(bbox)` 回调 ⇒ 测试可注入固定 rate，
- * 完全不依赖 pdftoppm / 原卷 PDF；真实渲染时才用 `inkRateAtMidline`。
- */
-const OPTION_LETTERS = ["A", "B", "C", "D"] as const;
-
-function startsWithOptionLetter(text: string | undefined, k: number): boolean {
-  return String(text ?? "").trim().startsWith(`${OPTION_LETTERS[k]}.`);
-}
-
-function medianStepOf3(steps: readonly number[]): number {
-  return [...steps].sort((a, b) => a - b)[1]!;
-}
-
-function round(n: number, digits = 4): number {
-  const f = 10 ** digits;
-  return Math.round(n * f) / f;
-}
-
-/**
- * 纯函数：页块 → 该页判定清单。几何分组 + ratio + 注入的 rate → decision。
- * 判据本体来自 T01 `classifyOptionColumns`（ratio≥5 优先 4 列，否则 rate 空→2 列）。
- */
-export function collectOptionMiddleGroups(
-  page: Pick<StagePage, "index" | "width" | "height" | "blocks">,
-  rateAt: (bbox: BBox) => number,
-): OptionMiddlePage {
-  const groups: OptionMiddleGroup[] = [];
-  const blocks = page.blocks ?? [];
-  for (let i = 0; i + 3 < blocks.length; i++) {
-    const g = [blocks[i]!, blocks[i + 1]!, blocks[i + 2]!, blocks[i + 3]!];
-    if (!g.every((b, k) => startsWithOptionLetter(b.text, k))) continue;
-
-    // x 必须一致（被同一个块左缘压出来，差 >1pt 说明不是同组）
-    const firstX = g[0]!.bbox[0];
-    if (g.some((b) => Math.abs(b.bbox[0] - firstX) > 1)) continue;
-
-    const steps = [1, 2, 3].map((k) => g[k]!.bbox[1] - g[k - 1]!.bbox[1]);
-    if (steps.some((s) => !(s > 0))) continue;
-    const stepMed = medianStepOf3(steps);
-    // 行距均匀（±20%）：真排版的四行可能间距不等，那种不碰
-    if (steps.some((s) => Math.abs(s - stepMed) > stepMed * 0.2)) continue;
-
-    const x0 = Math.min(...g.map((b) => b.bbox[0]));
-    const y0 = Math.min(...g.map((b) => b.bbox[1]));
-    const x1 = Math.max(...g.map((b) => b.bbox[2]));
-    const y1 = Math.max(...g.map((b) => b.bbox[3]));
-    const width = x1 - x0;
-    if (!(width > 0)) continue;
-
-    const ratio = width / (4 * stepMed);
-    const bbox: BBox = [x0, y0, x1, y1];
-    const rate = rateAt(bbox);
-    groups.push({
-      page: page.index + 1,
-      groupStart: i,
-      midX: round((x0 + x1) / 2, 2),
-      bbox: bbox.map((v) => round(v, 2)) as BBox,
-      ratio: round(ratio, 2),
-      rate: round(rate, 6),
-      decision: classifyOptionColumns(ratio, rate),
-    });
-  }
-  return { page: page.index + 1, groups };
-}
-
-/**
- * 真实渲染路径：灰度页（150dpi）→ 逐页 `inkRateAtMidline` → 全卷判定汇总。
- * 页数/尺寸不符视为非 ENOENT 异常，由调用方记 error 并 fail（G1）。
- */
-export function computeOptionMiddleSummary(
-  pages: readonly Pick<StagePage, "index" | "width" | "height" | "blocks">[],
-  images: readonly GrayImage[],
-  dpi = INK_DPI,
-): OptionMiddleSummary {
-  if (images.length !== pages.length) {
-    throw new Error(`选项中线判定：灰度页数 ${images.length} 与快照页数 ${pages.length} 不符`);
-  }
-  return {
-    dpi,
-    bandPt: MIDLINE_BAND_PT,
-    inkEmpty: MIDLINE_INK_EMPTY,
-    cols4Ratio: COLS4_RATIO,
-    pages: pages.map((p, i) => {
-      const img = images[i];
-      if (!img || !(img.width > 0) || !(img.height > 0)) {
-        throw new Error(`选项中线判定：第 ${p.index + 1} 页灰度图缺失或尺寸非法`);
-      }
-      return collectOptionMiddleGroups(p, (bbox) =>
-        inkRateAtMidline(img, bbox, p.width, p.height, MIDLINE_BAND_PT).rate,
-      );
-    }),
   };
 }
 
