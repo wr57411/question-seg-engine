@@ -181,3 +181,5 @@ VL/MiniCPM/OXR 只有 block/page ⇒ 它们的 **0 错是偏松的上限**。决
 
 
 | B-101 | **agent 文本机械化与消融修剪** | `DONE` | 2026-12-10：盘点跟踪 Markdown 101 文件/1.82MB（DECISIONS 377KB、HANDOFF 176KB 为只增档案不删）；新增三门并全探针自证：`tests/paper-render-single-source.test.ts`（renderPaper 单一定义）、`tests/zero-not-question-number.test.ts`（0 非题号域）、`tests/display-tscheck-coverage.test.ts`（类型纪律；顺带纳入 `option-columns`/`table-html` 进 viewer tsconfig，EXEMPT=`topic.js`/`ratio-review.js` 待还债）；消融 9 重复 A/B/C 探针全过、中位数同分，按预注册「≥2 分才保大文本」砍必读链，AGENTS.md 5.6KB→3.5KB 只留判断类。未打开（0/3）：DECISIONS/DATA-MAP/qseg-context/registry/somark（存在于系统提示≠被读）。基线红：`feedback-api` safe-delete 环境拒绝（非代码缺陷，见 HANDOFF F-05） |
+
+清单文档：docs/issues/B-88-audit-inventory-2026-12-10.md（18条按册名·页码·题号汇总，每条含出处标注/题干开头/页图路径/误报原因/处置；销账规则见文末）。
