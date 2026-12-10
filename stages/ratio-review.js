@@ -20,7 +20,7 @@ const DEFAULT_TYPES = ["列数判断错", "选项叠字/重叠", "公式/Latex �
 
 /** @typedef {{ page:number, qnums:string[], items:Array<{blockIdx:number,ratio:number,w_pt:number,h_pt:number,preview:string,qid:string|null,qnum:string|null}> }} ReviewPage */
 /** @type {{ doc:string, pages:ReviewPage[], store:any, idx:number, types:string[] }} */
-const state = { doc: "", pages: [], store: {}, idx: 0, types: [] };
+const state = { doc: "", kind: "ratio", pages: [], store: {}, idx: 0, types: [] };
 
 const h = (/** @type {string} */ tag, /** @type {string} */ cls, /** @type {string} */ text) => {
   const n = document.createElement(tag);
@@ -78,7 +78,7 @@ panel.hidden = true;
 document.body.append(fab, panel);
 
 const enc = (/** @type {string} */ s) => encodeURIComponent(s);
-const pageKey = (/** @type {ReviewPage} */ pg) => `${state.doc}|p${pg.page}`;
+const pageKey = (/** @type {ReviewPage} */ pg) => `${state.doc}|${state.kind}|p${pg.page}`;
 const cur = () => /** @type {ReviewPage} */ (state.pages[state.idx]);
 
 /** 当前卷：对比页的 doc 在 state 里，页面上以 #page-label / URL 体现；优先 URL。 */
@@ -89,8 +89,9 @@ function currentDoc() {
   return sel && sel.value ? sel.value : "";
 }
 
-async function loadList(/** @type {string} */ doc) {
-  const j = await fetch(`/data/out/${enc(doc)}/ratio-review.json`).then((r) => (r.ok ? r.json() : null));
+async function loadList(/** @type {string} */ doc, /** @type {string} */ kind) {
+  const file = kind === "table" ? "table-review.json" : "ratio-review.json";
+  const j = await fetch(`/data/out/${enc(doc)}/${file}`).then((r) => (r.ok ? r.json() : null));
   return j ?? { pages: [] };
 }
 async function loadStore() {
@@ -154,7 +155,19 @@ function render() {
   const sel = document.createElement("select");
   const opt = document.createElement("option");
   opt.value = "ratio"; opt.textContent = "宽高比";
-  sel.append(opt); sel.value = "ratio";
+  const optT = document.createElement("option");
+  optT.value = "table"; optT.textContent = "表格";
+  sel.append(opt, optT); sel.value = state.kind;
+  sel.addEventListener("change", async () => {
+    state.kind = sel.value === "table" ? "table" : "ratio";
+    try {
+      const list = await loadList(state.doc, state.kind);
+      state.pages = Array.isArray(list.pages) ? list.pages : [];
+    } catch { state.pages = []; }
+    state.idx = alignToCurrentPage();
+    render();
+    if (state.pages.length) gotoPage(cur().page);
+  });
   head.append(sel);
   head.append(h("span", "rv-prog", state.pages.length ? `${state.idx + 1} / ${state.pages.length}` : "0 / 0"));
   const close = btn("rv-close", "收起");
@@ -163,7 +176,7 @@ function render() {
   panel.append(head);
 
   if (!state.pages.length) {
-    panel.append(h("div", "rv-warn", `当前卷《${state.doc}》没有宽高比核查清单（需先生成 ratio-review.json）。`));
+    panel.append(h("div", "rv-warn", state.kind === "table" ? `当前卷《${state.doc}》没有表格核查清单（需先生成 table-review.json）。` : `当前卷《${state.doc}》没有宽高比核查清单（需先生成 ratio-review.json）。`));
     return;
   }
   const pg = cur();
@@ -174,7 +187,8 @@ function render() {
   panel.append(info);
   for (const it of pg.items) {
     const line = h("div", "rv-info");
-    line.append(h("span", "ratio", String(it.ratio)), document.createTextNode(` · 块#${it.blockIdx} · `));
+    if (state.kind === "table") line.append(document.createTextNode(`块#${it.blockIdx} · `));
+    else line.append(h("span", "ratio", String(it.ratio)), document.createTextNode(` · 块#${it.blockIdx} · `));
     line.append(document.createTextNode((it.preview || "").split("\n").join(" ｜ ").slice(0, 120)));
     panel.append(line);
   }
@@ -302,7 +316,7 @@ async function open() {
   panel.replaceChildren();
   panel.append(h("div", "rv-warn", "正在读取核查清单…"));
   try {
-    const [list, store] = await Promise.all([loadList(state.doc), loadStore()]);
+    const [list, store] = await Promise.all([loadList(state.doc, state.kind), loadStore()]);
     state.pages = Array.isArray(list.pages) ? list.pages : [];
     state.store = store;
     state.types = loadTypes();
