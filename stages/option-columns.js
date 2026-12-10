@@ -11,20 +11,23 @@
  *   实测校验（四样本全部吻合）：9页题7 218.8/(4×7.8)=7.02（4列）、19页题1 177.7/(4×9.9)=4.49、
  *   19页题3 185.7/(4×17.2)=2.70、21页题1 198.2/(4×18.3)=2.71（均 2列）。
  *
- * 判据取「宁漏勿误」，**只还原 4 列（一行四个）**：
- *   ratio = 块宽 / (4 × 行间距)
- *   ratio ≥ 5.0  ⇒ 4 列（一行四个）
- *   ratio < 5.0  ⇒ 不动
+ * 判据来源（2026-12-10，SPEC-20261210-OPTION-MIDDLE-INK T03）：导出期 T02 已按
+ * 「选项组自身中线 ±6pt 像素墨迹率 + ratio≥5 先判 4 列」的两段式判据算好
+ * `decision`（cols4|cols2|keep）并注入快照 `page.optionMiddle`。展示层只消费
+ * 这份清单：`decision === "cols2"|"cols4"` 才还原，`keep`（真竖排）不动。
+ * cols4 优先已由 T02 编码（ratio≥5 的组中线空白也判 cols4），展示层不再二次裁决。
  *
- * **2 列不做**（用户 2026-11-26 定案「两列的撤回，两列的就不区分了」）：
- * 2×2 与真竖排在 bbox 上不可分 —— 实测真竖排 19页题2 = 2.09、2列 19页题3 = 2.70，
- * 区间重叠，任何 2 列阈值都会把一部分真竖排拉横（把对的改错）。故一律保持原样。
+ * 旧快照（无 `optionMiddle`、或该字段/条目畸形）⇒ 回退本文件原有判据（向后兼容）：
+ *   ratio = 块宽 / (4 × 行间距中位数)，ratio ≥ 5.0 ⇒ 只认 4 列。
+ * ratio 分不出 2 列与真竖排（区间重叠，2026-11-26 定案），故回退路径绝不猜 2 列。
  *
  * 红线：**检测不改写** —— 只算「应该摆在哪」，数据与快照一个字不动。
  */
 
 /** @typedef {{ i?: number, text?: string, bbox: number[] }} OCBlock */
-/** @typedef {{ start: number, cols: 4, ratio: number, blocks: OCBlock[] }} OCGroup */
+/** @typedef {{ start: number, cols: 2 | 4, ratio: number, blocks: OCBlock[] }} OCGroup */
+/** @typedef {{ page?: number, groupStart?: unknown, midX?: number, bbox?: number[], ratio?: number, rate?: number, decision?: unknown }} OCMiddleGroup */
+/** @typedef {{ page?: number, groups?: OCMiddleGroup[] | unknown }} OCMiddlePage */
 
 /** 4列阈值：宽高比 ≥ 此值判一行四个 */
 export const COLS4_RATIO = 5.0;
@@ -64,39 +67,93 @@ export function columnBounds(p) {
 }
 
 /**
- * 找出本页「A/B/C/D 连续四行、x 相同、行距均匀」的选项组，并按宽高比判列数。
- * @param {{ width: number, height: number, blocks?: OCBlock[] }} p
+ * 「这一组是不是」共有的几何校验（清单对齐与旧 ratio 路径复用同一份）：
+ * A/B/C/D 连续四行、x 相同（±1pt）、行距均匀（±20%）。
+ * @param {OCBlock[]} g
+ * @returns {boolean}
+ */
+function isUniformABCD(g) {
+  if (!g.every((b, k) => startsWithLetter(b, k))) return false;
+  // x 必须一致（这几个块是被同一个「块左缘」压出来的，差 >1pt 说明不是同组）
+  const x0 = g[0].bbox[0];
+  if (g.some((b) => Math.abs(b.bbox[0] - x0) > 1)) return false;
+  const steps = [1, 2, 3].map((k) => g[k].bbox[1] - g[k - 1].bbox[1]);
+  if (steps.some((s) => s <= 0)) return false;
+  const stepMed = median(steps);
+  return steps.every((s) => Math.abs(s - stepMed) <= stepMed * 0.2);
+}
+
+/**
+ * 本组宽高比（旧快照回退判据用；清单路径只取展示值，不拿来裁决列数）：
+ * 块宽 / (4 × 行间距中位数)。几何不合法 ⇒ null。
+ * @param {OCBlock[]} g
+ * @returns {number | null}
+ */
+function groupRatio(g) {
+  const steps = [1, 2, 3].map((k) => g[k].bbox[1] - g[k - 1].bbox[1]);
+  const width = g[0].bbox[2] - g[0].bbox[0];
+  const blockH = 4 * median(steps); // 反推原始块高（4 行 × 行间距）
+  if (!(width > 0) || !(blockH > 0)) return null;
+  return width / blockH;
+}
+
+/**
+ * 消费 T02 注入的每页判定清单 `p.optionMiddle`（{ page, groups: [{ groupStart, decision, ratio, … }] }）。
+ * 返回 null ⇒ 清单缺失/畸形，调用方回退旧判据；返回数组（可为空）⇒ 清单有效、存在但无可还原组。
+ * 不在清单里或 decision 未识别的组一律不还原，宁漏勿误。
+ * @param {OCBlock[]} blocks
+ * @param {unknown} middle `p.optionMiddle`
+ * @returns {OCGroup[] | null}
+ */
+function groupsFromMiddle(blocks, middle) {
+  if (!middle || typeof middle !== "object") return null;
+  const groups = /** @type {OCMiddlePage} */ (middle).groups;
+  if (!Array.isArray(groups)) return null;
+  /** @type {OCGroup[]} */
+  const out = [];
+  for (const entry of groups) {
+    if (!entry || typeof entry !== "object") continue;
+    const start = /** @type {OCMiddleGroup} */ (entry).groupStart;
+    const decision = /** @type {OCMiddleGroup} */ (entry).decision;
+    // keep（真竖排）与无法识别的判定一律放过；groupStart 必须整数且在界内
+    if (decision !== "cols2" && decision !== "cols4") continue;
+    if (typeof start !== "number" || !Number.isInteger(start) || start < 0 || start + 3 >= blocks.length) continue;
+    const g = blocks.slice(start, start + 4);
+    if (!isUniformABCD(g)) continue;
+    const ratio = groupRatio(g);
+    if (ratio === null) continue;
+    out.push({
+      start,
+      cols: decision === "cols4" ? 4 : 2,
+      ratio: Math.round(ratio * 100) / 100,
+      blocks: g,
+    });
+  }
+  return out;
+}
+
+/**
+ * 找出本页可还原的「选项组被压成一列」组。
+ * 优先吃每页清单 `p.optionMiddle`（T02 像素中线两段式判定）：decision 为
+ * cols2/cols4 才返回组、keep 跳过；清单缺失/畸形时回退 ratio≥5 只认 4 列（旧快照兼容）。
+ * @param {{ width: number, height: number, blocks?: OCBlock[], optionMiddle?: unknown }} p
  * @returns {OCGroup[]}
  */
 export function detectOptionGroups(p) {
   const blocks = p.blocks ?? [];
+  const fromMiddle = groupsFromMiddle(blocks, p.optionMiddle);
+  if (fromMiddle !== null) return fromMiddle;
+
   /** @type {OCGroup[]} */
   const out = [];
   for (let i = 0; i + 3 < blocks.length; i++) {
     const g = blocks.slice(i, i + 4);
-    if (!g.every((b, k) => startsWithLetter(b, k))) continue;
-
-    // x 必须一致（这几个块是被同一个「块左缘」压出来的，差 >1pt 说明不是同组）
-    const x0 = g[0].bbox[0];
-    if (g.some((b) => Math.abs(b.bbox[0] - x0) > 1)) continue;
-
-    const steps = [1, 2, 3].map((k) => g[k].bbox[1] - g[k - 1].bbox[1]);
-    if (steps.some((s) => s <= 0)) continue;
-    const stepMed = median(steps);
-    // 行距必须均匀（±20%）：真排版的四行可能间距不等，那种不碰
-    if (steps.some((s) => Math.abs(s - stepMed) > stepMed * 0.2)) continue;
-
-    const width = g[0].bbox[2] - g[0].bbox[0];
-    const blockH = 4 * stepMed; // 反推原始块高
-    if (!(width > 0) || !(blockH > 0)) continue;
-    const ratio = width / blockH;
-
-    // 只认 4 列；2 列与真竖排不可分，一律不动（见头注释）。
+    if (!isUniformABCD(g)) continue;
+    const ratio = groupRatio(g);
+    if (ratio === null) continue;
+    // 无清单时 2 列与真竖排不可分（见头注释），只能按原判据只认 4 列
     if (ratio < COLS4_RATIO) continue;
-    /** @type {4} */
-    const cols = 4;
-
-    out.push({ start: i, cols, ratio: Math.round(ratio * 100) / 100, blocks: g });
+    out.push({ start: i, cols: 4, ratio: Math.round(ratio * 100) / 100, blocks: g });
   }
   return out;
 }
