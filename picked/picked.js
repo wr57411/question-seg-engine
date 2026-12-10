@@ -444,7 +444,7 @@ function render() {
 
   els.groups.replaceChildren();
   if (!members.length) {
-    els.groups.append(el("p", "pk-empty", "题池是空的：先去成品页挑题归类，再点上方「重新导出题池」。"));
+    els.groups.append(el("p", "pk-empty", "题池是空的：去成品页挑题归类，点托盘里的「导出题池」，再回这里点「刷新数据」。"));
   } else if (!orderedVisible.length) {
     els.groups.append(el("p", "pk-empty", "当前筛选下没有题。换书/专题/类别或清空筛选看看。"));
   }
@@ -526,7 +526,7 @@ async function load() {
     fetch(`/data/out/topics/export-status.json?t=${stamp}`, { cache: "no-store" }).catch(() => null),
   ]);
   if (!idxRes.ok) {
-    showNotice(`专题数据打不开（HTTP ${idxRes.status}）：请点上方「重新导出题池」生成题池。`);
+    showNotice(`专题数据打不开（HTTP ${idxRes.status}）：去成品页挑题托盘点「导出题池」生成题池，再回这里点刷新。`);
     els.groups.replaceChildren(el("p", "pk-empty", "没有可组卷的题目。"));
     return;
   }
@@ -539,13 +539,13 @@ async function load() {
     const st = await stRes.json().catch(() => null);
     if (st && st.ok === false) exportNote = `上次导出失败 ${st.at || ""}，显示的是旧数据`;
     else if (st && st.indexGeneratedAt && raw.generatedAt && st.indexGeneratedAt !== raw.generatedAt)
-      exportNote = "索引与导出状态不一致，请重跑 topic:export";
+      exportNote = "索引与导出状态不一致，请回成品页托盘点「导出题池」";
   } else {
     exportNote = "无导出状态确认";
   }
   showNotice(exportNote ? `数据提示：${exportNote}` : "");
   if (!pool.items.length) {
-    showNotice("题池是空的：先去成品页挑题归类，再点上方「重新导出题池」。");
+    showNotice("题池是空的：去成品页挑题归类，点托盘里的「导出题池」，再回这里点「刷新数据」。");
   }
 
   // 入口透传：从成品页「其他」带 ?doc= 过来时默认按该书筛
@@ -600,39 +600,8 @@ refreshBtn?.addEventListener("click", () => {
   snaps.clear();
   void load();
 });
-
-/**
- * 一键导出：把成品页的挑题归类刷成题池（服务端 POST /api/topic-export，
- * 等价于终端 npm run topic:export）。成/败都明说；失败不覆盖旧 index，
- * 错误原样上屏（缺哪道题的答案会逐条列出），不假装成功。
- */
-const exportBtn = /** @type {HTMLButtonElement | null} */ ($("pk-export"));
-exportBtn?.addEventListener("click", async () => {
-  exportBtn.disabled = true;
-  const old = exportBtn.textContent;
-  exportBtn.textContent = "导出中…";
-  try {
-    const res = await fetch("/api/topic-export", { method: "POST" });
-    const body = await res.json().catch(() => null);
-    if (res.ok && body && body.ok) {
-      const s = body.stats || { topics: 0, items: 0, needsReview: 0 };
-      showNotice("");
-      showToast(`题池已刷新：${s.topics} 个专题 / ${s.items} 道题（待复核 ${s.needsReview}）`);
-      snaps.clear();
-      await load();
-    } else {
-      const errs = (body && Array.isArray(body.errors) ? body.errors : [`HTTP ${res.status}`]).join("；");
-      showNotice(`导出失败，未覆盖旧题池：${errs}`);
-      showToast("导出失败：原因已显示在顶部");
-      await load();
-    }
-  } catch (e) {
-    showNotice(`导出请求失败（服务在吗？）：${String(e instanceof Error ? e.message : e)}`);
-  } finally {
-    exportBtn.disabled = false;
-    exportBtn.textContent = old;
-  }
-});
+// 注：导出按钮不在本页（用户动线：成品页挑完立刻点托盘「导出题池」→ 组卷页点刷新）。
+// 服务端 POST /api/topic-export 仍是同一个入口，成品页 final.js 调用。
 
 /** 「其他」菜单：与 stages 页 initOtherMenu 同口径（点按钮/菜单外/Escape 关闭）。 */
 function initOtherMenu() {

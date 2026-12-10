@@ -182,16 +182,26 @@ test("跨页片段：同 id 多页各一段，startsHere 标记起始段", () =>
   assert.deepEqual(segmentsOf(null as never, "x"), []);
 });
 
+test("导出按钮在成品页挑题托盘（挑完立刻点），组卷页只留刷新", () => {
+  const finalHtml = readFileSync(join(import.meta.dirname, "..", "final", "index.html"), "utf8");
+  assert.match(finalHtml, /id="pick-export"/, "成品页托盘须有导出题池按钮");
+  const finalJs = readFileSync(join(import.meta.dirname, "..", "final", "final.js"), "utf8");
+  assert.match(finalJs, /\/api\/topic-export/, "成品页须调用导出路由");
+  const pickedHtml = readFileSync(join(import.meta.dirname, "..", "picked", "index.html"), "utf8");
+  assert.doesNotMatch(pickedHtml, /id="pk-export"/, "组卷页不再放导出按钮（动线在成品页）");
+  assert.match(pickedHtml, /id="pk-refresh"/, "组卷页保留刷新数据");
+});
+
 test("一键导出入口真实存在且与页面按钮接线一致", () => {
   // （ESM 测试：顶部静态 import，同目录既有测试口径）
   const root = join(import.meta.dirname, "..");
   const server = readFileSync(join(root, "scripts", "view-server.ts"), "utf8");
   assert.match(server, /\/api\/topic-export/, "服务端须有导出路由");
   assert.match(server, /runTopicExport/, "导出须走 topic-export 的 runTopicExport（同一口径）");
-  const html = readFileSync(join(root, "picked", "index.html"), "utf8");
-  assert.match(html, /id="pk-export"/, "组卷预览页须有导出按钮");
-  const js = readFileSync(join(root, "picked", "picked.js"), "utf8");
-  assert.match(js, /\/api\/topic-export/, "页面须调用导出路由");
+  const html = readFileSync(join(root, "final", "index.html"), "utf8");
+  assert.match(html, /id="pick-export"/, "成品页托盘须有导出按钮（动线：挑完立刻点）");
+  const js = readFileSync(join(root, "final", "final.js"), "utf8");
+  assert.match(js, /\/api\/topic-export/, "成品页须调用导出路由");
 });
 
 test("栏判定：双栏书三书栏宽各异、单栏页归单栏、坏数据不崩", () => {

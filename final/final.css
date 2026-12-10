@@ -97,6 +97,13 @@
   font-family: var(--sans); font-size: 12.5px; color: var(--ink-soft);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+.pick-export {
+  flex: none; min-height: 36px; padding: 0 10px;
+  border: 1px solid #b3541e; border-radius: 3px;
+  background: #b3541e; color: #fff;
+  font-family: var(--sans); font-size: 12.5px; font-weight: 700; cursor: pointer;
+}
+.pick-export:disabled { opacity: .55; cursor: wait; }
 .pick-same, .pick-close, .pick-manage, .pick-find {
   flex: none; min-height: 36px; padding: 0 10px;
   border: 1px solid var(--line); border-radius: 3px;
@@ -254,7 +261,7 @@
 .manage-note { margin: 0; color: var(--ink-soft); font-family: var(--sans); font-size: 11.5px; }
 
 @media (pointer: coarse) {
-  .pick-same, .pick-close, .pick-manage, .pick-find, .pick-search-clear,
+  .pick-same, .pick-close, .pick-manage, .pick-find, .pick-export, .pick-search-clear,
   .combo-close, .manage-close { min-height: 44px; }
   .combo-chip, .combo-empty-chip, .combo-add-chip { height: 44px; }
   .pick-search-input { height: 44px; }

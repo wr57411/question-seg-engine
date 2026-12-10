@@ -2463,6 +2463,29 @@ function initBar() {
 
   $("t-pick").addEventListener("click", () => setPickMode(!state.pickMode));
   $("pick-close").addEventListener("click", () => setPickMode(false));
+  // 一键导出题池：挑完立刻点这里，组卷预览页点「刷新数据」即可看（不再要求先去组卷页、再敲终端）。
+  $("pick-export")?.addEventListener("click", async () => {
+    const btn = /** @type {HTMLButtonElement} */ ($("pick-export"));
+    const old = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "导出中…";
+    try {
+      const res = await fetch("/api/topic-export", { method: "POST" });
+      const body = await res.json().catch(() => null);
+      if (res.ok && body && body.ok) {
+        const s = body.stats || { topics: 0, items: 0, needsReview: 0 };
+        flash(`题池已刷新：${s.topics} 个专题 / ${s.items} 道题（去组卷预览点刷新即可看）`);
+      } else {
+        const errs = (body && Array.isArray(body.errors) ? body.errors : [`HTTP ${res.status}`]).join("；");
+        flash(`导出失败，未覆盖旧题池：${errs}`);
+      }
+    } catch (e) {
+      flash(`导出请求失败（服务在吗？）：${String(e instanceof Error ? e.message : e)}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = old;
+    }
+  });
   $("pick-same").addEventListener("click", applySameAsPrevious);
   $("pick-undo-btn").addEventListener("click", undoLast);
   $("combo-close").addEventListener("click", closeComboPop);

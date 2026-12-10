@@ -17,13 +17,11 @@
 .pk-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; flex: 1 1 auto; }
 .pk-fbox { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
 .pk-fbox select { min-height: 44px; max-width: 200px; font-size: 14px; }
-.pk-group button, .pk-bar .pk-right button, #pk-refresh, #pk-export {
+.pk-group button, .pk-bar .pk-right button, #pk-refresh {
   min-height: 44px; min-width: 44px; padding: 0 12px;
   font-size: 14px; border-radius: 6px; cursor: pointer;
 }
 .pk-group button[aria-pressed="true"] { font-weight: 700; text-decoration: underline; }
-#pk-export { font-weight: 700; background: #b3541e; color: #fff; border-color: #b3541e; }
-#pk-export:disabled { opacity: 0.55; cursor: wait; }
 .pk-right { display: flex; align-items: center; gap: 10px; margin-left: auto; }
 .pk-stats { font-size: 13px; white-space: nowrap; }
 .pk-hint { padding: 6px 12px; font-size: 13px; opacity: 0.75; }
