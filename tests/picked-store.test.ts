@@ -1,0 +1,198 @@
+// tests/picked-store.test.ts
+/**
+ * 组卷预览纯逻辑：题池构建、三维筛选叠加、双分组键、组卷序增删/拖排序、
+ * 跨页片段定位、localStorage 形状序列化往返。
+ * 红先行（evidence-first-dev 路径 A）：本文件在实现前必须红，红因只能是
+ * 「模块不存在」以外的断言失败或模块缺失 —— 夹具自证见 spec §5。
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import {
+  addToOrder,
+  applyFilters,
+  groupPool,
+  poolFromIndex,
+  removeFromOrder,
+  reorder,
+  segmentsOf,
+  serializeState,
+  parseState,
+} from "../picked/picked-store.js";
+
+/** topics/index.json 的最小夹具：2 专题 × 2 书，含一跨页题（q3 同 id 两页各一段） */
+function fakeIndex() {
+  const item = (over: Record<string, unknown>) => ({
+    doc: "书A",
+    number: "1",
+    page: 1,
+    questionId: "书A:p0:q0",
+    categories: [{ id: "ct1", name: "基础" }],
+    stem: "题干",
+    options: [{ key: "A", text: "甲" }],
+    images: [],
+    answerKey: "",
+    answerText: "",
+    answerDoc: "",
+    answerImages: [],
+    status: "ok",
+    confidence: 1,
+    reviewFlags: [],
+    sources: ["teach"],
+    ...over,
+  });
+  return {
+    version: 2,
+    generatedAt: "2026-12-10T00:00:00Z",
+    topics: [
+      {
+        id: "tp1",
+        slug: "s1",
+        name: "专题甲",
+        items: [
+          item({ questionId: "书A:p0:q0", doc: "书A", page: 1, number: "1" }),
+          item({ questionId: "书B:p2:q1", doc: "书B", page: 3, number: "2", categories: [] }),
+        ],
+      },
+      {
+        id: "tp2",
+        slug: "s2",
+        name: "专题乙",
+        items: [
+          item({
+            questionId: "书A:p4:q2",
+            doc: "书A",
+            page: 5,
+            number: "3",
+            categories: [],
+            status: "needs_review",
+            reviewFlags: ["切分存疑"],
+          }),
+          // 同题进两专题：题池里只应出现一次，专题归属两个
+          item({ questionId: "书A:p0:q0", doc: "书A", page: 1, number: "1" }),
+        ],
+      },
+    ],
+    stats: { topics: 2, items: 4, needsReview: 1, byCategory: {} },
+  };
+}
+
+test("题池：跨专题同题只一份，归属合并，doc/topic 清单齐全", () => {
+  const pool = poolFromIndex(fakeIndex() as never);
+  assert.equal(pool.items.length, 3, "同题进两专题，题池只一份");
+  const q0 = pool.items.find((x) => x.questionId === "书A:p0:q0");
+  assert.equal(q0?.topics.length, 2);
+  assert.deepEqual(
+    pool.topics.map((t) => t.name).sort(),
+    ["专题乙", "专题甲"],
+  );
+  assert.deepEqual(pool.docs.sort(), ["书A", "书B"]);
+  assert.equal(q0?.status, "ok");
+  const q2 = pool.items.find((x) => x.questionId === "书A:p4:q2");
+  assert.equal(q2?.status, "needs_review");
+});
+
+test("三维筛选叠加：空 = 不限；组合相交；不丢成员只藏", () => {
+  const pool = poolFromIndex(fakeIndex() as never);
+  const all = applyFilters(pool.items, { doc: "", topicId: "", categoryId: "" });
+  assert.equal(all.length, 3);
+  const byDoc = applyFilters(pool.items, { doc: "书B", topicId: "", categoryId: "" });
+  assert.deepEqual(
+    byDoc.map((x) => x.questionId),
+    ["书B:p2:q1"],
+  );
+  const combo = applyFilters(pool.items, { doc: "书A", topicId: "tp2", categoryId: "ct1" });
+  assert.deepEqual(
+    combo.map((x) => x.questionId),
+    ["书A:p0:q0"],
+    "书A ∩ 专题乙 ∩ 基础类别，只剩 q0（q2 无类别被类别维滤掉）",
+  );
+  const hidden = pool.items.length - combo.length;
+  assert.equal(hidden, 2, "隐藏计数 = 总池 - 可见（不静默丢）");
+});
+
+test("双分组键：按专题与按原册组标题/计数正确，组内保组卷序", () => {
+  const pool = poolFromIndex(fakeIndex() as never);
+  const order = ["书B:p2:q1", "书A:p0:q0", "书A:p4:q2"];
+  const byTopic = groupPool(pool.items, order, "topic");
+  assert.deepEqual(
+    byTopic.map((g) => g.key),
+    ["专题甲", "专题乙"],
+  );
+  // q0 属两专题：在两个组里各出现一次
+  const q0Groups = byTopic.filter((g) => g.items.some((x) => x.questionId === "书A:p0:q0"));
+  assert.equal(q0Groups.length, 2);
+  const byDoc = groupPool(pool.items, order, "doc");
+  assert.deepEqual(
+    byDoc.map((g) => g.key),
+    ["书A", "书B"],
+  );
+  assert.deepEqual(
+    byDoc[0]?.items.map((x) => x.questionId),
+    ["书A:p0:q0", "书A:p4:q2"],
+    "组内按组卷序（去重后在 order 中的相对序）",
+  );
+});
+
+test("组卷序：增删不丢、拖排序稳定、序号随序", () => {
+  const a = reorder(["a", "b", "c"], "a", 2);
+  assert.deepEqual(a, ["b", "c", "a"]);
+  assert.deepEqual(reorder(["a", "b", "c"], "c", 0), ["c", "a", "b"]);
+  assert.deepEqual(reorder(["a", "b"], "x", 0), ["a", "b"], "不在序中的 id 原样返回不崩");
+  assert.deepEqual(removeFromOrder(["a", "b", "c"], "b"), ["a", "c"]);
+  assert.deepEqual(addToOrder(["a", "c"], "b", 1), ["a", "b", "c"]);
+  assert.deepEqual(addToOrder(["a", "c"], "b"), ["a", "c", "b"], "缺省插到末尾");
+  assert.deepEqual(addToOrder(["a", "b"], "a"), ["a", "b"], "重复添加不重复");
+});
+
+test("跨页片段：同 id 多页各一段，startsHere 标记起始段", () => {
+  const snap = {
+    pages: [
+      {
+        index: 0,
+        width: 595,
+        height: 842,
+        blocks: [{ i: 0, bbox: [0, 0, 10, 10] }, { i: 1, bbox: [0, 20, 10, 30] }],
+        questions: [{ id: "书A:p0:q0", number: "1", blocks: [0] }],
+      },
+      {
+        index: 1,
+        width: 595,
+        height: 842,
+        blocks: [{ i: 0, bbox: [0, 0, 10, 10] }],
+        questions: [
+          { id: "书A:p0:q0", number: "1", blocks: [0], startsHere: false },
+          { id: "书A:p1:q1", number: "2", blocks: [0] },
+        ],
+      },
+    ],
+  };
+  const segs = segmentsOf(snap as never, "书A:p0:q0");
+  assert.equal(segs.length, 2);
+  assert.equal(segs[0]?.pageIndex, 0);
+  assert.equal(segs[0]?.startsHere, true);
+  assert.equal(segs[1]?.pageIndex, 1);
+  assert.equal(segs[1]?.startsHere, false);
+  assert.deepEqual(segs[0]?.blocks, [0]);
+  assert.deepEqual(segmentsOf(snap as never, "不存在"), []);
+  assert.deepEqual(segmentsOf(null as never, "x"), []);
+});
+
+test("状态序列化往返：坏数据回缺省不崩，隐藏成员不丢", () => {
+  const state = {
+    order: ["书A:p0:q0", "书B:p2:q1"],
+    removed: ["书A:p4:q2"],
+    filters: { doc: "书A", topicId: "tp1", categoryId: "" },
+    groupBy: "doc" as const,
+  };
+  const round = parseState(serializeState(state));
+  assert.deepEqual(round, state);
+  assert.deepEqual(parseState("不是json"), {
+    order: [],
+    removed: [],
+    filters: { doc: "", topicId: "", categoryId: "" },
+    groupBy: "topic",
+  });
+  assert.deepEqual(parseState("{}").order, []);
+  assert.equal(parseState("{}").groupBy, "topic");
+});

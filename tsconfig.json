@@ -23,6 +23,7 @@
     "final/tag-store.js",
     "final/pick-hit.js",
     "final/teach-store.js",
-    "topic/topic-model.js"
+    "topic/topic-model.js",
+    "picked/picked-store.js"
   ]
 }

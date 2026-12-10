@@ -1,0 +1,285 @@
+// @ts-check
+/**
+ * picked/picked-store.js — 组卷预览的**纯逻辑**（无 DOM，可被 tsc 检查）。
+ *
+ * 数据只消费 `data/out/topics/index.json`（`npm run topic:export` 的产物）
+ * 与 `stages.json` 的页内归属（`pages[].questions[].blocks` 页内下标）。
+ * 解耦红线：本文件不 import `src/`，不重建纸面（渲染在 picked.js 调 renderPaper）。
+ *
+ * 核心纪律（与项目红线一致）：
+ * - 筛选只藏不删：`applyFilters` 返回可见子集，隐藏数由调用方「总数 - 可见」如实计数；
+ * - 组卷状态（order/removed/筛选/分组键）只存浏览器 localStorage，本文件只管形状
+ *   与序列化，**不落服务端**（spec §6：落盘通道另立项）；
+ * - 坏数据回缺省而不是抛错整页（单条坏条目在 normalize 阶段已由 topic 侧处理，
+ *   这里再兜一层形状）。
+ */
+
+/** @typedef {{ id: string; name: string }} TopicRef */
+/** @typedef {{ id: string; name: string }} CategoryRef */
+/**
+ * @typedef {{
+ *   questionId: string;
+ *   doc: string;
+ *   number: string;
+ *   page: number;
+ *   topics: TopicRef[];
+ *   categories: CategoryRef[];
+ *   stem: string;
+ *   status: string;
+ *   reviewFlags: string[];
+ * }} PoolItem
+ */
+/** @typedef {{ items: PoolItem[]; topics: TopicRef[]; docs: string[] }} Pool */
+/** @typedef {{ doc: string; topicId: string; categoryId: string }} Filters */
+/** @typedef {{ order: string[]; removed: string[]; filters: Filters; groupBy: "topic" | "doc" }} PickedState */
+/** @typedef {{ pageIndex: number; startsHere: boolean; blocks: number[] }} Segment */
+/** @typedef {{ key: string; label: string; items: PoolItem[] }} PoolGroup */
+
+/** @param {unknown} v @returns {v is Record<string, unknown>} */
+const isRec = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+/** @param {unknown} v @returns {string} */
+const str = (v) => (typeof v === 'string' ? v : '');
+
+/**
+ * 从 topics/index.json 建题池：**同题进多专题只一份**，归属（topics 数组）合并。
+ * 主键 questionId；doc 清单与专题清单供筛选器渲染（按名排序，稳定）。
+ * @param {unknown} raw
+ * @returns {Pool}
+ */
+export function poolFromIndex(raw) {
+  /** @type {Map<string, PoolItem>} */
+  const byId = new Map();
+  /** @type {TopicRef[]} */
+  const topics = [];
+  /** @type {Set<string>} */
+  const docSet = new Set();
+  if (!isRec(raw) || !Array.isArray(raw.topics)) return { items: [], topics, docs: [] };
+  for (const t of raw.topics) {
+    if (!isRec(t)) continue;
+    const topic = { id: str(t.id), name: str(t.name).trim() };
+    if (topic.id && topic.name && !topics.some((x) => x.id === topic.id)) topics.push(topic);
+    if (!Array.isArray(t.items)) continue;
+    for (const it of t.items) {
+      if (!isRec(it)) continue;
+      const qid = str(it.questionId);
+      if (!qid) continue;
+      const doc = str(it.doc);
+      if (doc) docSet.add(doc);
+      /** @type {CategoryRef[]} */
+      const categories = [];
+      if (Array.isArray(it.categories)) {
+        for (const c of it.categories) {
+          if (isRec(c) && str(c.id) && str(c.name)) categories.push({ id: str(c.id), name: str(c.name) });
+        }
+      }
+      const existing = byId.get(qid);
+      if (existing) {
+        if (topic.id && !existing.topics.some((x) => x.id === topic.id)) existing.topics.push(topic);
+        continue;
+      }
+      byId.set(qid, {
+        questionId: qid,
+        doc,
+        number: str(it.number),
+        page: typeof it.page === 'number' && Number.isFinite(it.page) ? it.page : 0,
+        topics: topic.id ? [topic] : [],
+        categories,
+        stem: str(it.stem),
+        status: str(it.status) || 'ok',
+        reviewFlags: Array.isArray(it.reviewFlags) ? it.reviewFlags.filter((x) => typeof x === 'string') : [],
+      });
+    }
+  }
+  topics.sort((a, b) => a.name.localeCompare(b.name, 'zh'));
+  return { items: [...byId.values()], topics, docs: [...docSet].sort((a, b) => a.localeCompare(b, 'zh')) };
+}
+
+/**
+ * 三维筛选叠加（书 × 专题 × 类别）：空串 = 不限。一题多专题/多类别时，
+ * 任一命中即可见（与专题页类别单选口径一致）。只过滤不删改——隐藏数由调用方计数。
+ * @param {PoolItem[]} items
+ * @param {Filters} filters
+ * @returns {PoolItem[]}
+ */
+export function applyFilters(items, filters) {
+  const doc = filters.doc || '';
+  const topicId = filters.topicId || '';
+  const categoryId = filters.categoryId || '';
+  if (!doc && !topicId && !categoryId) return items;
+  return items.filter(
+    (x) =>
+      (!doc || x.doc === doc) &&
+      (!topicId || x.topics.some((t) => t.id === topicId)) &&
+      (!categoryId || x.categories.some((c) => c.id === categoryId)),
+  );
+}
+
+/**
+ * 按组卷序排：order 里有的按序在前，order 外的按池序（index 顺序）跟后。
+ * 不在池里的 id 直接忽略（快照漂移时 order 可能含已不存在的题）。
+ * @param {PoolItem[]} items
+ * @param {string[]} order
+ * @returns {PoolItem[]}
+ */
+export function orderItems(items, order) {
+  /** @type {Map<string, number>} */
+  const rank = new Map(order.map((id, i) => [id, i]));
+  return [...items].sort((a, b) => {
+    const ra = rank.get(a.questionId);
+    const rb = rank.get(b.questionId);
+    if (ra !== undefined && rb !== undefined) return ra - rb;
+    if (ra !== undefined) return -1;
+    if (rb !== undefined) return 1;
+    return 0; // 同为无序：保持池序（Array.sort 稳定）
+  });
+}
+
+/**
+ * 双分组键：`topic` 按专题名分组、`doc` 按册分组。
+ * 一题多专题时在每个所属专题各出现一次（与 topic:export 首版口径一致，
+ * 组卷序只决定组内相对序，不决定归属）。组内按组卷序（orderItems 后顺次收）。
+ * @param {PoolItem[]} items
+ * @param {string[]} order
+ * @param {"topic" | "doc"} mode
+ * @returns {PoolGroup[]}
+ */
+export function groupPool(items, order, mode) {
+  const ordered = orderItems(items, order);
+  /** @type {Map<string, PoolGroup>} */
+  const groups = new Map();
+  const add = (/** @type {string} */ key, /** @type {PoolItem} */ item) => {
+    let g = groups.get(key);
+    if (!g) {
+      g = { key, label: key, items: [] };
+      groups.set(key, g);
+    }
+    g.items.push(item);
+  };
+  for (const item of ordered) {
+    if (mode === 'doc') {
+      add(item.doc || '（来源册未知）', item);
+    } else if (item.topics.length) {
+      for (const t of item.topics) add(t.name, item);
+    } else {
+      add('（未归专题）', item);
+    }
+  }
+  // 组标题按名字典序（稳定，与组卷序无关）；组内序由 orderItems 决定。
+  return [...groups.values()].sort((a, b) => a.label.localeCompare(b.label, 'zh'));
+}
+
+/**
+ * 拖排序：把 id 从当前位置移到 toIndex（语义为目标下标）。
+ * 不在序中或越界时原样返回（调用方无需防崩，符合 spec V07）。
+ * @param {string[]} order
+ * @param {string} id
+ * @param {number} toIndex
+ * @returns {string[]}
+ */
+export function reorder(order, id, toIndex) {
+  const from = order.indexOf(id);
+  if (from < 0) return order;
+  const next = [...order];
+  const [moved] = next.splice(from, 1);
+  if (moved === undefined) return order;
+  const target = Math.max(0, Math.min(toIndex, next.length));
+  next.splice(target, 0, moved);
+  return next;
+}
+
+/**
+ * 移出组卷：从 order 删除，加入 removed（去重）。removed 只记「用户主动藏起」，
+ * 不写 teach——切回筛选时计数差异由此对上（零静默丢失）。
+ * @param {string[]} order
+ * @param {string} id
+ * @returns {string[]}
+ */
+export function removeFromOrder(order, id) {
+  return order.filter((x) => x !== id);
+}
+
+/**
+ * 加回组卷：已在序中不动（不重复）；不在则插到 toIndex（缺省末尾），并从 removed 摘除
+ * 的职责归调用方（picked.js 同时维护 removed 数组）。
+ * @param {string[]} order
+ * @param {string} id
+ * @param {number} [toIndex]
+ * @returns {string[]}
+ */
+export function addToOrder(order, id, toIndex) {
+  if (order.includes(id)) return order;
+  if (toIndex === undefined) return [...order, id];
+  const next = [...order];
+  const target = Math.max(0, Math.min(toIndex, next.length));
+  next.splice(target, 0, id);
+  return next;
+}
+
+/**
+ * 在快照里定位一道题的全部页片段（单页一处、跨页多处）。
+ * 同 id 多页是既有事实（`export-stages` 按页各出一行，续段 `startsHere:false`）。
+ * 找不到返回 [] —— 调用方必须据此明示定位失败，不许画邻题顶替（spec V09）。
+ * @param {unknown} snap stages.json 形状（只读 pages[].questions[].blocks）
+ * @param {string} questionId
+ * @returns {Segment[]}
+ */
+export function segmentsOf(snap, questionId) {
+  if (!isRec(snap) || !Array.isArray(snap.pages) || !questionId) return [];
+  /** @type {Segment[]} */
+  const out = [];
+  for (const page of snap.pages) {
+    if (!isRec(page) || !Array.isArray(page.questions)) continue;
+    const pageIndex = typeof page.index === 'number' && Number.isFinite(page.index) ? page.index : out.length;
+    for (const q of page.questions) {
+      if (!isRec(q) || str(q.id) !== questionId) continue;
+      const blocks = Array.isArray(q.blocks) ? q.blocks.filter((n) => typeof n === 'number' && Number.isInteger(n)) : [];
+      out.push({ pageIndex, startsHere: q.startsHere !== false, blocks });
+    }
+  }
+  return out;
+}
+
+/** @returns {PickedState} */
+export function defaultState() {
+  return { order: [], removed: [], filters: { doc: '', topicId: '', categoryId: '' }, groupBy: 'topic' };
+}
+
+/**
+ * @param {PickedState} state
+ * @returns {string}
+ */
+export function serializeState(state) {
+  return JSON.stringify(state);
+}
+
+/**
+ * localStorage 形状复原：坏 JSON / 旧形状 / 脏字段一律回缺省对应分量（不抛错整页）。
+ * @param {string | null | undefined} raw
+ * @returns {PickedState}
+ */
+export function parseState(raw) {
+  const dflt = defaultState();
+  if (!raw) return dflt;
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return dflt;
+  }
+  if (!isRec(parsed)) return dflt;
+  const strArr = (/** @type {unknown} */ v) =>
+    Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
+  /** @type {Filters} */
+  const filters = { doc: '', topicId: '', categoryId: '' };
+  if (isRec(parsed.filters)) {
+    filters.doc = str(parsed.filters.doc);
+    filters.topicId = str(parsed.filters.topicId);
+    filters.categoryId = str(parsed.filters.categoryId);
+  }
+  return {
+    order: strArr(parsed.order),
+    removed: strArr(parsed.removed),
+    filters,
+    groupBy: parsed.groupBy === 'doc' ? 'doc' : 'topic',
+  };
+}
