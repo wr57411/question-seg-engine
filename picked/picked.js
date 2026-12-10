@@ -28,6 +28,7 @@ import {
   segmentsOf,
   serializeState,
   sortByColumnKind,
+  scaleContract,
 } from "./picked-store.js";
 
 const LS_KEY = "qseg.picked.v1";
@@ -188,11 +189,30 @@ function paperForSegment(page, blockIdx, doc, segNo) {
   // 换算到新逻辑宽坐标系。字号是固定 px，不随窗口变——与原书一致。
   const wrap = paper.wrap;
   const canvas = /** @type {HTMLElement} */ (wrap.querySelector(".canvas"));
-  const colWin = lay.kind === "double" && !lay.spansBoth
-    ? {
-        x0: lay.side === "left" ? Math.max(0, lay.info.leftPt - 4) : lay.info.midPt - 4,
-        x1: lay.side === "left" ? lay.info.midPt + 4 : lay.info.rightPt + 4,
+  // 收窗窗口 = 本题块实际横向并集（不是整栏）：原书里题块只占栏的一部分
+  // （帆船题块宽 244pt vs 左栏 257pt，看似差不多；但选项/图块更窄时按并集收，
+  // 否则窗口比题宽、卡面右侧空白看起来像「占了一半栏」是误读——根因是
+  // .pk-colpaper 把 canvas 拉满卡宽。改为按块并集定窗，窗口外不拉伸。
+  const blockX = (() => {
+    let x0 = Number.POSITIVE_INFINITY;
+    let x1 = 0;
+    for (const b of blocks) {
+      const bb = /** @type {number[]} */ (b.bbox);
+      if (Array.isArray(bb) && bb.length >= 4) {
+        x0 = Math.min(x0, /** @type {number} */ (bb[0]));
+        x1 = Math.max(x1, /** @type {number} */ (bb[2]));
       }
+    }
+    return Number.isFinite(x0) && x1 > x0 ? { x0, x1 } : null;
+  })();
+  // 缩放契约（picked-store scaleContract）：窗 = 块并集；scale=min(1,槽宽/原栏宽)，
+  // 只缩小不放大。下面把画布像素宽与逻辑宽同步乘 scale，块百分比不变（等比）。
+  const srcColW = lay.kind === "double" && !lay.spansBoth
+    ? (lay.side === "left" ? lay.info.midPt - lay.info.leftPt : lay.info.rightPt - lay.info.midPt)
+    : lay.info.widthPt;
+  const contract = scaleContract(lay.kind === "double" && lay.spansBoth ? "single" : lay.kind, srcColW);
+  const colWin = lay.kind === "double" && !lay.spansBoth && blockX
+    ? { x0: Math.max(0, blockX.x0 - 4), x1: Math.min(page.width, blockX.x1 + 4) }
     : null;
   if (canvas && colWin) {
     const w = Math.max(40, colWin.x1 - colWin.x0);
@@ -211,6 +231,17 @@ function paperForSegment(page, blockIdx, doc, segNo) {
       }
     };
     shiftNodes(/** @type {NodeListOf<HTMLElement>} */ (canvas.querySelectorAll(".blk, [style*='left:']")));
+  }
+  // 缩放契约落地（picked-store scaleContract）：canvas 像素宽与字号同步乘 scale
+  // （只缩小不放大）。窗口裁剪已把像素宽按 w/pageW 收过，这里再乘 scale；
+  // 字号只乘 scale——窗口换算已由块百分比承担，双乘会把字缩两次（推导见 store 注释）。
+  if (canvas && contract.scale !== 1) {
+    const curPx0 = parseFloat(canvas.style.width || "");
+    if (Number.isFinite(curPx0) && curPx0 > 0) canvas.style.width = `${Math.round(curPx0 * contract.scale)}px`;
+    for (const node of /** @type {NodeListOf<HTMLElement>} */ (wrap.querySelectorAll("[style*='font-size']"))) {
+      const fs0 = parseFloat(node.style.fontSize || "");
+      if (Number.isFinite(fs0) && fs0 > 0) node.style.fontSize = `${(fs0 * contract.scale).toFixed(2)}px`;
+    }
   }
   if (canvas && blocks.length) {
     let y0 = Number.POSITIVE_INFINITY;

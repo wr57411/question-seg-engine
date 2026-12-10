@@ -22,6 +22,9 @@ import {
   serializeState,
   parseState,
   sortByColumnKind,
+  scaleContract,
+  SLOT_WIDTH_PT,
+  RIGHT_INSET_PT,
 } from "../picked/picked-store.js";
 
 /** topics/index.json 的最小夹具：2 专题 × 2 书，含一跨页题（q3 同 id 两页各一段） */
@@ -203,6 +206,22 @@ test("无答案拦截 + 本册已加入清单可删（成品页防线）", () =>
   assert.match(html, /id="pick-bound-list"/, "托盘须有已加入清单挂载点");
   assert.match(js, /renderBoundList/, "须有清单渲染（已加入可一处删）");
   assert.match(js, /replaceBinding\(before, b\.questionId, null\)/, "删除须走整条归类删除");
+});
+
+test("缩放契约：只缩小不放大、右留白0.5cm、数值与实测栏宽对齐", () => {
+  assert.equal(SLOT_WIDTH_PT.double, 260);
+  assert.equal(SLOT_WIDTH_PT.single, 540);
+  assert.ok(Math.abs(RIGHT_INSET_PT - 14.17) < 0.01, "右留白 0.5cm");
+  // 原栏比槽宽 → scale=1 原样；原栏宽于槽 → 按比缩小，永不 >1
+  assert.equal(scaleContract("double", 198).scale, 1, "新高考版右栏198pt 窄于槽，原样");
+  assert.ok(Math.abs(scaleContract("double", 341).scale - 260 / 341) < 1e-9, "新高考版左栏341pt 缩小");
+  assert.equal(scaleContract("double", 260).scale, 1);
+  assert.ok(scaleContract("double", 287).scale < 1);
+  assert.equal(scaleContract("single", 540).scale, 1);
+  assert.ok(scaleContract("single", 596).scale < 1);
+  // 坏输入不崩不放大
+  assert.equal(scaleContract("double", 0).scale, 1);
+  assert.equal(scaleContract("double", NaN).scale, 1);
 });
 
 test("一键导出入口真实存在且与页面按钮接线一致", () => {

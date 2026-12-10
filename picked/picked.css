@@ -61,16 +61,16 @@
 .pk-card-head button { min-height: 44px; min-width: 44px; padding: 0 12px; font-size: 14px; border-radius: 6px; cursor: pointer; }
 .pk-drag-hint { font-size: 12px; opacity: 0.55; }
 
-/* 单题纸面：整页画布只画本題块，余部留空（renderPaper 子集页） */
-.pk-paper { padding: 8px 10px 10px; overflow-x: auto; }
-.pk-paper .paper-wrap { margin: 0 auto; }
-/* 双栏题收窗后：canvas 像素宽仍是整页口径（renderPaper 给的），
-   但逻辑宽已收紧到原栏宽——拉满卡宽只是等比放大窗口（块按新百分比定位），
-   字号是固定 px 不随拉伸变，与原书一致。
-   注意：canvas 的内联 width（renderPaper 按整页 paneW 写的 px）优先级高于样式表，
-   必须 !important 压过，否则收窗画布仍停在整页像素宽、右侧大片留白（实测踩坑）。 */
-.pk-colpaper { width: 100%; }
-.pk-colpaper .canvas { width: 100% !important; height: auto; }
+/* 单题纸面：整页画布只画本題块，余部留空（renderPaper 子集页）。
+   对齐契约（用户 2026-12-10）：右对齐、右留白 0.5cm，左边空出部分即原书留白——
+   不同题大小不一，但右缘齐平便于扫读（以中线为基准向右排）。 */
+.pk-paper { padding: 8px calc(0.5cm + 10px) 10px 10px; overflow-x: auto; display: flex; justify-content: flex-end; }
+.pk-paper .paper-wrap { margin: 0 0 0 auto; flex: none; }
+/* 双栏题收窗后：canvas 像素宽已在 JS 侧按窗口等比同步（见 paperForSegment），
+   不在这里拉满卡宽——拉满会让窄块题（如只占半栏的题）在卡里显得占满整栏，
+   与原书「块只占栏的一部分」不符（用户 2026-12-10 指正）。
+   窗口 = 本题块横向并集，卡里按原比例显示，右侧留白即原书留白。 */
+.pk-colpaper .canvas { height: auto; }
 /* 跨页双栏：左起始页、右续页，栏界衔接线 */
 .pk-cols { display: flex; gap: 0; align-items: flex-start; }
 .pk-col { flex: 1 1 0; min-width: 0; }

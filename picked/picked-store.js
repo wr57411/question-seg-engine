@@ -290,6 +290,35 @@ export function sortByColumnKind(items, kindOf) {
     .map((x) => x.item);
 }
 
+/**
+ * 跨书缩放契约（用户 2026-12-10 拍板）：**只缩小不放大**，原比例不变，右对齐。
+ *
+ * - 参照原页渲染（`renderPaper` 整页口径，字号/折行/选项还原与原书同源）；
+ * - 每道题按其所在栏的原宽缩放进**组卷槽宽**：`scale = min(1, 槽宽 / 原栏宽)`。
+ *   槽宽比原栏窄才缩（省计算、免放大模糊），原栏本身窄于槽宽时 `scale=1` 原样放下；
+ * - 槽宽常量（pt，PDF 点）：双栏题 260pt、单栏/跨栏题 540pt。
+ *   依据：现存 44 册 596pt 页左栏中位约 275pt、右栏约 256pt（2026-12-10 实测），
+ *   260pt 落在多数书双栏宽带内、偏小侧，绝大多数题 `scale ∈ [0.76, 1]`；
+ * - 对齐：右对齐到槽右缘，右留白 `RIGHT_INSET_PT` = **0.5cm ≈ 14.17pt**
+ *   （1cm = 28.3465pt），左留白为剩余空间——不同题大小不一，右缘齐平便于扫读。
+ *
+ * 本函数只算契约数值（纯逻辑、可测），像素落地在 picked.js 的窗口裁剪里执行。
+ */
+export const SLOT_WIDTH_PT = { double: 260, single: 540 };
+export const RIGHT_INSET_PT = 14.17; // 0.5cm
+
+/**
+ * @param {"single" | "double"} kind
+ * @param {number} srcColWidthPt 该题所在栏的原宽（pt；single/跨栏传整页可用宽）
+ * @returns {{ scale: number; slotPt: number; rightInsetPt: number; displayWidthPt: number }}
+ */
+export function scaleContract(kind, srcColWidthPt) {
+  const slotPt = kind === 'double' ? SLOT_WIDTH_PT.double : SLOT_WIDTH_PT.single;
+  const src = Number.isFinite(srcColWidthPt) && srcColWidthPt > 0 ? srcColWidthPt : slotPt;
+  const scale = Math.min(1, slotPt / src);
+  return { scale, slotPt, rightInsetPt: RIGHT_INSET_PT, displayWidthPt: src * scale };
+}
+
 /** @returns {PickedState} */
 export function defaultState() {
   return { order: [], removed: [], filters: { doc: '', topicId: '', categoryId: '' }, groupBy: 'topic' };
