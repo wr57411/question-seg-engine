@@ -13,7 +13,10 @@ import {
   type StageBlock,
 } from "../scripts/export-stages.js";
 import { MIDLINE_BAND_PT, MIDLINE_INK_EMPTY } from "../scripts/option-middle.js";
-import { collectOptionMiddleGroups as collectProfileOptionMiddleGroups } from "../profiles/oxr-nomineru-v1/scripts/export-stages.js";
+import {
+  collectOptionMiddleGroups as collectProfileOptionMiddleGroups,
+  computeOptionMiddleSummary as computeProfileOptionMiddleSummary,
+} from "../profiles/oxr-nomineru-v1/scripts/export-stages.js";
 
 function block(text: string, bbox: [number, number, number, number]): StageBlock {
   return { i: 0, kind: "text", bbox, text };
@@ -56,22 +59,30 @@ test("collectOptionMiddleGroups：A/B/C/D 几何分组 + ratio + 注入 rate →
 test("profile 导出器与主流导出器中线判据一致（OXR 目标卷路径）", () => {
   // 单一来源：两个导出器再导出的必须是同一个函数引用，而不是两份同逻辑副本
   assert.equal(collectProfileOptionMiddleGroups, collectOptionMiddleGroups);
+  assert.equal(computeProfileOptionMiddleSummary, computeOptionMiddleSummary);
   const page = makePage([
     ...group(100, 16.46, 51, 228.8, 8),
     ...group(200, 21.53, 49, 229, 8),
     ...group(300, 6.28, 48, 228, 6),
   ]);
-  const rates = [0, 0.10235, 0];
-  const got = collectProfileOptionMiddleGroups(page, () => rates.shift() ?? 0);
+  // 每次调用各给一份独立 rate 队列（shift 会消费数组），保证两次调用可比
+  const freshRates = () => {
+    const rates = [0, 0.10235, 0];
+    return () => rates.shift() ?? 0;
+  };
+  const mainGot = collectOptionMiddleGroups(page, freshRates());
+  const profileGot = collectProfileOptionMiddleGroups(page, freshRates());
+  // 完整输出深相等（OptionMiddlePage 全字段，不只是选挑的字段）
+  assert.deepEqual(profileGot, mainGot);
   assert.deepEqual(
-    got.groups.map((g) => [g.groupStart, g.decision]),
+    profileGot.groups.map((g) => [g.groupStart, g.decision]),
     [
       [0, "cols2"],
       [4, "keep"],
       [8, "cols4"],
     ],
   );
-  assert.equal(got.groups[0]!.midX, 139.9);
+  assert.equal(profileGot.groups[0]!.midX, 139.9);
 });
 
 test("collectOptionMiddleGroups：x 漂移/行距不均/字母不连续都不成组", () => {
@@ -122,21 +133,30 @@ test("真实样本几何：19页三组 ratio/rate/decision 与 Spec §6.2 一致
 });
 
 test("computeOptionMiddleSummary：灰度夹具走 inkRateAtMidline，白/黑中线分别判 2 列/保持", () => {
+  // 单一来源：profile 与主流导出器再导出的汇总函数必须是同一个引用
+  assert.equal(computeProfileOptionMiddleSummary, computeOptionMiddleSummary);
   // 这里页高必须与夹具图高一致（100pt ↔ 100px），否则 pt→px 换算会落到白区
   const page = { index: 0, width: 100, height: 100, blocks: group(20, 8, 10, 90, 6) };
   const white = { width: 100, height: 100, data: new Uint8Array(100 * 100).fill(255) };
   const darkData = new Uint8Array(100 * 100).fill(255);
   for (let y = 20; y < 80; y++) for (let x = 44; x < 56; x++) darkData[y * 100 + x] = 0;
   const dark = { width: 100, height: 100, data: darkData };
+  const pages = [page, { ...page, index: 1 }];
+  const images = [white, dark];
 
-  const summary = computeOptionMiddleSummary([page, { ...page, index: 1 }], [white, dark], 100);
-  assert.equal(summary.bandPt, MIDLINE_BAND_PT);
+  const mainSummary = computeOptionMiddleSummary(pages, images, 100);
+  const profileSummary = computeProfileOptionMiddleSummary(pages, images, 100);
+  // 同一 fixture 两次调用的完整汇总对象深相等（dpi/bandPt/inkEmpty/cols4Ratio + 每页每组全字段）
+  assert.deepEqual(profileSummary, mainSummary);
+  assert.equal(mainSummary.bandPt, MIDLINE_BAND_PT);
   assert.deepEqual(
-    summary.pages.map((p) => p.groups[0]?.decision),
+    mainSummary.pages.map((p) => p.groups[0]?.decision),
     ["cols2", "keep"],
   );
-  assert.ok(summary.pages[1]!.groups[0]!.rate > 0.3);
+  assert.equal(mainSummary.pages[0]!.groups[0]!.rate, 0);
+  assert.ok(mainSummary.pages[1]!.groups[0]!.rate > 0.3);
   assert.throws(() => computeOptionMiddleSummary([page], [white, dark], 100), /灰度页数/);
+  assert.throws(() => computeProfileOptionMiddleSummary([page], [white, dark], 100), /灰度页数/);
 });
 
 test("真实产物（若已导出）：第19页三组的注入结果与 Spec §6.2 一致", (t) => {
