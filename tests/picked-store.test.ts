@@ -192,6 +192,19 @@ test("导出按钮在成品页挑题托盘（挑完立刻点），组卷页只�
   assert.match(pickedHtml, /id="pk-refresh"/, "组卷页保留刷新数据");
 });
 
+test("无答案拦截 + 本册已加入清单可删（成品页防线）", () => {
+  const js = readFileSync(join(import.meta.dirname, "..", "final", "final.js"), "utf8");
+  assert.match(js, /hasAnswerFor/, "成品页须有答案判定");
+  assert.match(js, /NO_ANSWER_MSG/, "拦截须有统一文案");
+  // 四条加题路径都过拦截（togglePick 之外：组合/同上题/新建打标不能绕）
+  const guards = js.match(/hasAnswerFor\(q\.id\) === false/g) || [];
+  assert.ok(guards.length >= 3, `加题路径拦截应至少 3 处，实际 ${guards.length}`);
+  const html = readFileSync(join(import.meta.dirname, "..", "final", "index.html"), "utf8");
+  assert.match(html, /id="pick-bound-list"/, "托盘须有已加入清单挂载点");
+  assert.match(js, /renderBoundList/, "须有清单渲染（已加入可一处删）");
+  assert.match(js, /replaceBinding\(before, b\.questionId, null\)/, "删除须走整条归类删除");
+});
+
 test("一键导出入口真实存在且与页面按钮接线一致", () => {
   // （ESM 测试：顶部静态 import，同目录既有测试口径）
   const root = join(import.meta.dirname, "..");

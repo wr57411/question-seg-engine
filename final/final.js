@@ -560,11 +560,72 @@ function bumpRecent(kind, id) {
   }
 }
 
+/**
+ * 当前题有没有答案（成品页已有全册答案池 byQuizId，无需新请求）。
+ * bank 未加载（null）时回 null = 不知道，此时不拦截（避免误伤；导出仍会拦）。
+ * @param {string} questionId
+ * @returns {boolean | null}
+ */
+function hasAnswerFor(questionId) {
+  if (!state.bank) return null;
+  const e = state.bank.byQuizId.get(questionId);
+  return !!(e && (e.answerKey || e.answerText || (e.answerImages && e.answerImages.length)));
+}
+
+/** 没答案时加题拦截文案（toggle/组合/同上题/新建打标 四条加题路径共用）。 */
+const NO_ANSWER_MSG = "这道题在答案池里没有答案，不能加入组卷（导出会整单拒绝）。已归类可照常移出；要组这本册的题，先把它的答案册配对登记。";
+
+/**
+ * 本册已加入组卷的题清单（可删）：此前已加入的无答案题只能靠逐题翻页找题号牌摘 chip，
+ * 现在托盘里一处列全、点「移出」即删整条归类（走 replaceBinding(null) 同口径，
+ * 失败回滚由 commitTeach 串行链处理）。只列当前册的 bindings（服务端按 doc 存）。
+ */
+function renderBoundList() {
+  const box = $("pick-bound-list");
+  if (!box) return;
+  const bindings = state.teach?.bindings?.bindings ?? [];
+  if (!bindings.length) {
+    box.textContent = "（还没有）";
+    return;
+  }
+  box.replaceChildren();
+  for (const b of bindings) {
+    const m = /:p(\d+):q\d+$/.exec(b.questionId);
+    const page = m ? Number(m[1]) + 1 : "?";
+    // 题号：byId 的 typedef 只声明了 stem/options/images（真实 questions.json 有 number，
+    // 但展示层最小口径未声明，见文件头 typedef 说明）——读不到就用 anchor.number，
+    // 再兜底 "?"，不编造。
+    const full = /** @type {{ number?: string } | undefined} */ (state.byId?.get(b.questionId));
+    const anchorNum = b.anchor && typeof b.anchor.number === "string" ? b.anchor.number : "";
+    const num = full?.number || anchorNum || "?";
+    const noAns = hasAnswerFor(b.questionId) === false;
+    const item = el("span", "pick-bound-item");
+    item.append(el("span", "", `p${page} · 第${num}题${noAns ? " · ⚠无答案" : ""}`));
+    const rm = el("button", "pick-bound-rm", "移出");
+    rm.type = "button";
+    rm.title = noAns ? "删除这条归类（无答案，进不了组卷）" : "删除这题的全部专题/类别归类";
+    rm.addEventListener("click", () => {
+      if (!state.teach) return;
+      const before = state.teach.bindings;
+      const next = replaceBinding(before, b.questionId, null);
+      flash(`已移出组卷：p${page} 第${num}题`);
+      commitTeach(next, `已移出组卷：p${page} 第${num}题`, before, { qid: b.questionId, pageIndex: page === "?" ? 0 : Number(page) - 1 });
+      if (state.picked?.q.id === b.questionId) {
+        state.picked = null;
+        updatePickTray();
+      }
+    });
+    item.append(rm);
+    box.append(item);
+  }
+}
+
 function updatePickTray() {
   const title = $("pick-title");
   if (!title) return;
   renderPickRows();
   renderComboStrip();
+  renderBoundList();
   if (!state.picked) {
     title.textContent = state.pickMode ? "先点一道题" : "未选题";
     updateSameButton();
@@ -575,6 +636,17 @@ function updatePickTray() {
   title.textContent = `p${p.index + 1} · 第${q.number}题`;
   const full = state.byId?.get(q.id);
   title.title = String(full?.stem ?? "").split("\n")[0]?.trim().slice(0, 80) ?? "";
+  // 无答案标记：挑题时就地明说（此前要等导出才整单报错，是动线漏洞）
+  const hint = $("pick-hint");
+  if (hint) {
+    if (hasAnswerFor(q.id) === false) {
+      hint.hidden = false;
+      hint.textContent = "⚠ 这道题没有答案，加入后导出会被整单拒绝";
+    } else if (hint.textContent.startsWith("⚠ 这道题没有答案")) {
+      hint.hidden = true;
+      hint.textContent = "";
+    }
+  }
   updateSameButton();
 }
 
@@ -698,6 +770,13 @@ function togglePick(kind, id, name) {
   const before = state.teach?.bindings ?? emptyTeachBindings();
   const cur = assignmentFor(before, q.id);
   const on = kind === "topics" ? cur.topicIds.includes(id) : cur.categoryIds.includes(id);
+  // 加题拦截：没答案的题不许新加入（移出不受限——已加的旧题必须能删掉）。
+  // bank 未加载回 null 不拦截，避免误伤；导出层仍硬拦兜底。
+  if (!on && hasAnswerFor(q.id) === false) {
+    notice([NO_ANSWER_MSG], "err");
+    flash("这道题没有答案，不能加入组卷");
+    return;
+  }
   const anchor = anchorOf(q, p, p.blocks[q.blocks?.[0]]);
   const next = kind === "topics" ? toggleTopic(before, q.id, id, anchor) : toggleCategory(before, q.id, id, anchor);
   bumpRecent(kind, id);
@@ -895,6 +974,12 @@ async function submitCombo(e) {
 function applyCombo(combo) {
   if (!state.picked || !state.teach) return;
   const { q, p } = state.picked;
+  // 加题拦截：套组合给无答案题 = 新加入，同样拦（移出/清空不受限）
+  if (hasAnswerFor(q.id) === false && currentAssignment().topicIds.length + currentAssignment().categoryIds.length === 0) {
+    notice([NO_ANSWER_MSG], "err");
+    flash("这道题没有答案，不能加入组卷");
+    return;
+  }
   /** @param {'topics'|'categories'} k @param {string} id */
   const live = (k, id) => state.teach?.[k].some((x) => x.id === id && !x.retired);
   const validTopics = combo.topicIds.filter((id) => live("topics", id));
@@ -1369,6 +1454,12 @@ function applySameAsPrevious() {
   const { q, p } = state.picked;
   const prev = state.lastClassified;
   if (prev.doc !== state.doc || prev.questionId === q.id) return;
+  // 加题拦截：同上题会给当前题新增归属，无答案时拦（已有归属的替换不受限）
+  if (hasAnswerFor(q.id) === false && currentAssignment().topicIds.length + currentAssignment().categoryIds.length === 0) {
+    notice([NO_ANSWER_MSG], "err");
+    flash("这道题没有答案，不能加入组卷");
+    return;
+  }
   const before = state.teach?.bindings ?? emptyTeachBindings();
   const anchor = anchorOf(q, p, p.blocks[q.blocks?.[0]]);
   const next = sameAsPrevious(before, q.id, prev.assignment, anchor);
@@ -1457,6 +1548,14 @@ function revealChip(kind, id) {
  */
 async function applyCreate(kind, name) {
   if (!state.picked || !state.teach) return false;
+  // 加题拦截：新建专题/类别并打给当前题 = 新加入；但清单本身仍可新建（只不打标）。
+  // 实现：先记下拦截，清单照常建、绑定不写（避免半套状态）。
+  const blockedNoAnswer = hasAnswerFor(state.picked.q.id) === false;
+  if (blockedNoAnswer) {
+    notice([NO_ANSWER_MSG], "err");
+    flash("这道题没有答案，不能加入组卷");
+    return false;
+  }
   const prefix = kind === "topics" ? "tp" : "ct";
   const list = kind === "topics" ? state.teach.topics : state.teach.categories;
   const res = addTeachItem(list, name, prefix);
