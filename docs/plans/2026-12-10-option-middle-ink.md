@@ -14,6 +14,11 @@ T01 → T02 → T03 → T04 → T05 → T06 → T07
 T01–T03 为判据正确性与安全性（纯逻辑 + 产物），T04 为展示层接入，
 T05 为真实样本审板（闸门），T06 为决策台账，T07 为**成品页启用**（用户 2026-12-10 定案：成品页是核心产物，不得只开对比页就收工）。任一实测样本误判先修当前 Task。
 
+> **v2 修订回退（2026-12-10）**：T05 首轮闸门失败（抽样误判 3/20：p8 g50 竖排误判 cols2；
+> p56 g14、p233 g22 真 2×2 被 ratio≥5 误判 cols4）。回退 T01 重校准后引入 `hgap_frac`
+> （水平行间隙）信号：用户批准修订 Spec 至 v2。执行顺序变为
+> **T01r（新判据+测试）→ T02r（重导出+150dpi hgap 分布报告）→ T03/T04 复核 → T05r（重跑闸门）→ T06 → T07**。
+
 ---
 
 ## Task 01：像素中线判据纯函数 + 单元测试
@@ -143,3 +148,46 @@ T05 为真实样本审板（闸门），T06 为决策台账，T07 为**成品页
 - T05 任一指定样本误判 ⇒ 不得进 T06；
 - **成品页启用是 T07，不得省略或推迟**（用户 2026-12-10 定案）；
 - 原卷 PDF 缺失时不得静默跳过判定。
+
+
+---
+
+## v2 修订执行（回退重做，2026-12-10）
+
+### T01r：`hgap_frac` 纯函数 + 新判据（rules 升级）
+
+**Files:**
+- Modify: `scripts/option-middle.ts`（新增 `hgapFrac` 纯函数；`classifyOptionColumns` 改为接收 `hgap` 的新三段式；`INK_EMPTY` 0.02→0.005）
+- Modify: `tests/option-middle.test.ts`、`tests/option-middle-export.test.ts`
+
+- [ ] Step 1：实现 `hgapFrac(image, groupBBox, pageW, pageH)`：水平投影滑窗（窗高=组高×12.5%），中心 ∈ [30%,70%]，返回最小暗像素占比；无暗像素时返回 0 并注明
+- [ ] Step 2：`classifyOptionColumns(ratio, rate, hgap)` 按 Spec v2 §9：`G∧(E∨ratio≥5)→cols2`，`¬G∧ratio≥5→cols4`，其余→keep
+- [ ] Step 3：单测：两行夹具 hgap=0、一行夹具 hgap>0.02；p206 型（跨中线）走 cols2；低 rate 竖排（rate 0.010）走 keep
+- [ ] Step 4：全量 39 组调查集在单测/脚本中复算：现行规则错点须全转对（脚本断言或报告计数）
+
+**完成定义**：判据纯函数可脱离 PDF 测试；参数与 Spec v2 一致。
+
+### T02r：重导出判定（两份导出器）
+
+**Files:**
+- Modify: `scripts/export-stages.ts`、`profiles/oxr-nomineru-v1/scripts/export-stages.ts`
+- Modify: `tests/profiles/oxr-nomineru-v1/fidelity.json`（重算）
+
+- [ ] Step 1：清单新增 `hgap` 字段（逐组），决策改用新规则；主链/profile 共用同一实现（单一来源断言保留）
+- [ ] Step 2：重跑《新高考版》两条路径导出，报告 150dpi 口径下全库 `hgap` 分布（真 2 列侧仍为 0、真 4 列侧最低值仍 >0.01）
+- [ ] Step 3：报告风险格 `¬G∧ratio<5∧E` 全库命中数（应为 0 或逐组列明）
+
+**完成定义**：429 组新判定落盘；原误判 3 例（p8 g50、p56 g14、p233 g22）在新清单中转对。
+
+### T03r / T04r：展示层复核（原则上不改代码）
+
+- [ ] Step 1：`detectOptionGroups` 仍只 honor `decision`（新增 `hgap` 字段不破坏契约）；若字段缺失按旧快照回退
+- [ ] Step 2：复跑 T03 聚焦测试 + DOM 三样本核对（p21 题1、p9 题7、p19 题2 不变）
+
+### T05r：闸门重跑（必查项不得抽样跳过）
+
+- [ ] Step 1：必查：5–6 带全 16 组、≥6 带 `hgap=0` 的 5 组、≥6 带 `hgap` 最低 4 组、低 rate 2 组（p8 g50、p121 g63）、原误判 3 例
+- [ ] Step 2：分层随机仍按原口径（种子 20261210）重跑 20 组
+- [ ] Step 3：任一必查/抽样误判 >0 ⇒ 闸门仍失败，回 T01r
+
+**完成定义**：必查全对、抽样误判为 0；证据文档更新（保留首轮失败记录，不覆盖历史）。
