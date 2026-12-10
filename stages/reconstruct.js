@@ -29,7 +29,7 @@ import { parseTableHtml } from "./table-html.js";
  * - `PageQuestion` 是页内 `questions[]`（`blocks` 是块下标，不是块对象）；
  * - `RenderOpts` 是 `renderPaper` 的选项。
  * @typedef {[number, number, number, number]} Rect
- * @typedef {{ i: number, kind?: string, bbox: number[], text?: string, html?: string, img?: string, dtype?: string, ocr?: boolean, correction?: boolean }} Block
+ * @typedef {{ i: number, kind?: string, bbox: number[], text?: string, html?: string, img?: string, crop?: string, tableClass?: string, dtype?: string, ocr?: boolean, correction?: boolean }} Block
  * @typedef {{ bbox: number[], area: number, kind?: string }} Uncovered
  * @typedef {{ bbox: number[], win?: number[], text?: string, source?: string, accepted?: boolean, ratio?: number, crop?: string, raw?: string }} OcrItem
  * @typedef {{ id: string, number: string, blocks: number[], startsHere?: boolean }} PageQuestion
@@ -204,6 +204,20 @@ export function tableColWidths(rows, cols) {
  * @returns {HTMLElement | null}
  */
 export function tableNode(b, p, canvasW = CANVAS_W, baseFont = null, doc = "") {
+  // 图片型整表（V3 image 类）：只有整表裁图、没有可画网格 —— 直接画裁图。
+  // html 与 crop 并存时 crop 优先（export-stages applyTableV3 既定口径：渲染分支优先 crop）。
+  // crop 是相对 doc 目录的路径（table-crops/…），逐段 enc 后拼 /data/out/<doc>/ 前缀，不重复加段。
+  if (b.crop) {
+    const node = posStyle(el("div", "blk blk-table kind-table"), b.bbox, p.width, p.height);
+    node.title = "图片型表格（整表裁图）";
+    const img = /** @type {HTMLImageElement} */ (el("img"));
+    const rel = b.crop.replace(/^\/+/, "");
+    img.src = `/data/out/${enc(doc)}/${rel.split("/").map(enc).join("/")}`;
+    img.alt = "表格裁图";
+    img.style.cssText = "width:100%;height:100%;object-fit:contain;display:block;";
+    node.append(img);
+    return node;
+  }
   if (!b.html) return null;
   const { rows, cols } = parseTableHtml(b.html);
   if (!rows.length) return null;
@@ -366,15 +380,18 @@ export function appendBlockNodes(c, p, canvasW, baseFont, mergeCtx, doc = "", ca
       .sort((a, b2) => a - b2);
     return sizes.length ? sizes[Math.floor(sizes.length / 2)] ?? null : null;
   })();
-  const tableBlocks = p.blocks.filter((b) => b.kind === "table" && b.html);
+  const tableBlocks = p.blocks.filter((b) => b.kind === "table" && (b.html || b.crop));
   /** @type {Set<number>} */
   const coveredByTable = new Set();
   for (const t of tableBlocks) {
     const [rx0, ry0, rx1, ry1] = t.bbox;
+    // html 表与扁平行同源，1pt 足够；图片型整表框来自 V3、行框是 OXR 的，
+    // 实测横向系统性差 ~1.2–3.5pt（新高考版 p50：行右缘越框 2.59pt）⇒ 5pt。
+    const tol = t.crop ? 5 : 1;
     for (const b of p.blocks) {
       if (b === t) continue;
       const [x0, y0, x1, y1] = b.bbox;
-      if (x0 >= rx0 - 1 && y0 >= ry0 - 1 && x1 <= rx1 + 1 && y1 <= ry1 + 1) coveredByTable.add(b.i);
+      if (x0 >= rx0 - tol && y0 >= ry0 - tol && x1 <= rx1 + tol && y1 <= ry1 + tol) coveredByTable.add(b.i);
     }
   }
   // ── 重复文本块（上游把同一段文字输出成两套）──
@@ -433,7 +450,7 @@ export function appendBlockNodes(c, p, canvasW, baseFont, mergeCtx, doc = "", ca
   })();
   const nodes = p.blocks.map((b) => {
     if (coveredByTable.has(b.i) || duplicateText.has(b.i)) return null;
-    if (b.kind === "table" && b.html) {
+    if (b.kind === "table" && (b.crop || b.html)) {
       const tn = tableNode(b, p, canvasW, baseFont, doc);
       if (tn) return tn;
     }

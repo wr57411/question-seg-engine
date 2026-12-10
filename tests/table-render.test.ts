@@ -142,6 +142,65 @@ test("tableNode：单元格图片渲染为 <img>，src 指向该卷 images 目�
   assert.match(String(imgs[0]!.src ?? ""), /\/data\/out\/doc-id\/images\/curve\.jpg/);
 });
 
+test("appendBlockNodes：图片型整表渲染裁图并抑制框内行文本（fb-20261126T022222-cxkb）", () => {
+  // 复刻 新高考版 p50：整表块 kind=table/tableClass=image/crop 无 html，
+  // 压平台行 bbox 在横向溢出框约 2.6pt（V3 框与 OXR 行框同源误差）⇒ 图片型容差 5pt；
+  // 横向溢出 20pt 的块只部分重叠，仍须保留。
+  const table = {
+    i: 60,
+    kind: "table",
+    tableClass: "image",
+    tableSource: "v3",
+    crop: "table-crops/p050-t0.png",
+    cropSize: [391, 347],
+    bbox: [60.8, 585.7, 290.3, 788.8],
+    text: "",
+  };
+  const row = { i: 20, kind: "text", bbox: [59.6, 585.3, 292.8, 599.6], text: "序号 | 1 | 2" };
+  const row2 = { i: 21, kind: "text", bbox: [70, 620, 280, 634], text: "1.20 | …… | 3.92" };
+  const partial = { i: 22, kind: "text", bbox: [70, 800, 310, 814], text: "部分越界行" };
+  const p = { ...page, blocks: [table, row, row2, partial] };
+  const c = makeNode("div");
+  const doc = "2026《高考必刷题•》新高考版";
+  const nodes = appendBlockNodes(c, p, 760, 12, null, doc, true) as (Stub | null)[];
+  assert.equal(nodes[1], null, "整表裁图框内首行必须抑制（否则与裁图重叠）");
+  assert.equal(nodes[2], null, "整表裁图框内次行必须抑制");
+  assert.ok(nodes[3], "只部分重叠的行必须保留");
+  const node = nodes[0] as Stub;
+  assert.ok(node, "图片型整表块必须渲染节点");
+  assert.match(node.className, /blk-table/, "整表节点须带 blk-table（与 html 表同类）");
+  assert.equal(node.style.left, `${(60.8 / 1000) * 100}%`, "节点须按整表 bbox 落位");
+  const imgs = findAll(node, "img");
+  assert.equal(imgs.length, 1, "整表块必须渲染裁图 <img>");
+  assert.equal(String(imgs[0]!.src), `/data/out/${encodeURIComponent(doc)}/table-crops/p050-t0.png`);
+  const css = String(imgs[0]!.style.cssText ?? "");
+  assert.match(css, /width:\s*100%/, "裁图须填满节点宽");
+  assert.match(css, /height:\s*100%/, "裁图须填满节点高");
+  assert.match(css, /object-fit:\s*contain/, "裁图须 contain 不拉伸");
+});
+
+test("appendBlockNodes：html 与 crop 并存时 crop 优先（exporter 既定口径）", () => {
+  const t = {
+    i: 0,
+    kind: "table",
+    tableClass: "image",
+    crop: "table-crops/p-x-t0.png",
+    cropSize: [10, 10],
+    bbox: [0, 100, 400, 300],
+    text: "格",
+    html: "<table><tr><td>格</td></tr></table>",
+  };
+  const inside = { i: 1, kind: "text", bbox: [10, 120, 390, 140], text: "行" };
+  const p = { ...page, blocks: [t, inside] };
+  const c = makeNode("div");
+  const nodes = appendBlockNodes(c, p, 760, 12, null, "d", true) as (Stub | null)[];
+  assert.equal(nodes[1], null, "框内行仍须抑制");
+  assert.equal(findAll(nodes[0]!, "table").length, 0, "crop 优先时不得再画 html 网格");
+  const imgs = findAll(nodes[0]!, "img");
+  assert.equal(imgs.length, 1);
+  assert.equal(String(imgs[0]!.src), "/data/out/d/table-crops/p-x-t0.png");
+});
+
 test("tableNode：字号用页面字号，不因「整表压平文本很长」被 clampByWidth 夹小", () => {
   // 2026-10-29 实测：表格块 text 是整表压平文本（几十上百字），clampByWidth 会当超长单行
   // 把字号夹到 3–7px（表9 只剩 3.4px）。表格的宽度约束由列宽+换行负责。
