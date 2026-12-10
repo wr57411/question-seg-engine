@@ -45,8 +45,17 @@ export const COLS4_RATIO = 5.0;
 
 /** 中线取样带半宽（pt）。T01 实测校准：±6pt 空组全为 0，有字组最低 0.066；±14pt 会混进 0.023 的边界值。 */
 export const MIDLINE_BAND_PT = 6;
-/** 墨迹率低于此值判「空」⇒ 左右分列。T01 实测：空组 0、有字组 ≥0.066，取 0.02 居中偏保守。 */
-export const MIDLINE_INK_EMPTY = 0.02;
+/**
+ * 墨迹率低于此值判中线「基本空」（E）。v2 再校准（T01r，Spec §9）：
+ * 真分列组 rate 全为 0（p149 g35=0.0034 走 cols4 分支）；真竖排误判组
+ * p8 g50=0.0109、p121 g63=0.0100；真竖排下限 0.0247。旧值 0.02 会把两误判组放进 cols2。
+ */
+export const MIDLINE_INK_EMPTY = 0.005;
+/**
+ * 组内水平墨迹间隙 `hgapFrac` ≤ 此值判「有真实水平空带」（G）。v2（Spec §9）：
+ * 已逐图核对 39 组上真 2 列 hgap 恒 0、真 4 列最低 0.0231，阈值 0.01 两侧留白。
+ */
+export const MIDLINE_HGAP_EMPTY = 0.01;
 /** 二值化阈值，与 scripts/export-stages.ts 的 INK_THRESHOLD 同口径 */
 export const MIDLINE_INK_THRESHOLD = 160;
 
@@ -92,23 +101,89 @@ export function inkRateAtMidline(
 }
 
 /**
- * 按「ratio 优先 + 中线像素」判列数（用户 2026-12-10 算法）：
+ * 组内水平墨迹间隙：中心落在组高 30%–70% 的滑窗（窗高=组高×12.5%）中，
+ * 「窗内暗像素 / 组内总暗像素」的最小值（v2，Spec §9）。
  *
- * 1. `ratio ≥ 5` ⇒ **4 列**（一行四个），优先确认；因为 4 列的中线也空白，
- *    不能只靠像素把它降成 2 列；
- * 2. 否则看中线墨迹率：空 ⇒ **2 列**（左A右B、左C右D）；有字 ⇒ **保持竖排**。
+ * 物理含义：真 2×2 有两条物理行、行间有真实空白带 ⇒ 某窗口暗像素≈0；
+ * 真一行四列只有一个物理行（分数分子/分母连通）⇒ 中心区任何窗口都有相当墨迹。
+ *
+ * 退化几何（组像素高不足以放下合规窗口，或 bbox 非法）返回 1：无间隙证据时
+ * 不把「算不出」误当「有空带」，避免强制 cols2（宁漏勿误，与 Spec §7.3 一致）。
+ * 组内零墨迹返回 0（无像素可分谈间隙；调用方须与中线 rate 联合判定，见 classifyOptionColumns）。
+ *
+ * @param threshold 二值化阈值（暗像素 = 灰度 < threshold），默认复用 MIDLINE_INK_THRESHOLD
+ */
+export function hgapFrac(
+  image: GrayImageLike,
+  groupBBox: readonly [number, number, number, number],
+  pageWidth: number,
+  pageHeight: number,
+  threshold: number = MIDLINE_INK_THRESHOLD,
+): number {
+  const [x0, y0, x1, y1] = groupBBox;
+  if (!(x1 > x0) || !(y1 > y0) || !(pageWidth > 0) || !(pageHeight > 0)) return 1;
+  const sx = image.width / pageWidth;
+  const sy = image.height / pageHeight;
+  const px0 = Math.max(0, Math.floor(x0 * sx));
+  const px1 = Math.min(image.width, Math.ceil(x1 * sx));
+  const py0 = Math.max(0, Math.floor(y0 * sy));
+  const py1 = Math.min(image.height, Math.ceil(y1 * sy));
+  const rows = Math.max(0, py1 - py0);
+  const win = Math.max(1, Math.round(rows * 0.125));
+  if (rows < 2 || px1 - px0 < 1) return 1;
+  const rowDark = new Array<number>(rows).fill(0);
+  let totalDark = 0;
+  for (let r = 0; r < rows; r++) {
+    const base = (py0 + r) * image.width;
+    let d = 0;
+    for (let x = px0; x < px1; x++) {
+      if (image.data[base + x]! < threshold) d++;
+    }
+    rowDark[r] = d;
+    totalDark += d;
+  }
+  if (totalDark === 0) return 0;
+  let best = Number.POSITIVE_INFINITY;
+  let winDark = 0;
+  for (let r = 0; r < win; r++) winDark += rowDark[r]!;
+  for (let start = 0; start + win <= rows; start++) {
+    if (start > 0) winDark += rowDark[start + win - 1]! - rowDark[start - 1]!;
+    const center = (start + win / 2) / rows;
+    if (center >= 0.3 && center <= 0.7) {
+      const frac = winDark / totalDark;
+      if (frac < best) best = frac;
+    }
+  }
+  return Number.isFinite(best) ? best : 1;
+}
+
+/**
+ * 按 v2 三段式判列数（Spec §9，用户 2026-12-10 批准修订）：
+ *
+ *   G = hgap ≤ 0.01（有水平空带，两物理行）; E = rate < 0.005（中线基本空）
+ *   G 且 (E 或 ratio≥5) ⇒ cols2   （含 p206 g10 型：ratio 高但有两物理行，中线被跨列公式污染）
+ *   非G 且 ratio≥5 ⇒ cols4        （真一行四列：无水平空带时 ratio 才确认 4 列）
+ *   其余 ⇒ keep                   （含风险格 非G∧ratio<5∧E，保守不动）
+ *
+ * 旧字面规则「ratio≥5 一律 4 列」已被 21 组原图证伪（5–6 带 16 组全为真 2×2）；
+ * 其意图「真 4 列不被拉成 2 列」由 hgap 保住（真 4 列无水平空带）。
  *
  * @param ratio 块宽 / (4 × 行间距)
  * @param rate 中线墨迹率（inkRateAtMidline 的结果）
+ * @param hgap 组内水平墨迹间隙（hgapFrac 的结果）
  */
 export function classifyOptionColumns(
   ratio: number,
   rate: number,
+  hgap: number,
   emptyThreshold: number = MIDLINE_INK_EMPTY,
   cols4Ratio: number = COLS4_RATIO,
 ): ColumnDecision {
-  if (ratio >= cols4Ratio) return "cols4";
-  return rate < emptyThreshold ? "cols2" : "keep";
+  const G = hgap <= MIDLINE_HGAP_EMPTY;
+  const E = rate < emptyThreshold;
+  if (G && (E || ratio >= cols4Ratio)) return "cols2";
+  if (!G && ratio >= cols4Ratio) return "cols4";
+  return "keep";
 }
 
 /**
@@ -150,6 +225,8 @@ export interface OptionMiddleGroup {
   /** 块宽 / (4 × 行间距中位数) */
   ratio: number;
   rate: number;
+  /** 组内水平墨迹间隙（hgapFrac）；v2 新增字段，旧快照缺失时展示层按无此信号兼容 */
+  hgap: number;
   decision: ColumnDecision;
 }
 
@@ -191,17 +268,23 @@ function roundTo(n: number, digits: number): number {
   return Math.round(n * f) / f;
 }
 
+/** 注入给 collectOptionMiddleGroups 的每组信号：中线墨迹率 + 水平间隙。 */
+export interface OptionMiddleSignals {
+  rate: number;
+  hgap: number;
+}
+
 /**
- * 纯函数：页块 → 该页判定清单。几何分组 + ratio + 注入 rate → decision。
- * `rateAt` 可注入固定 rate，测试无需 pdftoppm / 原卷 PDF。
+ * 纯函数：页块 → 该页判定清单。几何分组 + ratio + 注入信号 → decision。
+ * `signalsAt` 可注入固定信号，测试无需 pdftoppm / 原卷 PDF。
  *
  * 几何判据与 stages/option-columns.js 的 detectOptionGroups 同源：
  * A/B/C/D 连续四行、x 相同（±1pt）、行距均匀（±20%）；但这里不按 ratio 过滤
- * （ratio 只参与最终两段式判定，且 ratio≥5 先判 4 列）。
+ * （ratio 只参与最终三段式判定）。
  */
 export function collectOptionMiddleGroups(
   page: OptionMiddlePageInput,
-  rateAt: (bbox: OptionBBox) => number,
+  signalsAt: (bbox: OptionBBox) => OptionMiddleSignals,
 ): OptionMiddlePage {
   const groups: OptionMiddleGroup[] = [];
   const blocks = page.blocks ?? [];
@@ -226,7 +309,7 @@ export function collectOptionMiddleGroups(
 
     const ratio = width / (4 * stepMed);
     const bbox: OptionBBox = [x0, y0, x1, y1];
-    const rate = rateAt(bbox);
+    const { rate, hgap } = signalsAt(bbox);
     groups.push({
       page: page.index + 1,
       groupStart: i,
@@ -234,7 +317,8 @@ export function collectOptionMiddleGroups(
       bbox: bbox.map((v) => roundTo(v, 2)) as OptionBBox,
       ratio: roundTo(ratio, 2),
       rate: roundTo(rate, 6),
-      decision: classifyOptionColumns(ratio, rate),
+      hgap: roundTo(hgap, 6),
+      decision: classifyOptionColumns(ratio, rate, hgap),
     });
   }
   return { page: page.index + 1, groups };
@@ -259,9 +343,10 @@ export function computeOptionMiddleSummary(
       if (!img || !(img.width > 0) || !(img.height > 0)) {
         throw new Error(`选项中线判定：第 ${p.index + 1} 页灰度图缺失或尺寸非法`);
       }
-      return collectOptionMiddleGroups(p, (bbox) =>
-        inkRateAtMidline(img, bbox, p.width, p.height, MIDLINE_BAND_PT).rate,
-      );
+      return collectOptionMiddleGroups(p, (bbox) => ({
+        rate: inkRateAtMidline(img, bbox, p.width, p.height, MIDLINE_BAND_PT).rate,
+        hgap: hgapFrac(img, bbox, p.width, p.height),
+      }));
     }),
   };
 }

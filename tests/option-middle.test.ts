@@ -1,8 +1,9 @@
 // tests/option-middle.test.ts
 //
-// 选项组「中线像素判据」纯逻辑门（SPEC-20261210-OPTION-MIDDLE-INK T01）。
+// 选项组「中线像素判据」纯逻辑门（SPEC-20261210-OPTION-MIDDLE-INK T01 / T01r v2）。
 // 判据来自用户反馈 fb-20261125T134859-uf4y：取组中线附近一段像素，
 // 空 ⇒ 「左A右B、左C右D」分列；有字 ⇒ 真竖排不动。
+// v2 三段式：中线 rate + 组水平间隙 hgap 联合（Spec §9）。
 //
 // 这里只测纯函数：造灰度夹具，不依赖 PDF / pdftoppm / 真实产物。
 
@@ -11,9 +12,11 @@ import { test } from "node:test";
 import {
   classifyOptionColumns,
   COLS4_RATIO,
+  hgapFrac,
   inkRateAtMidline,
   isUniformOptionGroup,
   MIDLINE_BAND_PT,
+  MIDLINE_HGAP_EMPTY,
   MIDLINE_INK_EMPTY,
   type GrayImageLike,
 } from "../scripts/option-middle.js";
@@ -34,7 +37,9 @@ test("中线全空 ⇒ 墨迹率 0，判为左右分列", () => {
   assert.equal(r.rate, 0);
   assert.equal(r.dark, 0);
   assert.ok(r.total > 0);
-  assert.equal(classifyOptionColumns(2.7, r.rate), "cols2");
+  // 全白 ⇒ hgapFrac 按约定返回 0（零墨迹），且 rate=0（E）⇒ G∧E ⇒ cols2
+  assert.equal(hgapFrac(img, [10, 20, 90, 80], 100, 100), 0);
+  assert.equal(classifyOptionColumns(2.7, r.rate, 0), "cols2");
 });
 
 test("中线有墨迹 ⇒ 墨迹率显著高于阈值，判为保持竖排", () => {
@@ -42,15 +47,19 @@ test("中线有墨迹 ⇒ 墨迹率显著高于阈值，判为保持竖排", () 
   const img = makeImage(100, 100, [[40, 20, 60, 80]]);
   const r = inkRateAtMidline(img, [10, 20, 90, 80], 100, 100, 10);
   assert.ok(r.rate > 0.3, `墨迹率应显著偏高，实际 ${r.rate}`);
-  assert.equal(classifyOptionColumns(2.09, r.rate), "keep");
+  // 单条贯通墨迹带在中心区也有墨迹 ⇒ hgap>0.01（!G），且 rate 不空 ⇒ keep
+  const hg = hgapFrac(img, [10, 20, 90, 80], 100, 100);
+  assert.ok(hg > 0.02, `单行贯通夹具 hgap 应 >0.02，实际 ${hg}`);
+  assert.equal(classifyOptionColumns(2.09, r.rate, hg), "keep");
 });
 
 test("墨迹在组外侧（不影响中线）不应误判", () => {
-  // 只在左缘 x=10~15 涂黑，中线 x=50 附近仍空
+  // 只在左缘 x=10~15 涂黑，中线 x=50 附近仍空；竖带贯通 ⇒ hgap>0.01（!G）⇒ 风险格 ⇒ keep
   const img = makeImage(100, 100, [[10, 20, 15, 80]]);
   const r = inkRateAtMidline(img, [10, 20, 90, 80], 100, 100, 10);
   assert.equal(r.dark, 0);
-  assert.equal(classifyOptionColumns(2.7, r.rate), "cols2");
+  assert.ok(hgapFrac(img, [10, 20, 90, 80], 100, 100) > 0.02);
+  assert.equal(classifyOptionColumns(2.7, r.rate, hgapFrac(img, [10, 20, 90, 80], 100, 100)), "keep");
 });
 
 test("pt→px 换算：页图分辨率加倍时取到同一物理带", () => {
@@ -62,19 +71,84 @@ test("pt→px 换算：页图分辨率加倍时取到同一物理带", () => {
   assert.ok(Math.abs(r1.rate - r2.rate) < 1e-6, `${r1.rate} vs ${r2.rate}`);
 });
 
-test("★ 4 列组中线也空白：ratio≥5 必须优先判 4 列，不得降成 2 列", () => {
-  // 实测反例：p9 i=8 ratio=6.97、p21 i=56 ratio=7.17、p25 i=9 ratio=12.3，墨迹率全 0
-  for (const ratio of [6.97, 7.17, 12.3, COLS4_RATIO]) {
-    assert.equal(classifyOptionColumns(ratio, 0), "cols4", `ratio=${ratio} 应判 4 列`);
-  }
-  // 4.49 是「ratio<5 但中线空」的真实 2 列/横排样本（p19 i=6），应判 2 列
-  assert.equal(classifyOptionColumns(4.49, 0), "cols2");
+test("hgapFrac：两行墨迹带 + 白色中间 ⇒ ≤0.01（有真实水平空带）", () => {
+  // 组高 60px（y 20..80），上下各一条 10px 墨迹带，中间全白 ⇒ 中心窗暗像素 0
+  const img = makeImage(100, 100, [
+    [10, 20, 90, 30],
+    [10, 70, 90, 80],
+  ]);
+  const hg = hgapFrac(img, [10, 20, 90, 80], 100, 100);
+  assert.ok(hg <= MIDLINE_HGAP_EMPTY, `两物理行夹具 hgap 应 ≤0.01，实际 ${hg}`);
+  assert.equal(hg, 0);
+});
+
+test("hgapFrac：一行贯通墨迹带 ⇒ >0.02（无空带）", () => {
+  // 一条横贯中心区、无白带的子带（模拟分数分子-横线-分母连通的单物理行，组内墨迹连续）：
+  // 中心 30–70% 的每个 8px 窗都压到墨迹 ⇒ 最小占比 >0.02
+  const img = makeImage(100, 100, [[10, 38, 90, 66]]);
+  const hg = hgapFrac(img, [10, 20, 90, 80], 100, 100);
+  assert.ok(hg > 0.02, `单物理行夹具 hgap 应 >0.02，实际 ${hg}`);
+});
+
+test("hgapFrac：退化几何返回 1（无间隙证据，不强制 cols2）", () => {
+  const img = makeImage(100, 100, [[10, 20, 90, 80]]);
+  // 组像素高 <2
+  assert.equal(hgapFrac(img, [10, 20, 90, 21], 100, 100), 1);
+  // 非法 bbox
+  assert.equal(hgapFrac(img, [10, 20, 10, 80], 100, 100), 1);
+  assert.equal(hgapFrac(img, [10, 20, 90, 80], 0, 100), 1);
+});
+
+test("hgapFrac：组内零墨迹返回 0（与中线 rate 联合判定）", () => {
+  const img = makeImage(100, 100);
+  assert.equal(hgapFrac(img, [10, 20, 90, 80], 100, 100), 0);
+});
+
+test("v2 三段式决策表（Spec §9）：G/E/ratio 六格", () => {
+  const G = 0; // 有空带
+  const nG = 0.05; // 无空带
+  const E = 0; // 中线基本空（<0.005）
+  const nE = 0.1; // 中线有字
+  // ratio≥5 ∧ E ∧ G ⇒ cols2（5–6 带 16 组真 2×2）
+  assert.equal(classifyOptionColumns(5.6, E, G), "cols2");
+  // ratio≥5 ∧ E ∧ !G ⇒ cols4（真一行四列）
+  assert.equal(classifyOptionColumns(6.97, E, nG), "cols4");
+  // ratio≥5 ∧ !E ∧ G ⇒ cols2（p206 g10 陷阱：中线被跨列公式污染，须先看 hgap）
+  assert.equal(classifyOptionColumns(6.83, 0.111, G), "cols2");
+  // ratio<5 ∧ E ∧ G ⇒ cols2（经典 2×2）
+  assert.equal(classifyOptionColumns(2.7, E, G), "cols2");
+  // ratio<5 ∧ E ∧ !G ⇒ keep（风险格，保守不动）
+  assert.equal(classifyOptionColumns(2.7, E, nG), "keep");
+  // ratio<5 ∧ !E ∧ 任意 ⇒ keep（真竖排）
+  assert.equal(classifyOptionColumns(2.09, nE, G), "keep");
+  assert.equal(classifyOptionColumns(2.09, nE, nG), "keep");
+  // 边界：ratio 恰等于阈值走 ≥ 分支
+  assert.equal(classifyOptionColumns(COLS4_RATIO, E, nG), "cols4");
+  assert.equal(classifyOptionColumns(COLS4_RATIO, nE, G), "cols2");
+});
+
+test("低 rate 竖排修复：rate=0.0109 且有空带但 !E ⇒ keep（p8/p121 型）", () => {
+  // p8 g50：rate=0.0109、hgap=0.0068（G 侧）——旧阈值 0.02 误判 cols2，
+  // v2 INK_EMPTY=0.005 下 !E ⇒ keep（G∧!E∧ratio<5 不进 cols2 分支）
+  assert.ok(0.0109 >= MIDLINE_INK_EMPTY);
+  assert.equal(classifyOptionColumns(1.54, 0.0109, 0.0068), "keep");
+  // p121 g63：rate=0.0100、hgap=0.0054
+  assert.equal(classifyOptionColumns(1.95, 0.01, 0.0054), "keep");
 });
 
 test("阈值可覆盖：边界率值按传入阈值判定", () => {
-  assert.equal(classifyOptionColumns(2.7, 0.019, MIDLINE_INK_EMPTY), "cols2");
-  assert.equal(classifyOptionColumns(2.7, 0.021, MIDLINE_INK_EMPTY), "keep");
-  assert.equal(classifyOptionColumns(2.7, 0.019, 0.01), "keep");
+  // 默认 INK_EMPTY=0.005：0.004 < 0.005 ⇒ E，配合 G ⇒ cols2；0.006 ≥ 0.005 ⇒ !E ⇒ keep
+  assert.equal(classifyOptionColumns(2.7, 0.004, 0), "cols2");
+  assert.equal(classifyOptionColumns(2.7, 0.006, 0), "keep");
+  // 自定义阈值：rate=0.004 配阈值 0.003 ⇒ !E ⇒ keep
+  assert.equal(classifyOptionColumns(2.7, 0.004, 0, 0.003), "keep");
+});
+
+test("常量校准值：BAND_PT=6、INK_EMPTY=0.005、HGAP=0.01、COLS4_RATIO=5", () => {
+  assert.equal(MIDLINE_BAND_PT, 6);
+  assert.equal(MIDLINE_INK_EMPTY, 0.005);
+  assert.equal(MIDLINE_HGAP_EMPTY, 0.01);
+  assert.equal(COLS4_RATIO, 5.0);
 });
 
 test("非法 bbox / 尺寸返回零统计，不抛错", () => {

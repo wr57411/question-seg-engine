@@ -32,14 +32,19 @@ function makePage(blocks: StageBlock[], index = 18) {
   return { index, width: 596, height: 851.4, blocks };
 }
 
-test("collectOptionMiddleGroups：A/B/C/D 几何分组 + ratio + 注入 rate → 两段式判定", () => {
+test("collectOptionMiddleGroups：A/B/C/D 几何分组 + ratio + 注入信号 → 三段式判定（hgap 透传）", () => {
   const page = makePage([
     ...group(100, 16.46, 51, 228.8, 8), // ratio≈2.70，rate=0 ⇒ 2 列
     ...group(200, 21.53, 49, 229, 8), // ratio≈2.09，rate≈10% ⇒ 保持竖排
     ...group(300, 6.28, 48, 228, 6), // ratio≈7.17，rate=0 ⇒ ratio 优先判 4 列
   ]);
-  const rates = [0, 0.10235, 0];
-  const got = collectOptionMiddleGroups(page, () => rates.shift() ?? 0);
+  // 每组信号 {rate,hgap}：题1 2×2（E∧G⇒cols2）、题2 竖排（!E⇒keep）、题3 ratio 高且无空带（!G∧ratio≥5⇒cols4）
+  const sigs = [
+    { rate: 0, hgap: 0 },
+    { rate: 0.10235, hgap: 0 },
+    { rate: 0, hgap: 0.0346 },
+  ];
+  const got = collectOptionMiddleGroups(page, () => sigs.shift() ?? { rate: 0, hgap: 0 });
 
   assert.equal(got.page, 19, "page 用人类页码 1-based");
   assert.deepEqual(
@@ -54,6 +59,7 @@ test("collectOptionMiddleGroups：A/B/C/D 几何分组 + ratio + 注入 rate →
   assert.ok(Math.abs(got.groups[1]!.ratio - 2.09) < 0.01);
   assert.ok(Math.abs(got.groups[2]!.ratio - 7.17) < 0.01);
   assert.equal(got.groups[0]!.midX, 139.9);
+  assert.deepEqual(got.groups.map((g) => g.hgap), [0, 0, 0.0346]);
 });
 
 test("profile 导出器与主流导出器中线判据一致（OXR 目标卷路径）", () => {
@@ -65,10 +71,14 @@ test("profile 导出器与主流导出器中线判据一致（OXR 目标卷路�
     ...group(200, 21.53, 49, 229, 8),
     ...group(300, 6.28, 48, 228, 6),
   ]);
-  // 每次调用各给一份独立 rate 队列（shift 会消费数组），保证两次调用可比
+  // 每次调用各给一份独立信号队列（shift 会消费数组），保证两次调用可比
   const freshRates = () => {
-    const rates = [0, 0.10235, 0];
-    return () => rates.shift() ?? 0;
+    const sigs = [
+      { rate: 0, hgap: 0 },
+      { rate: 0.10235, hgap: 0 },
+      { rate: 0, hgap: 0.0346 },
+    ];
+    return () => sigs.shift() ?? { rate: 0, hgap: 0 };
   };
   const mainGot = collectOptionMiddleGroups(page, freshRates());
   const profileGot = collectProfileOptionMiddleGroups(page, freshRates());
@@ -94,7 +104,7 @@ test("collectOptionMiddleGroups：x 漂移/行距不均/字母不连续都不成
     ok.slice(0, 3), // 不足四行
   ];
   for (const blocks of cases) {
-    assert.deepEqual(collectOptionMiddleGroups(makePage(blocks), () => 0).groups, []);
+    assert.deepEqual(collectOptionMiddleGroups(makePage(blocks), () => ({ rate: 0, hgap: 0 })).groups, []);
   }
 });
 
@@ -110,12 +120,16 @@ test("真实样本几何：19页三组 ratio/rate/decision 与 Spec §6.2 一致
   put(13, 48.9, 222.3, [319.9, 340.6, 361.4, 382.1], 9.5); // 题2：真竖排
   put(25, 47.4, 233.0, [548.2, 565.4, 582.6, 599.8], 11.9); // 题3：2×2
 
-  const rates = new Map<number, number>([
-    [200.4, 0],
-    [319.9, 0.10235],
-    [548.2, 0],
+  const sigs = new Map<number, { rate: number; hgap: number }>([
+    [200.4, { rate: 0, hgap: 0 }],
+    [319.9, { rate: 0.10235, hgap: 0 }],
+    [548.2, { rate: 0, hgap: 0 }],
   ]);
-  const got = collectOptionMiddleGroups(makePage(blocks), (bbox) => rates.get(Math.round(bbox[1] * 10) / 10) ?? 0);
+  const got = collectOptionMiddleGroups(
+    makePage(blocks),
+    (bbox) => sigs.get(Math.round(bbox[1] * 10) / 10) ?? { rate: 0, hgap: 0 },
+  );
+  assert.ok(got.groups.every((g) => typeof g.hgap === "number"), "每组须带 hgap 字段");
   assert.deepEqual(
     got.groups.map((g) => g.groupStart),
     [6, 13, 25],
@@ -149,6 +163,8 @@ test("computeOptionMiddleSummary：灰度夹具走 inkRateAtMidline，白/黑中
   // 同一 fixture 两次调用的完整汇总对象深相等（dpi/bandPt/inkEmpty/cols4Ratio + 每页每组全字段）
   assert.deepEqual(profileSummary, mainSummary);
   assert.equal(mainSummary.bandPt, MIDLINE_BAND_PT);
+  assert.equal(mainSummary.inkEmpty, MIDLINE_INK_EMPTY);
+  assert.ok(mainSummary.pages.every((p) => p.groups.every((g) => typeof g.hgap === "number")));
   assert.deepEqual(
     mainSummary.pages.map((p) => p.groups[0]?.decision),
     ["cols2", "keep"],
@@ -183,7 +199,7 @@ test("真实产物（若已导出）：第19页三组的注入结果与 Spec §6
   assert.equal(q3.decision, "cols2");
   assert.ok(q1.rate < MIDLINE_INK_EMPTY);
   // Spec §6.2 的 10.235% 是早期 ±14pt 取样；T01 校准后取 ±6pt，同一样本实测 13.1%。
-  // 两者都远高于 INK_EMPTY=0.02，判定同为「保持竖排」——这里只守这个不变量。
+  // 两者都远高于 INK_EMPTY=0.005，判定同为「保持竖排」——这里只守这个不变量。
   assert.ok(q2.rate > 0.06 && q2.rate < 0.2, `题2 墨迹率应显著非空，实际 ${q2.rate}`);
   assert.ok(q3.rate < MIDLINE_INK_EMPTY);
 });
