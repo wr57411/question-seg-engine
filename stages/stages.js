@@ -226,6 +226,7 @@ async function load() {
   buildPager();
   initCompareToggle();
   initFramesToggle();
+  initOtherMenu();
   initPageFloat();
   render();
 }
@@ -357,6 +358,29 @@ function initCompareToggle() {
     }
     render();
   });
+}
+
+/* ── 「其他」快捷入口（设计契约 2026-12-10）：低频功能集中于此菜单 ── */
+/**
+ * 工具栏「其他」按钮：点开展开低频功能（审计选书等），用户无需记网址。
+ * 关闭：再点按钮 / 点菜单外 / Escape。新增自定义设置先挂 #other-menu，不要平铺主栏。
+ */
+function initOtherMenu() {
+  const btn = /** @type {HTMLButtonElement | null} */ (document.getElementById("other-btn"));
+  const menu = $("other-menu");
+  if (!btn || !menu) return; // 骨架缺节点：不崩页面（同其它 init 的容错口径）
+  const close = () => { menu.hidden = true; btn.setAttribute("aria-expanded", "false"); };
+  btn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const open = menu.hidden;
+    menu.hidden = !open;
+    btn.setAttribute("aria-expanded", String(open));
+  });
+  document.addEventListener("click", (ev) => {
+    if (!menu.hidden && !menu.contains(/** @type {Node} */ (ev.target))) close();
+  });
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") close(); });
+  menu.addEventListener("click", () => close());
 }
 
 /**

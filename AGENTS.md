@@ -37,6 +37,11 @@ npm run check       # 全部门: typecheck x2 + test + audits + check-stamp；�
 6. **接口口径查存档不凭记忆**：OXR/SoMark 参数与响应以 `docs/refs/somark/` 为准。
 7. **历史决策只增不改**：口径/阈值依据查 `docs/DECISIONS.md`（编号现算）；当前状态与风险在 `docs/HANDOFF.md`，待办只在 `docs/BACKLOG.md`（每批结束回填）。
 
+## 设计契约（用户定，违反即返工）
+
+- **常用页只留「其他」收纳低频功能**（2026-12-10）：对比页（`stages/`）工具栏有「其他 ▾」按钮，展开审计选书等低频项；用户不记网址、不平铺主栏。将来自定义设置一律先挂「其他」菜单（`#other-menu`）。机械门：`tests/other-menu-entry.test.ts`。
+- **报问题先给页码+题号清单**（2026-12-10）：第一行「册名 · 页码 · 题号」，再讲抽象分类（见当日记忆与 `docs/issues/B-88-audit-inventory-2026-12-10.md`）。
+
 ## 按任务查表（不要全量预读）
 
 | 任务 | 先看 |

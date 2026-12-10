@@ -35,6 +35,19 @@
              title="块边框（文本长条框与图片蓝色虚线框）——原版书上没有这些框，默认不显示；需要核查块切分时勾选">
         <input type="checkbox" id="frames-check" /> 块边框
       </label>
+      <!-- 设计契约（2026-12-10 用户定）：低频/设置类功能集中收进「其他」，禁止要求用户记网址。
+           首项=审计选书；将来自定义设置一律先挂这里，不要平铺到主工具栏。 -->
+      <span id="other-menu-wrap" class="tb-other-wrap">
+        <button id="other-btn" class="btn tb-other-btn" type="button"
+                aria-haspopup="true" aria-expanded="false"
+                title="不常用的功能与设置（审计选书等）">
+          其他 ▾
+        </button>
+        <span id="other-menu" class="tb-other-menu" hidden>
+          <a id="other-audit-link" href="/audit/" target="_blank" rel="noopener">审计选书（指定审计哪几本书）</a>
+          <span class="tb-other-note">将来新增自定义设置放这里</span>
+        </span>
+      </span>
     </section>
     <section class="canvas-wrap" id="canvas-wrap"></section>
     <section class="detail" id="detail" hidden></section>
