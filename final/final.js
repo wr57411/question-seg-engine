@@ -2120,6 +2120,7 @@ async function loadDoc(doc) {
     /** @type {HTMLSelectElement} */ ($("doc-pick")).value = doc;
     /** @type {HTMLAnchorElement} */ ($("lnk-stages")).href = `/stages/?doc=${enc(doc)}&stage=6&page=1`;
     /** @type {HTMLAnchorElement} */ ($("lnk-viewer")).href = `/viewer/?doc=${enc(doc)}`;
+    /** @type {HTMLAnchorElement | null} */ ($("lnk-picked"))?.setAttribute("href", `/picked/?doc=${enc(doc)}`);
     $("notice").hidden = true;
     $("detail").hidden = true; // 换卷时关掉面板，避免标签区指着上一卷的题目
     state.sheet = null;

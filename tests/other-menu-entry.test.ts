@@ -28,3 +28,13 @@ test("审计页真实存在（入口不悬空）", () => {
   const auditHtml = readFileSync(join(ROOT, "audit", "index.html"), "utf8");
   assert.match(auditHtml, /审计选书/, "audit/index.html 应为审计选书页");
 });
+
+test("成品页与对比页「其他」菜单都直达组卷预览（低频入口不平铺主栏）", () => {
+  const finalHtml = readFileSync(join(ROOT, "final", "index.html"), "utf8");
+  assert.match(finalHtml, /id="more-menu"/, "成品页缺少 #more-menu");
+  assert.match(finalHtml, /id="lnk-picked"[^>]*href="\/picked\/"/, "成品页「⋯」菜单须含组卷预览链接");
+  const stagesHtml = readFileSync(join(ROOT, "stages", "index.html"), "utf8");
+  assert.match(stagesHtml, /id="other-picked-link"[^>]*href="\/picked\/"/, "对比页「其他」菜单须含组卷预览链接");
+  const pickedHtml = readFileSync(join(ROOT, "picked", "index.html"), "utf8");
+  assert.match(pickedHtml, /组卷预览/, "picked/index.html 应为组卷预览页");
+});
