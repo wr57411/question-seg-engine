@@ -192,10 +192,15 @@ main { max-width: 980px; margin: 0 auto; padding: 12px 20px 40px; }
 .blk-vertical .txt { writing-mode: vertical-rl; }
 .blk-raw .txt { border: 1px solid transparent; }
 .blk-raw.type-title { background: rgba(179, 67, 43, 0.14); border: 1px solid rgba(179, 67, 43, 0.5); }
-.blk-raw.type-text .txt { border-color: rgba(43, 42, 38, 0.35); }
-.blk-raw.type-image, .blk-raw.type-table, .blk-raw.type-chart {
+/* 块边框总开关（fb-20261126T022118-4c03）：文本长条框与图片虚线框默认关，
+ * 画布带 .frames-on 时才显示（CSS 后代选择器统一作用域，阶段1原料与阶段2/3/5/6行级共用）。
+ * 标题/公式的类型着色不在诉求内，保持常驻。 */
+.canvas.frames-on .blk-raw.type-text .txt { border-color: rgba(43, 42, 38, 0.35); }
+.canvas.frames-on .blk-raw.type-image, .canvas.frames-on .blk-raw.type-table, .canvas.frames-on .blk-raw.type-chart {
   background: rgba(58, 107, 138, 0.10);
   border: 1.5px dashed var(--azurite);
+}
+.blk-raw.type-image, .blk-raw.type-table, .blk-raw.type-chart {
   display: flex; align-items: center; justify-content: center;
   color: var(--azurite); font-size: 11px;
 }
@@ -213,9 +218,9 @@ main { max-width: 980px; margin: 0 auto; padding: 12px 20px 40px; }
   pointer-events: none;
 }
 
-/* 阶段 2：行级块 + 阅读顺序编号 */
-.blk-line .txt { border: 1px solid rgba(43, 42, 38, 0.28); }
-.blk-line.kind-image { border: 1.5px dashed var(--azurite); background: rgba(58,107,138,.08); }
+/* 阶段 2：行级块 + 阅读顺序编号（边框同上，归 .frames-on 总开关） */
+.canvas.frames-on .blk-line .txt { border: 1px solid rgba(43, 42, 38, 0.28); }
+.canvas.frames-on .blk-line.kind-image { border: 1.5px dashed var(--azurite); background: rgba(58,107,138,.08); }
 .blk-line.kind-image img { width: 100%; height: 100%; object-fit: contain; }
 .blk-line.orphan { opacity: 0.3; }
 .order-badge {

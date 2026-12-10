@@ -28,6 +28,7 @@ import { CANVAS_W, el, enc, mergeContext, optionDisplayBboxes, renderPaper } fro
 import { entryCrop, entrySegments, fitEntryCrops } from "./entry-paper.js";
 import { pickQuestionAt } from "./pick-hit.js";
 import { prettifyLatex } from "../stages/latex-display.js";
+import { FRAMES_KEY, FRAMES_PARAM, applyFramesToCanvases, resolveFrames } from "../stages/frames-toggle.js";
 import { tagSection } from "./tag-panel.js";
 import { anchorOf, loadBindings, loadLibrary, reconcile, saveBindings, saveLibrary, tagIdsFor } from "./tag-store.js";
 import {
@@ -187,6 +188,7 @@ const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
  *   data: Snap | null,
  *   paneW: number,
  *   audit: boolean,
+ *   frames: boolean,
  *   ocrStyle: boolean,
  *   ocrFill: boolean,
  *   bank: Bank | null,
@@ -216,6 +218,7 @@ const state = {
   data: null,
   paneW: CANVAS_W,
   audit: false,
+  frames: false, // 块边框（文本长条框/图片虚线框）：与 stages 共用解析，默认关；本轮只在 main() 按 URL/storage 落位
   ocrStyle: false, // OCR 补入行的绿色候选样式：**默认关**（成品页要干净，需要核查时勾选）
   // OCR 补行（引擎漏识别、由 OCR 补出来的**候选行**）：默认**不画**（`DECISIONS §91`）。
   // 整页 OCR 来源没有位置信息，硬配回洞会错位（用户实测：表格单元格的文字被画到页眉）。
@@ -507,7 +510,7 @@ function paper(p) {
     const wrap = flowPaper(p);
     return { wrap, canvas: wrap };
   }
-  return renderPaper(p, {
+  const rendered = renderPaper(p, {
     // 选项组列还原：与对比页同一份共享判定（p.optionMiddle，只 honor decision，见 DECISIONS §128 / Spec §9）
     optionLayout: true,
     doc: state.doc,
@@ -525,6 +528,12 @@ function paper(p) {
       return a.topicIds.length || a.categoryIds.length ? badgeCounts(a) : null;
     },
   });
+  // 块边框总开关（fb-20261126T022118-4c03）：与 stages 共用解析/记忆键，
+  // 只落到纸面模式真实的 .canvas 上；文本流 wrap 不是画布，不能借此误伤。
+  if (rendered.canvas.classList.contains("canvas")) {
+    applyFramesToCanvases([rendered.canvas], state.frames);
+  }
+  return rendered;
 }
 
 /* ── 挑题模式（第一步：选中 + 高亮 + 托盘空壳；归类在下一步接入） ── */
@@ -2525,6 +2534,8 @@ async function main() {
   // 勾工具栏「OCR 候选样式」或加 `?ocr=1` —— 能力保留，只是不再默认糊在脸上。
   state.ocrFill = qs.get("fill") === "1";
   state.ocrStyle = qs.get("ocr") === "1";
+  // 块边框与 stages 共用同一开关解析和记忆键；成品页本轮不加勾选框，只支持 ?frames=1/0 与既有记忆。
+  state.frames = resolveFrames(qs.get(FRAMES_PARAM), () => localStorage.getItem(FRAMES_KEY));
   state.tagsOn = qs.get("tags") !== "0";
   await loadDocs();
   initBar();

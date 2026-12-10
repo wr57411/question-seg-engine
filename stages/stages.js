@@ -11,6 +11,7 @@
 
 import { prettifyLatex } from "./latex-display.js";
 import { baseFontOfPage, fontForRawBlock } from "./font-metrics.js";
+import { FRAMES_KEY, FRAMES_PARAM, applyFramesToCanvases, resolveFrames } from "./frames-toggle.js";
 // 纸面重建的**唯一实现**在 ./reconstruct.js（成品页 final/ 与本页共用，避免两套实现漂移）
 import {
   CANVAS_W,
@@ -151,8 +152,19 @@ function resolveUncovered() {
   }
 }
 
-/** @type {{ doc: string | null, effectiveDoc: string | null, data: Snapshot | null, stage: number, page: number, highlight: string | null, uncovered: boolean }} */
-const state = { doc: null, effectiveDoc: null, data: null, stage: 0, page: 0, highlight: null, uncovered: resolveUncovered() };
+/** @type {{ doc: string | null, effectiveDoc: string | null, data: Snapshot | null, stage: number, page: number, highlight: string | null, uncovered: boolean, frames: boolean }} */
+const state = {
+  doc: null,
+  effectiveDoc: null,
+  data: null,
+  stage: 0,
+  page: 0,
+  highlight: null,
+  uncovered: resolveUncovered(),
+  frames: resolveFrames(new URLSearchParams(location.search).get(FRAMES_PARAM), () =>
+    localStorage.getItem(FRAMES_KEY),
+  ),
+};
 
 /**
  * 取页面骨架（index.html）里的固定节点。这些 id 全部写死在骨架里、本文件的每次调用都命中，
@@ -213,6 +225,7 @@ async function load() {
   buildStepper();
   buildPager();
   initCompareToggle();
+  initFramesToggle();
   initPageFloat();
   render();
 }
@@ -343,6 +356,32 @@ function initCompareToggle() {
       /* localStorage 不可写（隐私模式等）：只本次会话生效，不猜 */
     }
     render();
+  });
+}
+
+/**
+ * 给当前画布加/去块边框 class（全部阶段共用；切换不重渲染，保滚动位置）。
+ * `render*` 每次新建画布后调用 `applyFramesClass` 统一落状态，故此处只需改当前页 class。
+ */
+function applyFramesClass() {
+  applyFramesToCanvases(document.querySelectorAll(".canvas"), state.frames);
+}
+
+/**
+ * 绑定工具栏「块边框」总开关（全部阶段可见，见 render）。
+ * 勾选变化：更新 state → 写 localStorage → 只切当前画布 class（不整页重渲染）。
+ */
+function initFramesToggle() {
+  const box = /** @type {HTMLInputElement} */ ($("frames-check"));
+  box.checked = state.frames;
+  box.addEventListener("change", () => {
+    state.frames = box.checked;
+    try {
+      localStorage.setItem(FRAMES_KEY, box.checked ? "1" : "0");
+    } catch {
+      /* localStorage 不可写（隐私模式等）：只本次会话生效，不猜 */
+    }
+    applyFramesClass();
   });
 }
 
@@ -819,6 +858,8 @@ function render() {
     renderCompare(p);
     syncToolbar(p);
   }
+  // 每次渲染新建画布后把边框开关落到容器 class（阶段0原卷图无 .canvas，自然跳过）
+  applyFramesClass();
 }
 
 /* 对比模式的栏宽随窗口变化 → 防抖重渲染，保证「永远并排」且字号换算口径与真实栏宽同步。 */
