@@ -181,5 +181,6 @@ VL/MiniCPM/OXR 只有 block/page ⇒ 它们的 **0 错是偏松的上限**。决
 
 
 | B-101 | **agent 文本机械化与消融修剪** | `DONE` | 2026-12-10：盘点跟踪 Markdown 101 文件/1.82MB（DECISIONS 377KB、HANDOFF 176KB 为只增档案不删）；新增三门并全探针自证：`tests/paper-render-single-source.test.ts`（renderPaper 单一定义）、`tests/zero-not-question-number.test.ts`（0 非题号域）、`tests/display-tscheck-coverage.test.ts`（类型纪律；顺带纳入 `option-columns`/`table-html` 进 viewer tsconfig，EXEMPT=`topic.js`/`ratio-review.js` 待还债）；消融 9 重复 A/B/C 探针全过、中位数同分，按预注册「≥2 分才保大文本」砍必读链，AGENTS.md 5.6KB→3.5KB 只留判断类。未打开（0/3）：DECISIONS/DATA-MAP/qseg-context/registry/somark（存在于系统提示≠被读）。基线红：`feedback-api` safe-delete 环境拒绝（非代码缺陷，见 HANDOFF F-05） |
+| B-102 | **手机文本流（flowPaper）不显示图片型整表（fb-20261126T022222-cxkb 残留）** | `TODO` | 2026-12-10：纸面路径已修（`b38f2cb`/`8b330d7`：图片型整表块渲染裁图、只抑制框内文本行，独立插图/嵌套表不丢）；`final/final.js` flowPaper 仍只认 `kind==='table' && blk.html`，图片型整表（`tableClass=image`、只带 crop）在文本流里不显示（扁平行文本照常，非本次回归）。后续：flowPaper 对 crop 整表 append `img.flow-img`（src 与 reconstruct 同口径 `/data/out/<doc>/table-crops/...`）并跳过框内行组；需单开任务处理行组跳过口径，不得简单套纸面 coveredByTable |
 
 清单文档：docs/issues/B-88-audit-inventory-2026-12-10.md（18条按册名·页码·题号汇总，每条含出处标注/题干开头/页图路径/误报原因/处置；销账规则见文末）。
