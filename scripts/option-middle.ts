@@ -37,9 +37,10 @@ export type ColumnDecision = "cols4" | "cols2" | "keep";
 /**
  * 4 列判据阈值（与 stages/option-columns.js 的 COLS4_RATIO 同源）。
  *
- * 用户 2026-12-10 补充：**ratio ≥ 5 的组一律先判 4 列，不受中线像素影响**。
- * 反例已实测：4 列组的中线也可能是空白（p9 i=8 ratio=6.97 墨迹率 0、p21 i=56 ratio=7.17 为 0、
- * p25 i=9 ratio=12.3 为 0）——只用像素会把它们全误拉成 2 列。
+ * v2（Spec §9，用户 2026-12-10 批准修订）：**ratio ≥ 5 仅在无水平空带（¬G）时确认 4 列**；
+ * 有水平空带（G，真两物理行）时 cols2 优先——`G ∧ (E ∨ ratio≥5) ⇒ cols2`，见 classifyOptionColumns。
+ * 历史反例仍成立：真 4 列组的中线也可能是空白（p9 i=8 ratio=6.97 墨迹率 0、p21 i=56 ratio=7.17 为 0、
+ * p25 i=9 ratio=12.3 为 0）——只用中线率会把它们误拉成 2 列，故须联合 hgap（真 4 列无水平空带），不能只看 ratio。
  */
 export const COLS4_RATIO = 5.0;
 
@@ -110,6 +111,7 @@ export function inkRateAtMidline(
  * 退化几何（组像素高不足以放下合规窗口，或 bbox 非法）返回 1：无间隙证据时
  * 不把「算不出」误当「有空带」，避免强制 cols2（宁漏勿误，与 Spec §7.3 一致）。
  * 组内零墨迹返回 0（无像素可分谈间隙；调用方须与中线 rate 联合判定，见 classifyOptionColumns）。
+ * 注：窗高实现取 Math.round(rows*0.125)；校准脚本用截断，差 ≤1 行，T02r 在 150dpi 复验。
  *
  * @param threshold 二值化阈值（暗像素 = 灰度 < threshold），默认复用 MIDLINE_INK_THRESHOLD
  */
@@ -207,7 +209,7 @@ export function isUniformOptionGroup(
 
 /* ── T02 共享导出：主链 / OXR profile 两个导出器共用同一份判定清单逻辑 ─────────
  * 判据本体仍是本文件上面的 `classifyOptionColumns` / 常量，下面只把「几何分组 +
- * ratio + 给定 rate → decision」和「灰度页 → 全卷汇总」封成可复用纯函数。
+ * ratio + 注入信号 {rate,hgap} → decision」和「灰度页 → 全卷汇总」封成可复用纯函数。
  * 两个 export-stages 都必须 import 这里，禁止各自复制业务规则。
  */
 
