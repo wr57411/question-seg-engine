@@ -33,6 +33,7 @@
 /** @typedef {{ doc: string; topicId: string; categoryId: string }} Filters */
 /** @typedef {{ order: string[]; removed: string[]; filters: Filters; groupBy: "topic" | "doc" }} PickedState */
 /** @typedef {{ pageIndex: number; startsHere: boolean; blocks: number[] }} Segment */
+/** @typedef {{ kind: "single" | "double"; widthPt: number; leftPt: number; midPt: number; rightPt: number }} ColInfo */
 /** @typedef {{ key: string; label: string; items: PoolItem[] }} PoolGroup */
 
 /** @param {unknown} v @returns {v is Record<string, unknown>} */
@@ -237,6 +238,56 @@ export function segmentsOf(snap, questionId) {
     }
   }
   return out;
+}
+
+/**
+ * 一页的栏几何：左缘/中线/右缘由本页块的 x 推断（与 stages/option-columns.js
+ * `columnBounds` 同口径，本文件不 import 它——解耦红线：纯逻辑只消费快照形状）。
+ * `columns>=2` 且推得出中线（右半有块起点）才算双栏；推不出 ⇒ 单栏（不猜）。
+ * @param {unknown} page 快照页（只读 width/columns/blocks[].bbox）
+ * @returns {ColInfo}
+ */
+export function columnInfoOf(page) {
+  const fallback = { kind: /** @type {"single"} */ ('single'), widthPt: 596, leftPt: 0, midPt: 298, rightPt: 596 };
+  if (!isRec(page) || !Array.isArray(page.blocks)) return fallback;
+  const pageW = typeof page.width === 'number' && page.width > 0 ? page.width : 596;
+  /** @type {number[]} */
+  const xs = [];
+  /** @type {number[]} */
+  const rights = [];
+  for (const b of page.blocks) {
+    if (!isRec(b) || !Array.isArray(b.bbox) || b.bbox.length < 4) continue;
+    const x0 = b.bbox[0];
+    const x1 = b.bbox[2];
+    if (typeof x0 === 'number' && Number.isFinite(x0)) xs.push(x0);
+    if (typeof x1 === 'number' && Number.isFinite(x1)) rights.push(x1);
+  }
+  if (!xs.length || !rights.length) return { ...fallback, widthPt: pageW, midPt: pageW / 2, rightPt: pageW };
+  const lefts = xs.filter((x) => x < pageW * 0.5);
+  const rightsStart = xs.filter((x) => x >= pageW * 0.5);
+  const leftPt = lefts.length ? Math.min(...lefts) : 0;
+  const rightPt = Math.max(...rights);
+  const midPt = rightsStart.length ? Math.min(...rightsStart) : pageW / 2;
+  const declared = typeof page.columns === 'number' ? page.columns : 1;
+  const kind = declared >= 2 && rightsStart.length >= 2 ? 'double' : 'single';
+  return { kind: /** @type {"double" | "single"} */ (kind), widthPt: pageW, leftPt, midPt, rightPt };
+}
+
+/**
+ * 双栏在前、单栏在后（稳定排序，组内原序不变）。用户口径（2026-12-10）：
+ * 专题组卷混排时单栏题是例外版式，垫底不挡双栏阅读流；拖排序改的是组卷序，
+ * 本函数只做展示分区，不改 order 本身。
+ * @template T
+ * @param {T[]} items
+ * @param {(item: T) => "single" | "double"} kindOf
+ * @returns {T[]}
+ */
+export function sortByColumnKind(items, kindOf) {
+  const rank = (/** @type {"single" | "double"} */ k) => (k === 'double' ? 0 : 1);
+  return items
+    .map((item, i) => ({ item, i, r: rank(kindOf(item)) }))
+    .sort((a, b) => a.r - b.r || a.i - b.i)
+    .map((x) => x.item);
 }
 
 /** @returns {PickedState} */

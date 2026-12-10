@@ -18,6 +18,7 @@ import { CANVAS_W, el, enc, renderPaper } from "../stages/reconstruct.js";
 import {
   addToOrder,
   applyFilters,
+  columnInfoOf,
   groupPool,
   orderItems,
   parseState,
@@ -26,6 +27,7 @@ import {
   reorder,
   segmentsOf,
   serializeState,
+  sortByColumnKind,
 } from "./picked-store.js";
 
 const LS_KEY = "qseg.picked.v1";
@@ -97,18 +99,50 @@ async function loadSnap(doc) {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const snap = /** @type {Snap} */ (await res.json());
   snaps.set(doc, snap);
+  // 快照到齐后组内双栏/单栏分区要重排——补一次渲染（只在已装载题池时）
+  if (pool) render();
   return snap;
+}
+
+/**
+ * 一题在原书里的版式：双栏题在左栏还是右栏、单栏整宽。
+ * 判据用整页栏几何（`columnInfoOf`）+ 本题块中心 x；跨栏题（少数）按起始块算，
+ * 并在卡上标「跨栏」——绝不把跨栏题的块劈成两半各画一栏（内容会断）。
+ * @param {SnapPage} page
+ * @param {number[]} blockIdx
+ * @returns {{ kind: "single" | "double"; side: "left" | "right" | "full"; spansBoth: boolean; info: import("./picked-store.js").ColInfo }}
+ */
+function layoutOf(page, blockIdx) {
+  const info = columnInfoOf(page);
+  const keep = new Set(blockIdx);
+  const mine = page.blocks.filter((b) => keep.has(b.i) && Array.isArray(b.bbox) && b.bbox.length >= 4);
+  if (info.kind !== "double" || !mine.length) return { kind: "single", side: "full", spansBoth: false, info };
+  const mid = info.midPt;
+  let left = 0;
+  let right = 0;
+  for (const b of mine) {
+    const cx = (/** @type {number[]} */ (b.bbox)[0] + /** @type {number[]} */ (b.bbox)[2]) / 2;
+    if (cx < mid) left++;
+    else right++;
+  }
+  const spansBoth = left > 0 && right > 0;
+  const first = mine[0];
+  const fc = first ? (/** @type {number[]} */ (first.bbox)[0] + /** @type {number[]} */ (first.bbox)[2]) / 2 : mid;
+  return { kind: "double", side: fc < mid ? "left" : "right", spansBoth, info };
 }
 
 /**
  * 单题渲染：页对象浅拷贝 + 只保留本片段的块（重编号 i），`questions` 只留该题一条。
  * 这样 renderPaper 的去重/绕排/选项列逻辑在子集页上照常生效，且与成品页同源。
+ * 双栏题只画它所在的那一栏：画布逻辑宽收紧到原栏宽、块 x 平移归零（仍用
+ * renderPaper 的百分比坐标系，只是换了原点与栏宽）——不同书栏宽不同，各按原书画。
  * @param {SnapPage} page
  * @param {number[]} blockIdx 页内下标（快照 questions[].blocks）
  * @param {string} doc
  * @param {number} segNo 片段序号（跨页时区分左/右栏）
  */
 function paperForSegment(page, blockIdx, doc, segNo) {
+  const lay = layoutOf(page, blockIdx);
   const keep = new Set(blockIdx);
   const remap = new Map();
   const blocks = [];
@@ -118,6 +152,9 @@ function paperForSegment(page, blockIdx, doc, segNo) {
     blocks.push({ ...b, i: blocks.length });
   }
   const q = page.questions.find((x) => x.blocks.some((bi) => keep.has(bi)));
+  // 子集页保持整页逻辑宽/paneW：renderPaper 的字号按 (bboxH/pageW)×canvasW 算，
+  // 改小 width 会把字号按 pageW/新宽倍数放大（实测左栏收窗 ×2.2，折行点全错位）。
+  // 双栏收窗只做事后 CSS 窗口裁剪（见 return 前），不碰坐标系与字号口径。
   const sub = {
     ...page,
     blocks,
@@ -133,9 +170,12 @@ function paperForSegment(page, blockIdx, doc, segNo) {
     discarded: [],
     ocrFill: [],
   };
+  // 收窗只做渲染后的窗口裁剪（见下方）：逻辑宽与 paneW 保持整页口径，
+  // 字号/折行/选项还原全部按原书算，不同书栏宽不同也能按同一 pt 尺度对比。
+  const paneW = Math.max(200, Math.floor(CANVAS_W / (segNo > 1 ? 1.6 : 1)));
   const paper = renderPaper(/** @type {any} */ (sub), {
     doc,
-    paneW: Math.max(200, Math.floor(CANVAS_W / (segNo > 1 ? 1.6 : 1))),
+    paneW,
     diagnostics: false,
     optionLayout: true,
     candidateStyle: true,
@@ -143,8 +183,35 @@ function paperForSegment(page, blockIdx, doc, segNo) {
   });
   // 裁掉整页空白：按本片段块的 bbox 并集收紧画布高度（仍用 renderPaper 的坐标系，
   // 只是把画布裁到内容区；块定位的百分比不变）。否则一题一张「整页」卡，卷面全是空页。
+  // 双栏收窗（横向）：本题只落一侧时，把画布逻辑宽收紧到该侧原栏宽并平移块 x。
+  // 块是百分比定位，改 aspectRatio 不改相对位置；x 平移用同样的 calc 把百分比
+  // 换算到新逻辑宽坐标系。字号是固定 px，不随窗口变——与原书一致。
   const wrap = paper.wrap;
   const canvas = /** @type {HTMLElement} */ (wrap.querySelector(".canvas"));
+  const colWin = lay.kind === "double" && !lay.spansBoth
+    ? {
+        x0: lay.side === "left" ? Math.max(0, lay.info.leftPt - 4) : lay.info.midPt - 4,
+        x1: lay.side === "left" ? lay.info.midPt + 4 : lay.info.rightPt + 4,
+      }
+    : null;
+  if (canvas && colWin) {
+    const w = Math.max(40, colWin.x1 - colWin.x0);
+    canvas.style.aspectRatio = `${w} / ${page.height}`;
+    // 像素宽同步收紧：renderPaper 按整页 paneW 写了内联 px 宽，逻辑宽收紧后
+    // 若不改像素宽，组卷卡里右半全是空纸（截图实测）。等比：新像素宽 = 原像素宽 × w/整页宽。
+    const curPx = parseFloat(canvas.style.width || "");
+    if (Number.isFinite(curPx) && curPx > 0) canvas.style.width = `${Math.round((curPx * w) / page.width)}px`;
+    /** @param {NodeListOf<HTMLElement>} sel */
+    const shiftNodes = (sel) => {
+      for (const node of sel) {
+        const l = parseFloat(node.style.left || "");
+        if (Number.isFinite(l)) node.style.left = `calc(${l}% * ${page.width} / ${w} - ${(colWin.x0 / w) * 100}%)`;
+        const wd = parseFloat(node.style.width || "");
+        if (Number.isFinite(wd)) node.style.width = `calc(${wd}% * ${page.width} / ${w})`;
+      }
+    };
+    shiftNodes(/** @type {NodeListOf<HTMLElement>} */ (canvas.querySelectorAll(".blk, [style*='left:']")));
+  }
   if (canvas && blocks.length) {
     let y0 = Number.POSITIVE_INFINITY;
     let y1 = 0;
@@ -161,7 +228,8 @@ function paperForSegment(page, blockIdx, doc, segNo) {
       const h = Math.min(page.height, y1 + pad) - top;
       if (h > 0 && h < page.height) {
         // 块是按整页百分比定位的：把画布逻辑高度改为裁剪窗口高度并上移内容
-        canvas.style.aspectRatio = `${page.width} / ${h}`;
+        const logicalW = colWin ? Math.max(40, colWin.x1 - colWin.x0) : page.width;
+        canvas.style.aspectRatio = `${logicalW} / ${h}`;
         for (const node of /** @type {NodeListOf<HTMLElement>} */ (canvas.querySelectorAll(".blk, .q-chip-wrap, [style*='top:']"))) {
           const t = parseFloat(node.style.top || "");
           if (Number.isFinite(t)) node.style.top = `calc(${t}% * ${page.height} / ${h} - ${(top / h) * 100}%)`;
@@ -237,7 +305,16 @@ function renderCard(item, ordinal) {
           body.append(failBox(`页对象不在快照里（pageIndex=${seg.pageIndex}）：${item.questionId}`), el("div", "pk-fallback", item.stem));
           return;
         }
-        body.append(paperForSegment(page, seg.blocks, item.doc, 1));
+        const lay = layoutOf(page, seg.blocks);
+        const colWpt = lay.side === "left" ? lay.info.midPt - lay.info.leftPt : lay.info.rightPt - lay.info.midPt;
+        const tag = lay.kind === "double"
+          ? (lay.spansBoth ? "跨栏题 · 整宽" : `${lay.side === "left" ? "双栏左栏" : "双栏右栏"} · 原宽 ${Math.round(colWpt)}pt`)
+          : "单栏 · 整宽";
+        body.append(el("div", "pk-col-tag", tag));
+        const wrap = paperForSegment(page, seg.blocks, item.doc, 1);
+        // 双栏题在本栏内按原栏宽画：卡内画布占满卡宽，块按原栏相对位置（已在子集平移里归零）
+        if (lay.kind === "double" && !lay.spansBoth) wrap.classList.add("pk-colpaper");
+        body.append(wrap);
         return;
       }
       // 跨页：左栏起始页、右栏续页（用户定：左跳右衔接，不画两页纸）
@@ -367,7 +444,7 @@ function render() {
 
   els.groups.replaceChildren();
   if (!members.length) {
-    els.groups.append(el("p", "pk-empty", "题池是空的：先去成品页挑题归类，再运行 npm run topic:export。"));
+    els.groups.append(el("p", "pk-empty", "题池是空的：先去成品页挑题归类，再点上方「重新导出题池」。"));
   } else if (!orderedVisible.length) {
     els.groups.append(el("p", "pk-empty", "当前筛选下没有题。换书/专题/类别或清空筛选看看。"));
   }
@@ -376,9 +453,28 @@ function render() {
     title.textContent = `${g.label} `;
     title.append(el("span", "pk-count", `${g.items.length} 道`));
     els.groups.append(title);
+    // 组内分区：双栏在前、单栏在后（用户口径）；分区只影响展示顺序，不改组卷序。
+    // 栏型由各册快照现算（snap 未加载时先按双栏占位，快照到齐后 render 重排）。
+    const withKind = g.items.map((item) => {
+      const snap = snaps.get(item.doc);
+      let kind = /** @type {"double" | "single"} */ ("double");
+      if (snap) {
+        const segs = segmentsOf(snap, item.questionId);
+        const first = segs[0];
+        const pg = first ? snap.pages[first.pageIndex] : undefined;
+        if (pg && first) kind = layoutOf(pg, first.blocks).kind;
+      }
+      return { item, kind };
+    });
+    const partitioned = sortByColumnKind(withKind, (x) => x.kind);
+    let lastKind = "";
     // 一题多专题在专题视图里出现多次：ordinal 只标第一次出现（避免同号两张）
     const seen = new Set();
-    for (const item of g.items) {
+    for (const { item, kind } of partitioned) {
+      if (kind !== lastKind) {
+        els.groups.append(el("h3", "pk-sub-title", kind === "double" ? "双栏题" : "单栏题"));
+        lastKind = kind;
+      }
       const dup = seen.has(item.questionId);
       seen.add(item.questionId);
       const card = renderCard(item, ordinal.get(item.questionId) ?? 0);
@@ -430,7 +526,7 @@ async function load() {
     fetch(`/data/out/topics/export-status.json?t=${stamp}`, { cache: "no-store" }).catch(() => null),
   ]);
   if (!idxRes.ok) {
-    showNotice(`专题数据打不开（HTTP ${idxRes.status}）：请先运行 npm run topic:export 生成 topics/index.json。`);
+    showNotice(`专题数据打不开（HTTP ${idxRes.status}）：请点上方「重新导出题池」生成题池。`);
     els.groups.replaceChildren(el("p", "pk-empty", "没有可组卷的题目。"));
     return;
   }
@@ -449,7 +545,7 @@ async function load() {
   }
   showNotice(exportNote ? `数据提示：${exportNote}` : "");
   if (!pool.items.length) {
-    showNotice("题池是空的：先去成品页挑题归类，再运行 npm run topic:export。");
+    showNotice("题池是空的：先去成品页挑题归类，再点上方「重新导出题池」。");
   }
 
   // 入口透传：从成品页「其他」带 ?doc= 过来时默认按该书筛
@@ -503,6 +599,39 @@ const refreshBtn = /** @type {HTMLButtonElement | null} */ ($("pk-refresh"));
 refreshBtn?.addEventListener("click", () => {
   snaps.clear();
   void load();
+});
+
+/**
+ * 一键导出：把成品页的挑题归类刷成题池（服务端 POST /api/topic-export，
+ * 等价于终端 npm run topic:export）。成/败都明说；失败不覆盖旧 index，
+ * 错误原样上屏（缺哪道题的答案会逐条列出），不假装成功。
+ */
+const exportBtn = /** @type {HTMLButtonElement | null} */ ($("pk-export"));
+exportBtn?.addEventListener("click", async () => {
+  exportBtn.disabled = true;
+  const old = exportBtn.textContent;
+  exportBtn.textContent = "导出中…";
+  try {
+    const res = await fetch("/api/topic-export", { method: "POST" });
+    const body = await res.json().catch(() => null);
+    if (res.ok && body && body.ok) {
+      const s = body.stats || { topics: 0, items: 0, needsReview: 0 };
+      showNotice("");
+      showToast(`题池已刷新：${s.topics} 个专题 / ${s.items} 道题（待复核 ${s.needsReview}）`);
+      snaps.clear();
+      await load();
+    } else {
+      const errs = (body && Array.isArray(body.errors) ? body.errors : [`HTTP ${res.status}`]).join("；");
+      showNotice(`导出失败，未覆盖旧题池：${errs}`);
+      showToast("导出失败：原因已显示在顶部");
+      await load();
+    }
+  } catch (e) {
+    showNotice(`导出请求失败（服务在吗？）：${String(e instanceof Error ? e.message : e)}`);
+  } finally {
+    exportBtn.disabled = false;
+    exportBtn.textContent = old;
+  }
 });
 
 /** 「其他」菜单：与 stages 页 initOtherMenu 同口径（点按钮/菜单外/Escape 关闭）。 */

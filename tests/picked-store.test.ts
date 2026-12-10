@@ -6,11 +6,14 @@
  * 「模块不存在」以外的断言失败或模块缺失 —— 夹具自证见 spec §5。
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import {
   addToOrder,
   applyFilters,
+  columnInfoOf,
   groupPool,
   poolFromIndex,
   removeFromOrder,
@@ -18,6 +21,7 @@ import {
   segmentsOf,
   serializeState,
   parseState,
+  sortByColumnKind,
 } from "../picked/picked-store.js";
 
 /** topics/index.json 的最小夹具：2 专题 × 2 书，含一跨页题（q3 同 id 两页各一段） */
@@ -176,6 +180,50 @@ test("跨页片段：同 id 多页各一段，startsHere 标记起始段", () =>
   assert.deepEqual(segs[0]?.blocks, [0]);
   assert.deepEqual(segmentsOf(snap as never, "不存在"), []);
   assert.deepEqual(segmentsOf(null as never, "x"), []);
+});
+
+test("一键导出入口真实存在且与页面按钮接线一致", () => {
+  // （ESM 测试：顶部静态 import，同目录既有测试口径）
+  const root = join(import.meta.dirname, "..");
+  const server = readFileSync(join(root, "scripts", "view-server.ts"), "utf8");
+  assert.match(server, /\/api\/topic-export/, "服务端须有导出路由");
+  assert.match(server, /runTopicExport/, "导出须走 topic-export 的 runTopicExport（同一口径）");
+  const html = readFileSync(join(root, "picked", "index.html"), "utf8");
+  assert.match(html, /id="pk-export"/, "组卷预览页须有导出按钮");
+  const js = readFileSync(join(root, "picked", "picked.js"), "utf8");
+  assert.match(js, /\/api\/topic-export/, "页面须调用导出路由");
+});
+
+test("栏判定：双栏书三书栏宽各异、单栏页归单栏、坏数据不崩", () => {
+  // columnInfoOf / sortByColumnKind 已在文件顶部静态 import（ESM 无 require）
+  // 双栏页：左缘/中线/右缘由块 x 推断（与 option-columns.columnBounds 同口径）
+  const twoCol = {
+    width: 596, columns: 2,
+    blocks: [
+      { bbox: [37, 10, 250, 30] }, { bbox: [40, 40, 280, 60] },
+      { bbox: [302, 10, 545, 30] }, { bbox: [305, 40, 540, 60] },
+    ],
+    questions: [{ id: "q1", blocks: [0, 1] }],
+  };
+  const info = columnInfoOf(twoCol as never);
+  assert.equal(info.kind, "double");
+  assert.equal(info.midPt, 302);
+  assert.equal(info.leftPt, 37);
+  assert.equal(info.rightPt, 545);
+  // 单栏页：columns=1 或推不出右栏 → single
+  const oneCol = { width: 596, columns: 1, blocks: [{ bbox: [40, 10, 550, 30] }], questions: [] };
+  assert.equal(columnInfoOf(oneCol as never).kind, "single");
+  assert.equal(columnInfoOf(null as never).kind, "single");
+  assert.equal(columnInfoOf({} as never).kind, "single");
+  // 混排排序：双栏在前、单栏在后，组内保原序（稳定）
+  const mixed = [
+    { questionId: "s1", _kind: "single" },
+    { questionId: "d1", _kind: "double" },
+    { questionId: "s2", _kind: "single" },
+    { questionId: "d2", _kind: "double" },
+  ];
+  const sorted = sortByColumnKind(mixed, (x) => x._kind as "single" | "double");
+  assert.deepEqual(sorted.map((x) => x.questionId), ["d1", "d2", "s1", "s2"]);
 });
 
 test("状态序列化往返：坏数据回缺省不崩，隐藏成员不丢", () => {

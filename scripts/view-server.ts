@@ -26,6 +26,7 @@ import {
   validateTeachPayload,
 } from "./teach-write-guards.js";
 import { countTeachUsage, planTeachManage, validateManageRequest } from "./teach-manage.js";
+import { runTopicExport } from "./topic-export.js";
 import {
   FEEDBACK_MAX_BODY,
   feedbackWriteEnabled,
@@ -875,6 +876,23 @@ async function handleAuditScopePut(req: IncomingMessage, res: ServerResponse): P
   jsonOut(res, 200, { ok: true, docs, updatedAt: payload.updatedAt });
 }
 
+/* ── 一键导出（把成品页挑题归类刷成组卷题池；等价于终端 npm run topic:export）──
+ * 失败零副作用：沿用 CLI 口径——不覆盖旧 index，只刷 export-status，
+ * 页面据此提示「显示的是旧数据」。只读模式下与 teach 同级拦截（见 POST 分发）。
+ */
+async function handleTopicExport(res: ServerResponse): Promise<void> {
+  if (READ_ONLY) {
+    jsonOut(res, 403, { ok: false, error: "导出通道已关闭（TAGS_WRITE=0 只读模式）" });
+    return;
+  }
+  try {
+    const r = await Promise.resolve().then(() => runTopicExport(ROOT));
+    jsonOut(res, r.ok ? 200 : 422, r);
+  } catch (e) {
+    jsonOut(res, 500, { ok: false, error: String(e instanceof Error ? e.message : e) });
+  }
+}
+
 /* ── 静态读 ── */
 
 const server = createServer(async (req, res) => {
@@ -905,7 +923,7 @@ const server = createServer(async (req, res) => {
     if (req.method === "POST") {
       // 只读开关（`TAGS_WRITE=0`）必须罩住**所有**写入口，否则「只读」是假承诺：
       // 合并后 teach 的两条写路径（归类 / 跨卷管理）与业务标签同级，一并受控。
-      if (READ_ONLY && (url.pathname === "/api/teach" || url.pathname === "/api/teach-manage" || url.pathname === "/api/audit-scope")) {
+      if (READ_ONLY && (url.pathname === "/api/teach" || url.pathname === "/api/teach-manage" || url.pathname === "/api/audit-scope" || url.pathname === "/api/topic-export")) {
         res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
         res.end(JSON.stringify({ ok: false, error: "教学归类写通道已关闭（TAGS_WRITE=0）" }));
         return;
@@ -916,6 +934,7 @@ const server = createServer(async (req, res) => {
       else if (url.pathname === "/api/feedback") await handleFeedbackWrite(req, res);
       else if (url.pathname === "/api/ratio-review") await handleReviewVerdictsPut(req, res);
       else if (url.pathname === "/api/audit-scope") await handleAuditScopePut(req, res);
+      else if (url.pathname === "/api/topic-export") await handleTopicExport(res);
       else res.writeHead(405).end("method not allowed");
       return;
     }

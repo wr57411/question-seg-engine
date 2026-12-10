@@ -1080,6 +1080,59 @@ function main(): void {
   console.log(`落盘 ${file}`);
 }
 
+/**
+ * 网页「一键导出」入口（view-server 的 POST /api/topic-export 调用）：
+ * 与 CLI main() 同口径（build → disappearedCheck → 写 index/status），
+ * 但返回结构化结果而不是 process.exit，失败也写 status（页面提示「旧数据」）。
+ * root 固定由服务端传入（仓库根），不接受客户端路径。
+ */
+export function runTopicExport(root: string): {
+  ok: boolean;
+  at: string;
+  errors: string[];
+  warnings: string[];
+  stats: { topics: number; items: number; needsReview: number } | null;
+} {
+  const at = new Date().toISOString();
+  const r = resolve(root);
+  const fail = (errors: string[], warnings: string[]) => {
+    try {
+      writeTopicExportStatus(r, {
+        ok: false,
+        at,
+        errors,
+        warnings,
+        indexGeneratedAt: readIndexGeneratedAt(r),
+      });
+    } catch {
+      /* 状态写不了也要在返回里说清，页面已处理双通道 */
+    }
+    return { ok: false, at, errors, warnings, stats: null };
+  };
+  const { index, errors, warnings } = buildTopicIndex(r);
+  if (!index) return fail(errors, warnings);
+  const diff = disappearedCheck(r, index);
+  if (diff.errors.length) return fail(diff.errors, [...warnings, ...diff.warnings]);
+  const allWarnings = [...new Set([...warnings, ...diff.warnings])];
+  try {
+    writeTopicIndex(r, index);
+  } catch (e) {
+    return fail([`index.json 写入失败：${String(e)}`], allWarnings);
+  }
+  try {
+    writeTopicExportStatus(r, { ok: true, at, errors: [], warnings: allWarnings, indexGeneratedAt: index.generatedAt });
+  } catch (e) {
+    allWarnings.push(`导出状态写入失败：${String(e)}`);
+  }
+  return {
+    ok: true,
+    at,
+    errors: [],
+    warnings: allWarnings,
+    stats: { topics: index.stats.topics, items: index.stats.items, needsReview: index.stats.needsReview },
+  };
+}
+
 const invokedDirectly = (() => {
   const entry = process.argv[1];
   if (!entry) return false;

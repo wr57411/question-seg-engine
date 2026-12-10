@@ -17,11 +17,13 @@
 .pk-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; flex: 1 1 auto; }
 .pk-fbox { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
 .pk-fbox select { min-height: 44px; max-width: 200px; font-size: 14px; }
-.pk-group button, .pk-bar .pk-right button, #pk-refresh {
+.pk-group button, .pk-bar .pk-right button, #pk-refresh, #pk-export {
   min-height: 44px; min-width: 44px; padding: 0 12px;
   font-size: 14px; border-radius: 6px; cursor: pointer;
 }
 .pk-group button[aria-pressed="true"] { font-weight: 700; text-decoration: underline; }
+#pk-export { font-weight: 700; background: #b3541e; color: #fff; border-color: #b3541e; }
+#pk-export:disabled { opacity: 0.55; cursor: wait; }
 .pk-right { display: flex; align-items: center; gap: 10px; margin-left: auto; }
 .pk-stats { font-size: 13px; white-space: nowrap; }
 .pk-hint { padding: 6px 12px; font-size: 13px; opacity: 0.75; }
@@ -34,6 +36,7 @@
   background: var(--paper-topbar, #f6f1e7);
 }
 .pk-count { font-weight: 400; font-size: 13px; opacity: 0.7; }
+.pk-sub-title { font-size: 13px; font-weight: 600; opacity: 0.75; margin: 8px 0 6px; }
 
 .pk-card {
   border: 1px solid rgba(0, 0, 0, 0.16);
@@ -63,6 +66,13 @@
 /* 单题纸面：整页画布只画本題块，余部留空（renderPaper 子集页） */
 .pk-paper { padding: 8px 10px 10px; overflow-x: auto; }
 .pk-paper .paper-wrap { margin: 0 auto; }
+/* 双栏题收窗后：canvas 像素宽仍是整页口径（renderPaper 给的），
+   但逻辑宽已收紧到原栏宽——拉满卡宽只是等比放大窗口（块按新百分比定位），
+   字号是固定 px 不随拉伸变，与原书一致。
+   注意：canvas 的内联 width（renderPaper 按整页 paneW 写的 px）优先级高于样式表，
+   必须 !important 压过，否则收窗画布仍停在整页像素宽、右侧大片留白（实测踩坑）。 */
+.pk-colpaper { width: 100%; }
+.pk-colpaper .canvas { width: 100% !important; height: auto; }
 /* 跨页双栏：左起始页、右续页，栏界衔接线 */
 .pk-cols { display: flex; gap: 0; align-items: flex-start; }
 .pk-col { flex: 1 1 0; min-width: 0; }
