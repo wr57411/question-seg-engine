@@ -61,11 +61,24 @@
 .pk-card-head button { min-height: 44px; min-width: 44px; padding: 0 12px; font-size: 14px; border-radius: 6px; cursor: pointer; }
 .pk-drag-hint { font-size: 12px; opacity: 0.55; }
 
+/* 双栏版式（用户 2026-12-10 纠正）：左栏先摆满才进右栏；左栏题右缘对齐中线
+   （右留白 0.5cm）、右栏题左缘对齐中线（左留白 0.5cm）。中线两侧各 0.5cm。 */
+.pk-sheet { display: flex; gap: 0; align-items: flex-start; }
+.pk-sheet-col { flex: 1 1 0; min-width: 0; }
+.pk-sheet-left { padding-right: 0.5cm; }
+.pk-sheet-right { padding-left: 0.5cm; border-left: 1px dashed rgba(0, 0, 0, 0.18); }
+
 /* 单题纸面：整页画布只画本題块，余部留空（renderPaper 子集页）。
-   对齐契约（用户 2026-12-10）：右对齐、右留白 0.5cm，左边空出部分即原书留白——
-   不同题大小不一，但右缘齐平便于扫读（以中线为基准向右排）。 */
-.pk-paper { padding: 8px calc(0.5cm + 10px) 10px 10px; overflow-x: auto; display: flex; justify-content: flex-end; }
-.pk-paper .paper-wrap { margin: 0 0 0 auto; flex: none; }
+   左栏题在本栏内右对齐（右缘贴中线，留白在左侧）；右栏题左对齐（左缘贴中线）。 */
+.pk-paper { padding: 8px 0 10px; overflow-x: auto; display: flex; justify-content: flex-end; }
+.pk-paper.pk-paper-right { justify-content: flex-start; }
+/* 半栏槽：纸面按内容宽显示，槽内放不下时横滚兜底（不裁字）。
+   canvas 的内联像素宽由 JS 按窗口等比写好；max-width:100% 兜底防单题溢出卡外。 */
+.pk-paper .paper-wrap { margin: 0; flex: none; max-width: 100%; }
+.pk-paper .canvas { max-width: 100%; }
+.pk-col-tag { display: block; width: 100%; }
+.pk-sheet-left .pk-paper { padding-right: 0; }
+.pk-sheet-right .pk-paper { padding-left: 0; }
 /* 双栏题收窗后：canvas 像素宽已在 JS 侧按窗口等比同步（见 paperForSegment），
    不在这里拉满卡宽——拉满会让窄块题（如只占半栏的题）在卡里显得占满整栏，
    与原书「块只占栏的一部分」不符（用户 2026-12-10 指正）。
@@ -94,6 +107,8 @@
 .pk-empty { padding: 18px 12px; font-size: 14px; opacity: 0.75; }
 
 @media (max-width: 560px) {
+  .pk-sheet { flex-direction: column; }
+  .pk-sheet-right { border-left: none; padding-left: 0; border-top: 1px dashed rgba(0, 0, 0, 0.18); padding-top: 8px; margin-top: 8px; }
   .pk-cols { flex-direction: column; }
   .pk-col + .pk-col { border-left: none; border-top: 2px dashed rgba(179, 84, 30, 0.55); padding-left: 0; margin-left: 0; padding-top: 8px; margin-top: 8px; }
   .pk-fbox select { max-width: 132px; }

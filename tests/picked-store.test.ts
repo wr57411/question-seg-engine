@@ -25,6 +25,7 @@ import {
   scaleContract,
   SLOT_WIDTH_PT,
   RIGHT_INSET_PT,
+  splitSheetColumns,
 } from "../picked/picked-store.js";
 
 /** topics/index.json 的最小夹具：2 专题 × 2 书，含一跨页题（q3 同 id 两页各一段） */
@@ -206,6 +207,23 @@ test("无答案拦截 + 本册已加入清单可删（成品页防线）", () =>
   assert.match(html, /id="pick-bound-list"/, "托盘须有已加入清单挂载点");
   assert.match(js, /renderBoundList/, "须有清单渲染（已加入可一处删）");
   assert.match(js, /replaceBinding\(before, b\.questionId, null\)/, "删除须走整条归类删除");
+});
+
+test("双栏版式分栏：左栏先满、按高切分、单题不空左栏", () => {
+  // 高度 [100,100,100,100] → 左 [前2] 右 [后2]（累计达一半即切）
+  const items = [1, 2, 3, 4].map((id) => ({ id, h: 100 }));
+  const [l, r] = splitSheetColumns(items, (x) => x.h);
+  assert.deepEqual(l.map((x) => x.id), [1, 2]);
+  assert.deepEqual(r.map((x) => x.id), [3, 4]);
+  // 首题独大过半 → 左栏只有它（不硬凑题数）
+  const big = splitSheetColumns([{ id: 1, h: 500 }, { id: 2, h: 10 }, { id: 3, h: 10 }], (x) => x.h);
+  assert.deepEqual(big[0].map((x) => x.id), [1]);
+  assert.deepEqual(big[1].map((x) => x.id), [2, 3]);
+  // 高度全坏 → 按题数中分；空 → 空；单题 → 左栏
+  const bad = splitSheetColumns([{ id: 1, h: NaN }, { id: 2, h: 0 }, { id: 3, h: -1 }], (x) => x.h);
+  assert.deepEqual(bad[0].map((x) => x.id), [1, 2]);
+  assert.deepEqual(splitSheetColumns([], (x) => 1), [[], []]);
+  assert.deepEqual(splitSheetColumns([{ id: 9, h: 10 }], (x) => x.h)[0].map((x) => x.id), [9]);
 });
 
 test("缩放契约：只缩小不放大、右留白0.5cm、数值与实测栏宽对齐", () => {

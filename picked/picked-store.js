@@ -319,6 +319,41 @@ export function scaleContract(kind, srcColWidthPt) {
   return { scale, slotPt, rightInsetPt: RIGHT_INSET_PT, displayWidthPt: src * scale };
 }
 
+/**
+ * 双栏版式分栏（用户 2026-12-10 纠正）：所有题从左栏开始往下摆，左栏摆满（约占
+ * 总高一半）再进右栏；阅读顺序 = 左栏自上而下 → 右栏自上而下。
+ * 左栏题右缘对齐中线、右栏题左缘对齐中线（落地时左右栏内边距各 0.5cm，见 CSS）。
+ * 按**累计高度**切分而不是题数：题高差异大时按题数会让一栏显著更高。
+ * 单题（或首题已过半高）永远归左栏，不会出现空左栏。
+ * @template T
+ * @param {T[]} items 已按组卷序（双栏在前、单栏在后）排好
+ * @param {(item: T) => number} heightOf 估算高度（pt；坏值按 0 计）
+ * @returns {[T[], T[]]} [左栏, 右栏]
+ */
+export function splitSheetColumns(items, heightOf) {
+  if (!items.length) return [[], []];
+  const hs = items.map((x) => {
+    const h = heightOf(x);
+    return Number.isFinite(h) && h > 0 ? h : 0;
+  });
+  const total = hs.reduce((a, b) => a + b, 0);
+  if (!(total > 0)) {
+    const mid = Math.ceil(items.length / 2);
+    return [items.slice(0, mid), items.slice(mid)];
+  }
+  const half = total / 2;
+  let acc = 0;
+  let cut = items.length;
+  for (let i = 0; i < items.length; i++) {
+    acc += hs[i] ?? 0;
+    if (acc >= half) {
+      cut = i + 1;
+      break;
+    }
+  }
+  return [items.slice(0, cut), items.slice(cut)];
+}
+
 /** @returns {PickedState} */
 export function defaultState() {
   return { order: [], removed: [], filters: { doc: '', topicId: '', categoryId: '' }, groupBy: 'topic' };

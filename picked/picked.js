@@ -29,6 +29,7 @@ import {
   serializeState,
   sortByColumnKind,
   scaleContract,
+  splitSheetColumns,
 } from "./picked-store.js";
 
 const LS_KEY = "qseg.picked.v1";
@@ -221,6 +222,13 @@ function paperForSegment(page, blockIdx, doc, segNo) {
     // 若不改像素宽，组卷卡里右半全是空纸（截图实测）。等比：新像素宽 = 原像素宽 × w/整页宽。
     const curPx = parseFloat(canvas.style.width || "");
     if (Number.isFinite(curPx) && curPx > 0) canvas.style.width = `${Math.round((curPx * w) / page.width)}px`;
+    // 号牌留白同步：wrap 的 marginLeft 是整页口径（22px 号牌列）；收窗后画布已按
+    // 窗口宽等比缩小，留白原样保留会让「双栏左栏」标签被挤出卡外（截图实测）。
+    // 按同一比例同步缩放留白；号牌本身不缩（可点性优先）。
+    const ml = parseFloat(wrap.style.marginLeft || "");
+    if (Number.isFinite(ml) && ml > 0) wrap.style.marginLeft = `${Math.max(0, Math.round(ml * (w / page.width)))}px`;
+    const mr = parseFloat(wrap.style.marginRight || "");
+    if (Number.isFinite(mr) && mr > 0) wrap.style.marginRight = `${Math.max(0, Math.round(mr * (w / page.width)))}px`;
     /** @param {NodeListOf<HTMLElement>} sel */
     const shiftNodes = (sel) => {
       for (const node of sel) {
@@ -278,10 +286,40 @@ function paperForSegment(page, blockIdx, doc, segNo) {
 }
 
 /**
+ * 估算一题在组卷页的展示高度（pt）：块 bbox 并集高 × 缩放；快照没到时按题干估。
+ * 只用于双栏版式切分（左栏先满），误差只影响栏界位置、不影响内容——可接受。
+ * @param {import("./picked-store.js").PoolItem} item
+ * @returns {number}
+ */
+function estHeightPt(item) {
+  const snap = snaps.get(item.doc);
+  if (snap) {
+    const segs = segmentsOf(snap, item.questionId);
+    let h = 0;
+    for (const s of segs) {
+      const pg = snap.pages[s.pageIndex];
+      if (!pg) continue;
+      const keep = new Set(s.blocks);
+      let y0 = Number.POSITIVE_INFINITY;
+      let y1 = 0;
+      for (const b of pg.blocks) {
+        if (!keep.has(b.i) || !Array.isArray(b.bbox) || b.bbox.length < 4) continue;
+        y0 = Math.min(y0, /** @type {number} */ (b.bbox[1]));
+        y1 = Math.max(y1, /** @type {number} */ (b.bbox[3]));
+      }
+      if (Number.isFinite(y0) && y1 > y0) h += y1 - y0;
+    }
+    if (h > 0) return h;
+  }
+  return 120 + String(item.stem || "").split("\n").length * 14;
+}
+
+/**
  * @param {import("./picked-store.js").PoolItem} item
  * @param {number} ordinal 组卷序号（1 基）
+ * @param {"left" | "right"} sheetSide 本题在组卷双栏版式里的所在栏（决定卡内对齐侧）
  */
-function renderCard(item, ordinal) {
+function renderCard(item, ordinal, sheetSide) {
   const card = el("article", "pk-card");
   card.dataset.questionId = item.questionId;
 
@@ -313,7 +351,11 @@ function renderCard(item, ordinal) {
   head.append(actions, dragHint);
   card.append(head);
 
-  const body = el("div", "pk-paper");
+  // 版式标签单独一行挂在卡头下、纸面上方（不进纸面 flex 行——曾被号牌列挤压竖排/盖住）
+  const tagEl = el("div", "pk-col-tag", "");
+  tagEl.style.cssText = "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:4px 10px 0;";
+  card.append(tagEl);
+  const body = el("div", "pk-paper" + (sheetSide === "right" ? " pk-paper-right" : ""), "");
   card.append(body);
   attachDrag(card, head);
   // 异步填纸面：快照按 doc 懒加载；失败/定位不到明说 + 文本兜底（不画错题）
@@ -341,7 +383,8 @@ function renderCard(item, ordinal) {
         const tag = lay.kind === "double"
           ? (lay.spansBoth ? "跨栏题 · 整宽" : `${lay.side === "left" ? "双栏左栏" : "双栏右栏"} · 原宽 ${Math.round(colWpt)}pt`)
           : "单栏 · 整宽";
-        body.append(el("div", "pk-col-tag", tag));
+        // 标签已挂卡头下单行（见 renderCard 开头），此处只填字不重复挂载
+        tagEl.textContent = tag;
         const wrap = paperForSegment(page, seg.blocks, item.doc, 1);
         // 双栏题在本栏内按原栏宽画：卡内画布占满卡宽，块按原栏相对位置（已在子集平移里归零）
         if (lay.kind === "double" && !lay.spansBoth) wrap.classList.add("pk-colpaper");
@@ -498,22 +541,37 @@ function render() {
       return { item, kind };
     });
     const partitioned = sortByColumnKind(withKind, (x) => x.kind);
-    let lastKind = "";
-    // 一题多专题在专题视图里出现多次：ordinal 只标第一次出现（避免同号两张）
+    // 双栏版式（用户纠正）：全部题从左栏往下摆，左栏满了进右栏；
+    // 左栏题右缘对齐中线、右栏题左缘对齐中线。单栏题垫在所有双栏题之后整排显示。
+    const doubles = partitioned.filter((x) => x.kind === "double").map((x) => x.item);
+    const singles = partitioned.filter((x) => x.kind === "single").map((x) => x.item);
     const seen = new Set();
-    for (const { item, kind } of partitioned) {
-      if (kind !== lastKind) {
-        els.groups.append(el("h3", "pk-sub-title", kind === "double" ? "双栏题" : "单栏题"));
-        lastKind = kind;
-      }
+    /** @param {import("./picked-store.js").PoolItem} item @param {"left"|"right"} side */
+    const appendCard = (item, side) => {
       const dup = seen.has(item.questionId);
       seen.add(item.questionId);
-      const card = renderCard(item, ordinal.get(item.questionId) ?? 0);
+      const card = renderCard(item, ordinal.get(item.questionId) ?? 0, side);
       if (dup) {
         const badge = el("span", "pk-badge", "同题 · 另一专题");
         card.querySelector(".pk-card-head")?.append(badge);
       }
-      els.groups.append(card);
+      return card;
+    };
+    if (doubles.length) {
+      els.groups.append(el("h3", "pk-sub-title", "双栏题"));
+      const [leftItems, rightItems] = splitSheetColumns(doubles, (x) => estHeightPt(x));
+      const sheet = el("div", "pk-sheet");
+      const leftCol = el("div", "pk-sheet-col pk-sheet-left");
+      const rightCol = el("div", "pk-sheet-col pk-sheet-right");
+      for (const item of leftItems) leftCol.append(appendCard(item, "left"));
+      for (const item of rightItems) rightCol.append(appendCard(item, "right"));
+      sheet.append(leftCol);
+      if (rightItems.length) sheet.append(rightCol);
+      els.groups.append(sheet);
+    }
+    if (singles.length) {
+      els.groups.append(el("h3", "pk-sub-title", "单栏题"));
+      for (const item of singles) els.groups.append(appendCard(item, "right"));
     }
   }
 
