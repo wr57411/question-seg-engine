@@ -389,6 +389,9 @@ export function appendBlockNodes(c, p, canvasW, baseFont, mergeCtx, doc = "", ca
     // 实测横向系统性差 ~1.2–3.5pt（新高考版 p50：行右缘越框 2.59pt）⇒ 5pt。
     const tol = t.crop ? 5 : 1;
     for (const b of p.blocks) {
+      // 只抑制文本行块：image/table 等块走自身渲染路径（独立插图落在 5pt 容差带内、
+      // 或嵌套表落在外层框内时，若按全 kind 判据会被 return null 静默丢弃）。
+      if (b.kind !== "text") continue;
       if (b === t) continue;
       const [x0, y0, x1, y1] = b.bbox;
       if (x0 >= rx0 - tol && y0 >= ry0 - tol && x1 <= rx1 + tol && y1 <= ry1 + tol) coveredByTable.add(b.i);

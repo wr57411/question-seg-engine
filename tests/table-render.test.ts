@@ -201,6 +201,68 @@ test("appendBlockNodes：html 与 crop 并存时 crop 优先（exporter 既定�
   assert.equal(String(imgs[0]!.src), "/data/out/d/table-crops/p-x-t0.png");
 });
 
+test("appendBlockNodes：整表框内的独立插图块不抑制（fb-20261126T022222-cxkb fix-loop）", () => {
+  // 独立插图 kind=image 只经自身路径渲染、不在整表裁图里；框外 2pt 溢出落入 5pt 容差带 ⇒
+  // 旧判据（不分 kind）会误抑制静默丢图。kind='text' 才可被整表覆盖抑制。
+  const table = {
+    i: 60,
+    kind: "table",
+    tableClass: "image",
+    crop: "table-crops/p050-t0.png",
+    cropSize: [391, 347],
+    bbox: [60.8, 585.7, 290.3, 788.8],
+    text: "",
+  };
+  const img = { i: 30, kind: "image", img: "fig1.png", bbox: [58.8, 583.7, 292.3, 599.6], text: "" };
+  const p = { ...page, blocks: [table, img] };
+  const c = makeNode("div");
+  const doc = "2026《高考必刷题•》新高考版";
+  const nodes = appendBlockNodes(c, p, 760, 12, null, doc, true) as (Stub | null)[];
+  assert.ok(nodes[1], "框内/容差带内独立插图必须渲染（否则静默丢图）");
+  const imgs = findAll(nodes[1]!, "img");
+  assert.equal(imgs.length, 1, "插图块须画出自身 <img>");
+  assert.equal(String(imgs[0]!.src), `/data/out/${encodeURIComponent(doc)}/images/fig1.png`);
+});
+
+test("appendBlockNodes：框内嵌套表块不互相抑制（fb-20261126T022222-cxkb fix-loop）", () => {
+  const outer = {
+    i: 60,
+    kind: "table",
+    tableClass: "image",
+    crop: "table-crops/p050-t0.png",
+    cropSize: [391, 347],
+    bbox: [60.8, 585.7, 290.3, 788.8],
+    text: "",
+  };
+  const inner = tableBlock(61, "<table><tr><td>嵌套格</td></tr></table>", [70, 620, 280, 700]);
+  const txt = { i: 62, kind: "text", bbox: [75, 640, 200, 654], text: "嵌套表内行" };
+  const p = { ...page, blocks: [outer, inner, txt] };
+  const c = makeNode("div");
+  const nodes = appendBlockNodes(c, p, 760, 12, null, "d", true) as (Stub | null)[];
+  assert.ok(nodes[1], "嵌套表块不得被外层整表抑制（两表互相覆盖会整表消失）");
+  assert.equal(findAll(nodes[1]!, "table").length, 1, "嵌套表须走自身网格路径");
+  assert.equal(nodes[2], null, "框内文本行仍须抑制");
+});
+
+test("appendBlockNodes：图片型整表 5pt 容差边界（越框 3pt 抑制 / 8pt 保留）", () => {
+  const table = {
+    i: 60,
+    kind: "table",
+    tableClass: "image",
+    crop: "table-crops/p050-t0.png",
+    cropSize: [391, 347],
+    bbox: [60.8, 585.7, 290.3, 788.8],
+    text: "",
+  };
+  const by3 = { i: 40, kind: "text", bbox: [57.8, 620, 280, 634], text: "左越框 3pt 行" };
+  const by8 = { i: 41, kind: "text", bbox: [52.8, 640, 280, 654], text: "左越框 8pt 行" };
+  const p = { ...page, blocks: [table, by3, by8] };
+  const c = makeNode("div");
+  const nodes = appendBlockNodes(c, p, 760, 12, null, "d", true) as (Stub | null)[];
+  assert.equal(nodes[1], null, "越框 3pt（≤5pt 容差）文本行须抑制");
+  assert.ok(nodes[2], "越框 8pt（>5pt 容差）文本行须保留（只部分重叠不丢内容）");
+});
+
 test("tableNode：字号用页面字号，不因「整表压平文本很长」被 clampByWidth 夹小", () => {
   // 2026-10-29 实测：表格块 text 是整表压平文本（几十上百字），clampByWidth 会当超长单行
   // 把字号夹到 3–7px（表9 只剩 3.4px）。表格的宽度约束由列宽+换行负责。
