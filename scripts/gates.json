@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "note": "门禁注册表：每条门只记一处，AGENTS 与脚本都读这里。tier: T0=结构预防(写错路径不存在) T1=生成中拦截(秒级) T2=快速后置(秒级测试) T3=全量后置(check 末段)。新门先登记再写测试；模板在 templates/display-page.html。",
+  "gates": [
+    {
+      "id": "zero-question-domain",
+      "tier": "T0",
+      "rule": "0 永远不是题号：patterns 正则首位 [1-9] 值域锁死",
+      "enforcedBy": "src/patterns.ts ARABIC_QUESTION",
+      "test": "tests/zero-not-question-number.test.ts",
+      "fast": false
+    },
+    {
+      "id": "decoupling",
+      "tier": "T2",
+      "rule": "展示层不得 import 引擎 src/",
+      "enforcedBy": "tests/decoupling.test.ts",
+      "fast": true,
+      "test": "tests/decoupling.test.ts"
+    },
+    {
+      "id": "renderpaper-singleton",
+      "tier": "T2",
+      "rule": "renderPaper 全仓仅 stages/reconstruct.js 一处定义",
+      "enforcedBy": "tests/paper-render-single-source.test.ts",
+      "fast": true,
+      "test": "tests/paper-render-single-source.test.ts"
+    },
+    {
+      "id": "display-tscheck",
+      "tier": "T2",
+      "rule": "展示层类型纪律：纯逻辑纳管、DOM 不进主 tsconfig、无假 @ts-check",
+      "enforcedBy": "tests/display-tscheck-coverage.test.ts",
+      "fast": true,
+      "test": "tests/display-tscheck-coverage.test.ts"
+    },
+    {
+      "id": "other-menu-entry",
+      "tier": "T1",
+      "rule": "对比页「其他」入口存在且直达 /audit/（模板默认带，删了快速红）",
+      "enforcedBy": "tests/other-menu-entry.test.ts + templates/display-page.html",
+      "fast": true,
+      "test": "tests/other-menu-entry.test.ts"
+    },
+    {
+      "id": "audit-scope",
+      "tier": "T2",
+      "rule": "审计只认网页勾选书目，未指定则跳过（不全扫 data/out）",
+      "enforcedBy": "scripts/audit-scope.ts + tests/audit-scope.test.ts",
+      "fast": true,
+      "test": "tests/audit-scope.test.ts"
+    },
+    {
+      "id": "oxr-paid-only",
+      "tier": "T2",
+      "rule": "OXR 只许正式版，assertPaidChannel 运行时响亮失败",
+      "enforcedBy": "tests/oxr-paid-only.test.ts",
+      "fast": true,
+      "test": "tests/oxr-paid-only.test.ts"
+    },
+    {
+      "id": "dts-drift",
+      "tier": "T2",
+      "rule": "手写 .d.ts 不得与实现导出漂移",
+      "enforcedBy": "tests/dts-drift.test.ts",
+      "fast": true,
+      "test": "tests/dts-drift.test.ts"
+    },
+    {
+      "id": "typecheck",
+      "tier": "T1",
+      "rule": "主+viewer 两份 tsc strict",
+      "enforcedBy": "tsconfig.json + tsconfig.viewer.json（npm run check 链首）",
+      "fast": true,
+      "test": "tsconfig.json"
+    },
+    {
+      "id": "full-suite",
+      "tier": "T3",
+      "rule": "全量测试 + 渲染/题号/锚点/可疑/配对审计 + check-stamp",
+      "enforcedBy": "npm run check（tests/*.test.ts + audit:* + bank:all）",
+      "fast": false
+    }
+  ]
+}

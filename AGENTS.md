@@ -13,19 +13,16 @@ npm run check       # 全部门: typecheck x2 + test + audits + check-stamp；�
 改了 `src/`、`scripts/` 没跑全绿 `check`，Stop hook 以 `exit 2` 拦收尾（凭证 `tmp/.check-stamp`，勿手改）。
 显示层改动另需全量逐页截图审板——「后台数字达标」≠「页面看得见」≠「没被 overflow:hidden 裁」。
 
-## 已机械化的红线（违反即测试红，不靠自觉）
+## 已机械化的红线（唯一注册表：`scripts/gates.json`，`npm run gates:list` 看三档）
 
-| 规则 | 机械门（先看测试头注释再改门） |
-|---|---|
-| 展示层不得 import 引擎 `src/`，只消费快照 JSON | `decoupling` |
-| 纸面重建 `renderPaper` 全仓仅 `stages/reconstruct.js` 一处定义 | `paper-render-single-source` |
-| `0` 永远不是题号（`[1-9]` 开头） | `zero-not-question-number` |
-| OXR 只许 SoMark 正式版，禁免费档静默降级 | `oxr-paid-only`（`assertPaidChannel`） |
-| 手写 `.d.ts` 不得与实现导出集合漂移 | `dts-drift` |
-| 展示层类型纪律（纯逻辑纳管；DOM 不进主 tsconfig、不得假 `@ts-check`） | `display-tscheck-coverage` |
-| 题数/配对报表不漂移 | `check` 内 `audit:*` / `bank:all` 登记表（未登记必红） |
+| 档 | 含义 | 例 |
+|---|---|---|
+| T0 生成前 | 写错路径不存在（结构锁） | 题号值域 `[1-9]` |
+| T1 生成中 | 秒级拦截 | `tsc`、模板默认带「其他」入口（`templates/display-page.html`） |
+| T2 快速后置 | 秒级测试，打完即查（`npm run gates:fast`） | 解耦、`renderPaper` 单一定义、类型纪律、审计选书、OXR、`dts` 漂移 |
+| T3 全量后置 | `npm run check` 末段 | 全量测试 + 各 `audit:*` + `bank:all` 登记表 |
 
-改任何机械门前，先读对应测试文件头与被测实现旁引用；测试名和失败断言就是当前门定义。完整历史背景查 `docs/HANDOFF.md` §5 与 `tasks/lessons.md`。
+新门先登记 `scripts/gates.json` 再写测试（`tests/gates-registry.test.ts` 锁一致性）；改门前先读对应测试头。新展示页请拷贝 `templates/display-page.html`，不要重写骨架。
 
 ## 仍靠判断（没有测试能替你做决定）
 

@@ -57,7 +57,10 @@
     "audit:anchor": "tsx scripts/audit-anchor-reconcile.ts",
     "audit:anchor:report": "tsx scripts/audit-anchor-reconcile.ts --report",
     "audit:anchor:update": "tsx scripts/audit-anchor-reconcile.ts --update-baseline",
-    "feedback:collect": "tsx scripts/feedback-collect.ts"
+    "feedback:collect": "tsx scripts/feedback-collect.ts",
+    "gates:list": "tsx scripts/gates.ts --list",
+    "gates:fast": "tsx scripts/gates.ts --fast",
+    "gates:check": "tsx scripts/gates.ts --check"
   },
   "devDependencies": {
     "@types/adm-zip": "^0.5.8",
