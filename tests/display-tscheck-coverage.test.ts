@@ -24,7 +24,7 @@ const managed = new Set([...mainInc, ...viewerInc]);
 
 function displayFiles(): string[] {
   const out: string[] = [];
-  for (const d of ["viewer", "stages", "final", "topic"]) {
+  for (const d of ["viewer", "stages", "final", "topic", "picked"]) {
     for (const e of readdirSync(join(ROOT, d), { withFileTypes: true })) {
       if (e.isFile() && (e.name.endsWith(".js") || e.name.endsWith(".mjs"))) out.push(`${d}/${e.name}`);
     }

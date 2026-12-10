@@ -929,8 +929,8 @@ const server = createServer(async (req, res) => {
       return;
     } else if (path.endsWith("/")) path += "index.html";
     const file = join(ROOT, path);
-    // 路径安全：只允许 /viewer /stages /final /topic 与 /data/out 前缀，且归一化后必须仍落在 ROOT 内
-    if (!file.startsWith(ROOT) || !/^\/?(viewer|stages|final|topic|audit|data\/out)/.test(path)) {
+    // 路径安全：只允许 /viewer /stages /final /topic /picked /audit 与 /data/out 前缀，且归一化后必须仍落在 ROOT 内
+    if (!file.startsWith(ROOT) || !/^\/?(viewer|stages|final|topic|picked|audit|data\/out)/.test(path)) {
       res.writeHead(403).end("forbidden");
       return;
     }

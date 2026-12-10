@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>组卷预览 · 挑完的题</title>
+  <!-- 纸面样式与成品页同源（stages.css 的 .canvas/.blk/.q-chip），否则「一样」只是口号 -->
+  <link rel="stylesheet" href="../stages/stages.css" />
+  <link rel="stylesheet" href="../final/final.css" />
+  <link rel="stylesheet" href="./picked.css" />
+</head>
+<body>
+  <header class="pk-bar">
+    <div class="pk-left">
+      <strong>组卷预览</strong>
+      <span class="pk-sub">跨册挑题 · 单题原样 · 只读纸面</span>
+    </div>
+    <div class="pk-filters" role="group" aria-label="筛选题目">
+      <label class="pk-fbox">书
+        <select id="f-doc" aria-label="按书筛选"></select>
+      </label>
+      <label class="pk-fbox">专题
+        <select id="f-topic" aria-label="按专题筛选"></select>
+      </label>
+      <label class="pk-fbox">类别
+        <select id="f-cat" aria-label="按类别筛选"></select>
+      </label>
+      <span class="pk-group" role="group" aria-label="分组方式">
+        <button type="button" id="g-topic" aria-pressed="true">按专题</button>
+        <button type="button" id="g-doc" aria-pressed="false">按原册</button>
+      </span>
+      <button type="button" id="pk-refresh">刷新数据</button>
+    </div>
+    <div class="pk-right">
+      <span class="pk-stats" id="pk-stats" aria-live="polite">—</span>
+      <span class="tb-other-wrap">
+        <button id="other-btn" class="btn tb-other-btn" type="button"
+                aria-haspopup="true" aria-expanded="false"
+                title="不常用的功能与设置（审计选书等）">其他 ▾</button>
+        <span id="other-menu" class="tb-other-menu" hidden>
+          <a id="other-audit-link" href="/audit/" target="_blank" rel="noopener">审计选书（指定审计哪几本书）</a>
+          <a id="other-topic-link" href="/topic/" target="_blank" rel="noopener">专题页（文本卡片）↗</a>
+          <a id="other-final-link" href="/final/" target="_blank" rel="noopener">成品页（挑题）↗</a>
+          <span class="tb-other-note">将来新增自定义设置放这里</span>
+        </span>
+      </span>
+    </div>
+  </header>
+
+  <div class="notice" id="notice" hidden></div>
+  <div class="pk-hint" id="pk-hint">
+    长按卡片拖动改组卷顺序；「移出」只退出当前组卷、不改成品页的归类；筛选只藏不删，藏了几道顶栏计数会写明。
+  </div>
+
+  <main id="pk-main" aria-label="组卷题卡">
+    <section id="pk-groups"></section>
+    <section class="pk-pool" id="pk-pool" aria-label="题池（不在组卷里的题）">
+      <h2>题池 <span id="pool-count" class="pk-count"></span></h2>
+      <p class="pk-pool-hint">被筛选藏住或已移出的题在这里，点「加入组卷」回到卡组末尾。</p>
+      <div id="pool-list"></div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script type="module" src="./picked.js"></script>
+  <script type="module" src="../final/feedback.js"></script>
+</body>
+</html>

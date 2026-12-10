@@ -1,0 +1,499 @@
+// 类型权威检查器：`tsconfig.viewer.json`（checkJs:true + DOM lib）。本文件是 DOM 代码，
+// **不要**加 `// @ts-check` —— 主 `tsconfig.json` 的 lib 没有 DOM，一旦本文件被 TS 测试 import
+// 进主程序，`HTMLElement` / `document` 会被判成未知名字（DECISIONS §95）。
+/**
+ * picked/picked.js —— 组卷预览页（跨册挑题 · 单题原样）。
+ *
+ * 设计：docs/specs/2026-12-10-picked-composition-preview-design.md
+ * - 数据：`topics/index.json`（专题导出）+ 按 doc 懒加载 `stages.json`；
+ * - 渲染：每题用唯一 `renderPaper` 画「页对象浅拷贝 + 本題块子集」，
+ *   跨页题左栏起始页片段、右栏续页片段（栏界衔接线）；
+ * - 状态：组卷序/筛选/分组存 localStorage（本机），不写服务端、不影响 teach 归属。
+ *
+ * 解耦红线：只消费快照 JSON + picked-store 纯逻辑 + stages/reconstruct.js，
+ * 不 import 引擎 src/。
+ */
+
+import { CANVAS_W, el, enc, renderPaper } from "../stages/reconstruct.js";
+import {
+  addToOrder,
+  applyFilters,
+  groupPool,
+  orderItems,
+  parseState,
+  poolFromIndex,
+  removeFromOrder,
+  reorder,
+  segmentsOf,
+  serializeState,
+} from "./picked-store.js";
+
+const LS_KEY = "qseg.picked.v1";
+const LONG_PRESS_MS = 380;
+
+/** @typedef {{ index: number, questions: { id: string, blocks: number[], startsHere?: boolean }[], blocks: { i: number, bbox: number[], kind?: string, text?: string, html?: string, img?: string, crop?: string }[], width: number, height: number, columns?: number }} SnapPage */
+/** @typedef {{ pages: SnapPage[] }} Snap */
+
+/** @param {string} id */
+const $ = (id) => document.getElementById(id);
+const els = {
+  groups: /** @type {HTMLElement} */ ($("pk-groups")),
+  poolList: /** @type {HTMLElement} */ ($("pool-list")),
+  poolCount: /** @type {HTMLElement} */ ($("pool-count")),
+  stats: /** @type {HTMLElement} */ ($("pk-stats")),
+  notice: /** @type {HTMLElement} */ ($("notice")),
+  toast: /** @type {HTMLElement} */ ($("toast")),
+  fDoc: /** @type {HTMLSelectElement} */ ($("f-doc")),
+  fTopic: /** @type {HTMLSelectElement} */ ($("f-topic")),
+  fCat: /** @type {HTMLSelectElement} */ ($("f-cat")),
+  gTopic: /** @type {HTMLButtonElement} */ ($("g-topic")),
+  gDoc: /** @type {HTMLButtonElement} */ ($("g-doc")),
+};
+
+/** @type {import("./picked-store.js").Pool | null} */
+let pool = null;
+/** @type {import("./picked-store.js").PickedState} */
+let state = parseState(null);
+try {
+  state = parseState(localStorage.getItem(LS_KEY));
+} catch {
+  state = parseState(null); // localStorage 不可用（隐私模式等）：本次会话内照常工作
+}
+/** @type {Map<string, Snap>} doc → 快照（懒加载，页面存活期内复用） */
+const snaps = new Map();
+/** @type {Map<string, string>} categoryId → 名字（筛选器渲染用） */
+const catNames = new Map();
+let exportNote = "";
+
+function save() {
+  try {
+    localStorage.setItem(LS_KEY, serializeState(state));
+  } catch {
+    // 存不进也照常工作（会话内状态不丢）；不弹错误打断组卷
+  }
+}
+
+/** @param {string} text */
+function showNotice(text) {
+  els.notice.hidden = !text;
+  els.notice.textContent = text;
+}
+let toastTimer = 0;
+/** @param {string} text */
+function showToast(text) {
+  els.toast.hidden = false;
+  els.toast.textContent = text;
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    els.toast.hidden = true;
+  }, 2600);
+}
+
+/** @param {string} doc */
+async function loadSnap(doc) {
+  const hit = snaps.get(doc);
+  if (hit) return hit;
+  const res = await fetch(`/data/out/${enc(doc)}/stages.json`, { cache: "no-store" });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const snap = /** @type {Snap} */ (await res.json());
+  snaps.set(doc, snap);
+  return snap;
+}
+
+/**
+ * 单题渲染：页对象浅拷贝 + 只保留本片段的块（重编号 i），`questions` 只留该题一条。
+ * 这样 renderPaper 的去重/绕排/选项列逻辑在子集页上照常生效，且与成品页同源。
+ * @param {SnapPage} page
+ * @param {number[]} blockIdx 页内下标（快照 questions[].blocks）
+ * @param {string} doc
+ * @param {number} segNo 片段序号（跨页时区分左/右栏）
+ */
+function paperForSegment(page, blockIdx, doc, segNo) {
+  const keep = new Set(blockIdx);
+  const remap = new Map();
+  const blocks = [];
+  for (const b of page.blocks) {
+    if (!keep.has(b.i)) continue;
+    remap.set(b.i, blocks.length);
+    blocks.push({ ...b, i: blocks.length });
+  }
+  const q = page.questions.find((x) => x.blocks.some((bi) => keep.has(bi)));
+  const sub = {
+    ...page,
+    blocks,
+    questions: q
+      ? [
+          {
+            ...q,
+            blocks: q.blocks.filter((bi) => keep.has(bi)).map((bi) => /** @type {number} */ (remap.get(bi))),
+          },
+        ]
+      : [],
+    uncovered: [],
+    discarded: [],
+    ocrFill: [],
+  };
+  const paper = renderPaper(/** @type {any} */ (sub), {
+    doc,
+    paneW: Math.max(200, Math.floor(CANVAS_W / (segNo > 1 ? 1.6 : 1))),
+    diagnostics: false,
+    optionLayout: true,
+    candidateStyle: true,
+    ocrFill: false,
+  });
+  return paper.wrap;
+}
+
+/**
+ * @param {import("./picked-store.js").PoolItem} item
+ * @param {number} ordinal 组卷序号（1 基）
+ */
+function renderCard(item, ordinal) {
+  const card = el("article", "pk-card");
+  card.dataset.questionId = item.questionId;
+
+  const head = el("header", "pk-card-head");
+  head.append(el("span", "pk-ordinal", String(ordinal)));
+  head.append(el("span", "pk-src", `${item.doc} · p${item.page || "?"} · 第${item.number || "?"}题`));
+  for (const t of item.topics) head.append(el("span", "pk-badge", t.name));
+  for (const c of item.categories) head.append(el("span", "pk-badge", c.name));
+  if (item.status === "needs_review") head.append(el("span", "pk-badge badge-review", "待复核"));
+  const actions = el("span", "pk-actions");
+  const rm = el("button", "", "移出");
+  rm.type = "button";
+  rm.title = "仅移出当前组卷；成品页的专题/类别归类不变";
+  rm.addEventListener("click", () => {
+    state.order = removeFromOrder(state.order, item.questionId);
+    if (!state.removed.includes(item.questionId)) state.removed.push(item.questionId);
+    save();
+    showToast(`已移出组卷：${item.doc} 第${item.number}题（题池里可加回）`);
+    render();
+  });
+  const jump = el("button", "", "原页");
+  jump.type = "button";
+  jump.title = "在成品页打开原册定位到这一页核对";
+  jump.addEventListener("click", () => {
+    window.open(`/final/?doc=${enc(item.doc)}&page=${item.page || 1}`, "_blank", "noopener");
+  });
+  const dragHint = el("span", "pk-drag-hint", "长按拖动排序");
+  actions.append(rm, jump);
+  head.append(actions, dragHint);
+  card.append(head);
+
+  const body = el("div", "pk-paper");
+  card.append(body);
+  attachDrag(card, head);
+  // 异步填纸面：快照按 doc 懒加载；失败/定位不到明说 + 文本兜底（不画错题）
+  void (async () => {
+    try {
+      const snap = await loadSnap(item.doc);
+      const segs = segmentsOf(snap, item.questionId);
+      if (!segs.length) {
+        body.append(
+          failBox(`定位失败：${item.doc} 的快照里没有这道题（questionId=${item.questionId}）。快照可能已过期或题目已漂移——请重跑该册后刷新，不要拿邻题顶替。`),
+          el("div", "pk-fallback", item.stem),
+        );
+        return;
+      }
+      if (segs.length === 1) {
+        const seg = segs[0];
+        if (!seg) return;
+        const page = snap.pages[seg.pageIndex];
+        if (!page) {
+          body.append(failBox(`页对象不在快照里（pageIndex=${seg.pageIndex}）：${item.questionId}`), el("div", "pk-fallback", item.stem));
+          return;
+        }
+        body.append(paperForSegment(page, seg.blocks, item.doc, 1));
+        return;
+      }
+      // 跨页：左栏起始页、右栏续页（用户定：左跳右衔接，不画两页纸）
+      const cols = el("div", "pk-cols");
+      segs.forEach((seg, i) => {
+        const col = el("div", "pk-col");
+        const tag = i === 0 ? `左 · 起始页 p${seg.pageIndex + 1}` : `右 · 续页 p${seg.pageIndex + 1}（片段 ${i + 1}/${segs.length}）`;
+        col.append(el("div", "pk-col-tag", tag));
+        const page = snap.pages[seg.pageIndex];
+        if (page) col.append(paperForSegment(page, seg.blocks, item.doc, i + 1));
+        else col.append(el("div", "pk-fallback", "片段页不在快照内"));
+        cols.append(col);
+      });
+      body.append(cols);
+    } catch (e) {
+      body.append(
+        failBox(`快照加载失败（${item.doc}）：${String(e instanceof Error ? e.message : e)}`),
+        el("div", "pk-fallback", item.stem),
+      );
+    }
+  })();
+  return card;
+}
+
+/** @param {string} text */
+function failBox(text) {
+  return el("div", "pk-fail", text);
+}
+
+/**
+ * 长按拖动改组卷序（与组合条同口径：长按 380ms 进入拖动，松手落位，
+ * 拖动期间的那一次 click 不得触发卡上按钮）。落在目标卡之前/之后由指针 Y 判定。
+ * @param {HTMLElement} card
+ * @param {HTMLElement} handle
+ */
+function attachDrag(card, handle) {
+  let timer = 0;
+  let dragging = false;
+  let startY = 0;
+  const suppressClick = (/** @type {Event} */ ev) => {
+    if (dragging) {
+      ev.preventDefault();
+      ev.stopPropagation();
+    }
+  };
+  handle.addEventListener("pointerdown", (ev) => {
+    startY = ev.clientY;
+    timer = window.setTimeout(() => {
+      dragging = true;
+      card.classList.add("dragging");
+      handle.setPointerCapture(ev.pointerId);
+    }, LONG_PRESS_MS);
+  });
+  handle.addEventListener("pointermove", (ev) => {
+    if (!dragging) {
+      if (Math.abs(ev.clientY - startY) > 10) window.clearTimeout(timer); // 滑动不算长按
+      return;
+    }
+    const cards = [...els.groups.querySelectorAll(".pk-card")];
+    for (const c of cards) {
+      const r = /** @type {HTMLElement} */ (c).getBoundingClientRect();
+      /** @type {HTMLElement} */ (c).style.outline = ev.clientY > r.top && ev.clientY < r.bottom ? "2px dashed #b3541e" : "";
+    }
+  });
+  handle.addEventListener("pointerup", (ev) => {
+    window.clearTimeout(timer);
+    if (!dragging) return;
+    dragging = false;
+    card.classList.remove("dragging");
+    const cards = [...els.groups.querySelectorAll(".pk-card")];
+    let toIndex = state.order.length;
+    for (let i = 0; i < cards.length; i++) {
+      const c = /** @type {HTMLElement} */ (cards[i]);
+      const r = c.getBoundingClientRect();
+      c.style.outline = "";
+      if (ev.clientY < r.top + r.height / 2) {
+        toIndex = i;
+        break;
+      }
+    }
+    const id = card.dataset.questionId || "";
+    if (id) {
+      state.order = reorder(state.order, id, toIndex);
+      save();
+      render();
+    }
+    // 本次抬手附带的那一次 click 不触发按钮（capture 拦一次后摘除）
+    handle.addEventListener("click", suppressClick, { once: true, capture: true });
+  });
+  handle.addEventListener("pointercancel", () => {
+    window.clearTimeout(timer);
+    dragging = false;
+    card.classList.remove("dragging");
+  });
+}
+
+/** @param {HTMLSelectElement} sel @param {{value: string, label: string}[]} opts @param {string} cur */
+function fillSelect(sel, opts, cur) {
+  sel.replaceChildren();
+  for (const o of opts) {
+    const opt = el("option", "", o.label);
+    opt.value = o.value;
+    sel.append(opt);
+  }
+  sel.value = cur || "";
+}
+
+function render() {
+  if (!pool) return;
+  const filters = state.filters;
+  const visiblePool = applyFilters(pool.items, filters);
+  // 组卷成员 = 题池里存在且未被移出的题；初始 order 为空时全员进组卷（按池序）
+  const removedSet = new Set(state.removed);
+  const memberIds = pool.items.map((x) => x.questionId).filter((id) => !removedSet.has(id));
+  const effectiveOrder = state.order.filter((id) => memberIds.includes(id));
+  for (const id of memberIds) if (!effectiveOrder.includes(id)) effectiveOrder.push(id);
+  state.order = effectiveOrder;
+
+  const members = pool.items.filter((x) => !removedSet.has(x.questionId));
+  const visible = applyFilters(members, filters);
+  const orderedVisible = orderItems(visible, effectiveOrder);
+  const grouped = groupPool(visible, effectiveOrder, state.groupBy);
+
+  // 序号：按组卷序在全体成员里重编（隐藏的成员也占号，切换筛选不乱号）
+  /** @type {Map<string, number>} */
+  const ordinal = new Map(orderItems(members, effectiveOrder).map((x, i) => [x.questionId, i + 1]));
+
+  els.groups.replaceChildren();
+  if (!members.length) {
+    els.groups.append(el("p", "pk-empty", "题池是空的：先去成品页挑题归类，再运行 npm run topic:export。"));
+  } else if (!orderedVisible.length) {
+    els.groups.append(el("p", "pk-empty", "当前筛选下没有题。换书/专题/类别或清空筛选看看。"));
+  }
+  for (const g of grouped) {
+    const title = el("h2", "pk-group-title");
+    title.textContent = `${g.label} `;
+    title.append(el("span", "pk-count", `${g.items.length} 道`));
+    els.groups.append(title);
+    // 一题多专题在专题视图里出现多次：ordinal 只标第一次出现（避免同号两张）
+    const seen = new Set();
+    for (const item of g.items) {
+      const dup = seen.has(item.questionId);
+      seen.add(item.questionId);
+      const card = renderCard(item, ordinal.get(item.questionId) ?? 0);
+      if (dup) {
+        const badge = el("span", "pk-badge", "同题 · 另一专题");
+        card.querySelector(".pk-card-head")?.append(badge);
+      }
+      els.groups.append(card);
+    }
+  }
+
+  // 题池：被移出或被筛选藏住的成员（不静默丢，逐条列出可加回）
+  const inPool = pool.items.filter((x) => removedSet.has(x.questionId) || !visiblePool.includes(x));
+  els.poolCount.textContent = inPool.length ? `（${inPool.length} 道）` : "";
+  els.poolList.replaceChildren();
+  for (const item of inPool) {
+    const row = el("div", "pk-pool-item");
+    row.append(el("span", "pk-src", `${item.doc} · p${item.page || "?"} · 第${item.number || "?"}题`));
+    if (item.status === "needs_review") row.append(el("span", "pk-badge badge-review", "待复核"));
+    const stem = el("span", "", item.stem.split("\n")[0]?.slice(0, 60) || "");
+    row.append(stem);
+    const add = el("button", "", "加入组卷");
+    add.type = "button";
+    add.addEventListener("click", () => {
+      state.order = addToOrder(state.order, item.questionId);
+      state.removed = state.removed.filter((x) => x !== item.questionId);
+      save();
+      render();
+    });
+    row.append(add);
+    els.poolList.append(row);
+  }
+
+  const hidden = members.length - visible.length;
+  els.stats.textContent =
+    `组卷 ${members.length} 道 · 可见 ${visible.length}` +
+    (hidden ? ` · 隐藏 ${hidden}` : "") +
+    (state.removed.length ? ` · 已移出 ${state.removed.length}` : "") +
+    (exportNote ? ` · ${exportNote}` : "");
+  els.gTopic.setAttribute("aria-pressed", String(state.groupBy === "topic"));
+  els.gDoc.setAttribute("aria-pressed", String(state.groupBy === "doc"));
+}
+
+/** 数据装载：index + 导出状态；筛选器一次填好。 */
+async function load() {
+  const stamp = Date.now();
+  const [idxRes, stRes] = await Promise.all([
+    fetch(`/data/out/topics/index.json?t=${stamp}`, { cache: "no-store" }),
+    fetch(`/data/out/topics/export-status.json?t=${stamp}`, { cache: "no-store" }).catch(() => null),
+  ]);
+  if (!idxRes.ok) {
+    showNotice(`专题数据打不开（HTTP ${idxRes.status}）：请先运行 npm run topic:export 生成 topics/index.json。`);
+    els.groups.replaceChildren(el("p", "pk-empty", "没有可组卷的题目。"));
+    return;
+  }
+  const raw = await idxRes.json();
+  pool = poolFromIndex(raw);
+  catNames.clear();
+  for (const item of pool.items) for (const c of item.categories) catNames.set(c.id, c.name);
+  exportNote = "";
+  if (stRes && stRes.ok) {
+    const st = await stRes.json().catch(() => null);
+    if (st && st.ok === false) exportNote = `上次导出失败 ${st.at || ""}，显示的是旧数据`;
+    else if (st && st.indexGeneratedAt && raw.generatedAt && st.indexGeneratedAt !== raw.generatedAt)
+      exportNote = "索引与导出状态不一致，请重跑 topic:export";
+  } else {
+    exportNote = "无导出状态确认";
+  }
+  showNotice(exportNote ? `数据提示：${exportNote}` : "");
+  if (!pool.items.length) {
+    showNotice("题池是空的：先去成品页挑题归类，再运行 npm run topic:export。");
+  }
+
+  // 入口透传：从成品页「其他」带 ?doc= 过来时默认按该书筛
+  const askedDoc = new URLSearchParams(location.search).get("doc") || "";
+  if (askedDoc && pool.docs.includes(askedDoc) && !els.fDoc.value) state.filters.doc = askedDoc;
+
+  fillSelect(
+    els.fDoc,
+    [{ value: "", label: "全部书" }, ...pool.docs.map((d) => ({ value: d, label: d }))],
+    state.filters.doc,
+  );
+  fillSelect(
+    els.fTopic,
+    [{ value: "", label: "全部专题" }, ...pool.topics.map((t) => ({ value: t.id, label: t.name }))],
+    state.filters.topicId,
+  );
+  fillSelect(
+    els.fCat,
+    [{ value: "", label: "全部类别" }, ...[...catNames.entries()].map(([id, name]) => ({ value: id, label: name }))],
+    state.filters.categoryId,
+  );
+  render();
+}
+
+els.fDoc.addEventListener("change", () => {
+  state.filters.doc = els.fDoc.value;
+  save();
+  render();
+});
+els.fTopic.addEventListener("change", () => {
+  state.filters.topicId = els.fTopic.value;
+  save();
+  render();
+});
+els.fCat.addEventListener("change", () => {
+  state.filters.categoryId = els.fCat.value;
+  save();
+  render();
+});
+els.gTopic.addEventListener("click", () => {
+  state.groupBy = "topic";
+  save();
+  render();
+});
+els.gDoc.addEventListener("click", () => {
+  state.groupBy = "doc";
+  save();
+  render();
+});
+const refreshBtn = /** @type {HTMLButtonElement | null} */ ($("pk-refresh"));
+refreshBtn?.addEventListener("click", () => {
+  snaps.clear();
+  void load();
+});
+
+/** 「其他」菜单：与 stages 页 initOtherMenu 同口径（点按钮/菜单外/Escape 关闭）。 */
+function initOtherMenu() {
+  const btn = /** @type {HTMLButtonElement | null} */ ($("other-btn"));
+  const menu = $("other-menu");
+  if (!btn || !menu) return;
+  const close = () => {
+    menu.hidden = true;
+    btn.setAttribute("aria-expanded", "false");
+  };
+  btn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const open = menu.hidden;
+    menu.hidden = !open;
+    btn.setAttribute("aria-expanded", String(open));
+  });
+  document.addEventListener("click", (ev) => {
+    if (!menu.hidden && !menu.contains(/** @type {Node} */ (ev.target))) close();
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") close();
+  });
+  menu.addEventListener("click", () => close());
+}
+initOtherMenu();
+
+void load();
