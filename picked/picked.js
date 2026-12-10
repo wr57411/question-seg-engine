@@ -141,7 +141,41 @@ function paperForSegment(page, blockIdx, doc, segNo) {
     candidateStyle: true,
     ocrFill: false,
   });
-  return paper.wrap;
+  // 裁掉整页空白：按本片段块的 bbox 并集收紧画布高度（仍用 renderPaper 的坐标系，
+  // 只是把画布裁到内容区；块定位的百分比不变）。否则一题一张「整页」卡，卷面全是空页。
+  const wrap = paper.wrap;
+  const canvas = /** @type {HTMLElement} */ (wrap.querySelector(".canvas"));
+  if (canvas && blocks.length) {
+    let y0 = Number.POSITIVE_INFINITY;
+    let y1 = 0;
+    for (const b of blocks) {
+      const bb = /** @type {number[]} */ (b.bbox);
+      if (Array.isArray(bb) && bb.length >= 4) {
+        y0 = Math.min(y0, /** @type {number} */ (bb[1]));
+        y1 = Math.max(y1, /** @type {number} */ (bb[3]));
+      }
+    }
+    if (Number.isFinite(y0) && y1 > y0) {
+      const pad = 6;
+      const top = Math.max(0, y0 - pad);
+      const h = Math.min(page.height, y1 + pad) - top;
+      if (h > 0 && h < page.height) {
+        // 块是按整页百分比定位的：把画布逻辑高度改为裁剪窗口高度并上移内容
+        canvas.style.aspectRatio = `${page.width} / ${h}`;
+        for (const node of /** @type {NodeListOf<HTMLElement>} */ (canvas.querySelectorAll(".blk, .q-chip-wrap, [style*='top:']"))) {
+          const t = parseFloat(node.style.top || "");
+          if (Number.isFinite(t)) node.style.top = `calc(${t}% * ${page.height} / ${h} - ${(top / h) * 100}%)`;
+        }
+        // 题号牌不在 canvas 内（挂在 wrap 留白里），top 需同步平移
+        for (const node of /** @type {NodeListOf<HTMLElement>} */ (wrap.querySelectorAll("[style*='top:']"))) {
+          if (canvas.contains(node)) continue;
+          const t = parseFloat(node.style.top || "");
+          if (Number.isFinite(t)) node.style.top = `calc(${t}% * ${page.height} / ${h} - ${(top / h) * 100}%)`;
+        }
+      }
+    }
+  }
+  return wrap;
 }
 
 /**
