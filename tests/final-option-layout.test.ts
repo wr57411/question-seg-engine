@@ -14,13 +14,17 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const finalSrc = readFileSync(join(root, "final/final.js"), "utf8");
 
 test("成品页纸面模式 renderPaper 传 optionLayout:true 且共享同一判定入口", () => {
-  const call = finalSrc.match(/return renderPaper\(p, \{([\s\S]*?)\n  \}\);/);
+  const call = finalSrc.match(/renderPaper\(p, \{([\s\S]*?)\n  \}\);/);
   assert.ok(call, "final/final.js 找不到 renderPaper 调用");
   const opts = call[1]!;
   assert.match(opts, /optionLayout:\s*true/, "成品页必须启用选项组列还原");
   assert.match(opts, /§128/, "须注明决策依据 DECISIONS §128");
   // 搬位后命中覆盖：pointerup 须把显示 bbox 传给 pickQuestionAt
   assert.match(finalSrc, /pickQuestionAt\(slot\.p, xPt, yPt, 6, optionDisplayBboxes\(slot\.p\)\)/);
+  // 块边框（fb-20261126T022118-4c03）：纸面模式须对真实 .canvas 落 frames class，
+  // 且守卫必须是 classList.contains("canvas") —— 文本流 wrap 没有 canvas 语义，不得借这条路误伤。
+  assert.match(finalSrc, /rendered\.canvas\.classList\.contains\("canvas"\)/);
+  assert.match(finalSrc, /applyFramesToCanvases\(\[rendered\.canvas\], state\.frames\)/);
 });
 
 const PAGE = {
