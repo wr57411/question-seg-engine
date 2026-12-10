@@ -119,7 +119,7 @@ function groupsFromMiddle(blocks, middle, pageIndex) {
   const groups = /** @type {OCMiddlePage} */ (middle).groups;
   if (!Array.isArray(groups)) return null;
   const recognized = groups.some(
-    (e) => !!e && typeof e === "object" && MIDDLE_DECISIONS.has(/** @type {OCMiddleGroup} */ (e).decision),
+    (e) => !!e && typeof e === "object" && MIDDLE_DECISIONS.has(/** @type {OCMiddleGroup} */ (e).decision ?? ""),
   );
   if (groups.length > 0 && !recognized) return null;
   /** @type {OCGroup[]} */

@@ -21,3 +21,11 @@ inbox/
 .hotl/
 # 截图/临时审板产物（本地产物，不入库）
 tmp/
+
+# 本地 Agent 工具生成物（不入库，禁止把生成知识库当项目文档）
+.qoder/
+.mimosa/
+.serena/
+.hotl/
+graphify-out/
+.worktrees/

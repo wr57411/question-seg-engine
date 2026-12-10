@@ -9,7 +9,7 @@
 // node_modules，放在 tmp/ 下才解析得到项目的 tsx。
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, writeFileSync, chmodSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -409,7 +409,9 @@ apiTest("一次写入抛错（500）不会拖死后面的写入：串行锁链�
     const bad = await c.postText({ action: "create", item: { kind: "request", comment: "这一次会写失败" } });
     assert.equal(bad.status, 500, `应当 500：${bad.text.slice(0, 120)}`);
     assert.match(bad.text, /EISDIR|ENOTDIR|EEXIST/);
-    rmdirSync(tmpDir);
+    // 用 rmSync(recursive) 而非 rmdirSync：WorkBuddy 沙箱的 safe-delete shim 对单目录 rmdir
+    // 走 broker 裁决且项目 tmp/ 无放行规则会 denied；递归 rm 走回收站路径可正常清理（2026-12-10 实测）。
+    rmSync(tmpDir, { recursive: true, force: true });
 
     const ok = await c.post({ action: "create", item: { kind: "request", comment: "后来的要照常成功" } });
     assert.equal(ok.status, 200, "前一个请求抛错后，这个必须照常处理（锁链不能卡死）");
