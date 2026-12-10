@@ -13,6 +13,7 @@ import {
   type StageBlock,
 } from "../scripts/export-stages.js";
 import { MIDLINE_BAND_PT, MIDLINE_INK_EMPTY } from "../scripts/option-middle.js";
+import { collectOptionMiddleGroups as collectProfileOptionMiddleGroups } from "../profiles/oxr-nomineru-v1/scripts/export-stages.js";
 
 function block(text: string, bbox: [number, number, number, number]): StageBlock {
   return { i: 0, kind: "text", bbox, text };
@@ -49,6 +50,25 @@ test("collectOptionMiddleGroups：A/B/C/D 几何分组 + ratio + 注入 rate →
   assert.ok(Math.abs(got.groups[0]!.ratio - 2.7) < 0.01);
   assert.ok(Math.abs(got.groups[1]!.ratio - 2.09) < 0.01);
   assert.ok(Math.abs(got.groups[2]!.ratio - 7.17) < 0.01);
+  assert.equal(got.groups[0]!.midX, 139.9);
+});
+
+test("profile 导出器与主流导出器中线判据一致（OXR 目标卷路径）", () => {
+  const page = makePage([
+    ...group(100, 16.46, 51, 228.8, 8),
+    ...group(200, 21.53, 49, 229, 8),
+    ...group(300, 6.28, 48, 228, 6),
+  ]);
+  const rates = [0, 0.10235, 0];
+  const got = collectProfileOptionMiddleGroups(page, () => rates.shift() ?? 0);
+  assert.deepEqual(
+    got.groups.map((g) => [g.groupStart, g.decision]),
+    [
+      [0, "cols2"],
+      [4, "keep"],
+      [8, "cols4"],
+    ],
+  );
   assert.equal(got.groups[0]!.midX, 139.9);
 });
 
