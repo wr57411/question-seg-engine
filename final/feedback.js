@@ -35,6 +35,8 @@
  * view-server 的静态白名单含 `/data/out` 前缀（view-server.ts 静态读段），故拼
  * `/data/out/feedback/<item.shot>`，已在验收时 curl 实测（见 tmp/feedback-frontend/report.md）。
  */
+import { applyResize, clampPanelRect, parsePanelRect, passedSlop, serializePanelRect } from "../stages/floating-panel.js";
+
 const API = "/api/feedback";
 const SHOT_INLINE_MAX = 6 * 1024 * 1024; // 超过就重编码（服务端解码上限 8MB）
 const SHRINK_MAX_SIDE = 2000; // 重编码的最长边（px）
@@ -305,6 +307,23 @@ body.pick-mode .fbk-fab { bottom: calc(112px + env(safe-area-inset-bottom)); }
 }
 .fbk-panel.is-dragging .fbk-head { cursor: grabbing; }
 .fbk-panel.is-dragging { user-select: none; -webkit-user-select: none; }
+/* 边框缩放把手（2026-12-10）：命中条贴面板四边/四角，touch-action:none 防拖时滚动；
+   视觉只在 hover / 调整中显形（is-resizing 时整圈描边），触屏靠 14px 命中条 + 角标 */
+.fbk-panel.is-resizing { user-select: none; -webkit-user-select: none; }
+.fbk-rz {
+  position: absolute; z-index: 3; touch-action: none; box-sizing: border-box;
+  background: transparent; border: 0; padding: 0;
+}
+.fbk-rz-e { right: -7px; top: 18px; bottom: 18px; width: 14px; cursor: ew-resize; }
+.fbk-rz-w { left: -7px; top: 18px; bottom: 18px; width: 14px; cursor: ew-resize; }
+.fbk-rz-s { bottom: -7px; left: 18px; right: 18px; height: 14px; cursor: ns-resize; }
+.fbk-rz-n { top: -7px; left: 18px; right: 18px; height: 14px; cursor: ns-resize; }
+.fbk-rz-se { right: -7px; bottom: -7px; width: 20px; height: 20px; cursor: nwse-resize; }
+.fbk-rz-sw { left: -7px; bottom: -7px; width: 20px; height: 20px; cursor: nesw-resize; }
+.fbk-rz-ne { right: -7px; top: -7px; width: 20px; height: 20px; cursor: nesw-resize; }
+.fbk-rz-nw { left: -7px; top: -7px; width: 20px; height: 20px; cursor: nwse-resize; }
+.fbk-panel:hover .fbk-rz, .fbk-panel.is-resizing .fbk-rz { background: color-mix(in srgb, var(--azurite) 14%, transparent); }
+.fbk-panel.is-resizing { outline: 2px solid color-mix(in srgb, var(--azurite) 45%, transparent); outline-offset: -2px; }
 .fbk-grip { flex: none; color: var(--ink-soft); font-size: 13px; line-height: 1; }
 .fbk-head strong { font-size: 14px; color: var(--ink); }
 .fbk-sub { flex: 1 1 auto; min-width: 0; color: var(--ink-soft); font-size: 11.5px; }
@@ -882,6 +901,15 @@ formPage.append(rowKind, rowDoc, rowLoc, zone, fileInput, preview, commentArea, 
 listPage.append(listHead, filters, listEl);
 bodyEl.append(tabs, formPage, listPage);
 panel.append(head, bodyEl);
+/* 边框缩放把手：8 个方向的命中条统一挂到面板上（锚点转换与数学见文件末尾拖动区） */
+const rzHandles = /** @type {HTMLElement[]} */ ([]);
+for (const edge of ["e", "w", "n", "s", "se", "sw", "ne", "nw"]) {
+  const hd = h("div", `fbk-rz fbk-rz-${edge}`);
+  hd.dataset.edge = edge;
+  hd.setAttribute("aria-hidden", "true");
+  panel.append(hd);
+  rzHandles.push(hd);
+}
 
 /** @param {string} text @param {boolean} [isErr] */
 function setMsg(text, isErr) {
@@ -1472,63 +1500,82 @@ async function submitCreate() {
   }
 }
 
-/* ── 面板拖动（2026-12-07 用户需求：反馈框别挡住要看的页面）──
-   按住标题栏拖（Pointer Events：鼠标 / 触摸 / 触控笔同一套）；整块面板始终留在视口内；
-   位置记在 localStorage；「归位」清掉记录回默认停靠位。 */
+/* ── 面板拖动与边框缩放（2026-12-07 拖动；2026-12-10 加缩放）──
+   按住标题栏拖（Pointer Events：鼠标 / 触摸 / 触控笔同一套）；边框/四角把手缩放；
+   整块面板始终留在视口内；位置与尺寸记在 localStorage；「归位」清掉记录回默认停靠位。
+   几何数学在 stages/floating-panel.js（纯函数，两面板共用），本区只绑 DOM。 */
 
 const POS_KEY = "fbk.panelPos";
 /** 面板与视口边缘的最小间距。 */
 const POS_MARGIN = 8;
-/** 自定义位置（视口坐标，面板左上角 px）；null = 默认停靠位（样式表里的 right/bottom）。 */
+/** 自定义 rect（视口坐标，面板左上角 + 可选尺寸 px）；null = 默认停靠位（样式表里的 right/bottom）。
+ *  老存档只有 {x,y}：读入后 w/h 为 undefined ⇒ 尺寸仍走样式表（clampPos 用真实 offset 尺寸）。 */
 let panelPos = readPos();
+/** 缩放下限（px）：再小标题栏按钮/页签就放不下；上限走视口（clamp 时动态算）。 */
+const FBK_MIN = { minW: 300, minH: 220 };
 
-/** @returns {{ x: number, y: number } | null} */
+/** @returns {import("../stages/floating-panel.js").PanelRect | null} */
 function readPos() {
-  try {
-    const j = JSON.parse(lsGet(POS_KEY) ?? "null");
-    if (j && Number.isFinite(j.x) && Number.isFinite(j.y)) return { x: j.x, y: j.y };
-  } catch {
-    // 存的不是合法 JSON：当没存过
-  }
-  return null;
+  return parsePanelRect(lsGet(POS_KEY));
 }
 
-/** 把位置夹回视口内：整块面板都留在屏幕里。面板宽 ≤ 100vw−24px、高 ≤ 72vh，恒小于视口，所以总夹得回来。
+/** 视口尺寸（不用 innerWidth：含经典滚动条，面板会钻到滚动条下）。 */
+function viewportSize() {
+  return {
+    w: document.documentElement.clientWidth || window.innerWidth,
+    h: document.documentElement.clientHeight || window.innerHeight,
+  };
+}
+
+/** 把位置夹回视口内：整块面板都留在屏幕里。无自定义尺寸时用真实 offset 尺寸喂纯函数
+ * （默认宽 ≤100vw−24px、高 ≤72vh 恒小于视口）；有自定义尺寸时纯函数还会先把尺寸夹回视口可用区。
  * @param {number} x @param {number} y @returns {{ x: number, y: number }} */
 function clampPos(x, y) {
-  // 用 clientWidth/Height（不含滚动条）：innerWidth 含经典滚动条，面板拖到最右会有几像素钻到滚动条下面
-  const vw = document.documentElement.clientWidth || window.innerWidth;
-  const vh = document.documentElement.clientHeight || window.innerHeight;
-  const maxX = Math.max(POS_MARGIN, vw - panel.offsetWidth - POS_MARGIN);
-  const maxY = Math.max(POS_MARGIN, vh - panel.offsetHeight - POS_MARGIN);
-  return { x: Math.min(Math.max(POS_MARGIN, x), maxX), y: Math.min(Math.max(POS_MARGIN, y), maxY) };
+  const rect = clampPanelRect(
+    { x, y, w: panelPos?.w ?? panel.offsetWidth, h: panelPos?.h ?? panel.offsetHeight },
+    viewportSize(), FBK_MIN, POS_MARGIN,
+  );
+  return { x: rect.x, y: rect.y };
 }
 
-/** 只写内联坐标、不量尺寸：面板还 hidden 时 offsetWidth=0 量不了，但存下来的坐标是上次夹好的，可直接用。
- * @param {{ x: number, y: number }} p */
+/** 只写内联坐标/尺寸、不量尺寸：面板还 hidden 时 offsetWidth=0 量不了，但存下来的坐标是上次夹好的，可直接用。
+ *  未定尺寸（老存档只有坐标）不写 width/height：交给样式表（width:min(...) / max-height）。
+ * @param {import("../stages/floating-panel.js").PanelRect} p */
 function setInlinePos(p) {
   panel.style.left = `${p.x}px`;
   panel.style.top = `${p.y}px`;
   panel.style.right = "auto";
   panel.style.bottom = "auto";
+  panel.style.width = p.w === undefined ? "" : `${p.w}px`;
+  panel.style.height = p.h === undefined ? "" : `${p.h}px`;
+  panel.style.maxHeight = p.h === undefined ? "" : "none";
 }
 
 /** 应用当前位置（**只在面板可见时调用**，否则量不到尺寸）：null = 清掉内联定位回默认停靠位。 */
 function applyPos() {
   if (!panelPos) {
     panel.style.left = panel.style.top = panel.style.right = panel.style.bottom = "";
+    panel.style.width = panel.style.height = panel.style.maxHeight = "";
     resetBtn.hidden = true;
     return;
   }
-  panelPos = clampPos(panelPos.x, panelPos.y);
+  const clamped = clampPanelRect(
+    { ...panelPos, w: panelPos.w ?? panel.offsetWidth, h: panelPos.h ?? panel.offsetHeight },
+    viewportSize(), FBK_MIN, POS_MARGIN,
+  );
+  // 自定义尺寸被视口夹小时写回 panelPos（否则下次打开又按旧大号→小视口反复夹，坐标还会漂）
+  panelPos = {
+    x: clamped.x, y: clamped.y,
+    ...(panelPos.w === undefined ? {} : { w: clamped.w }),
+    ...(panelPos.h === undefined ? {} : { h: clamped.h }),
+  };
   setInlinePos(panelPos);
   resetBtn.hidden = false;
 }
 
-/** 本次按下的拖动状态；位移超过 DRAG_SLOP 才算拖（手指微动不该把一次普通点按当成拖）。
+/** 本次按下的拖动状态；位移超过 slop 才算拖（手指微动不该把一次普通点按当成拖）。
  * @type {{ id: number, startX: number, startY: number, origX: number, origY: number, moved: boolean } | null} */
 let drag = null;
-const DRAG_SLOP = 4;
 
 head.addEventListener("pointerdown", (e) => {
   // 只认主指针、只认主键（第二根手指搭上来不抢走拖动）；标题栏里的按钮（归位 / 收起）照常点，不当成拖动
@@ -1548,11 +1595,16 @@ head.addEventListener("pointermove", (e) => {
   const dx = e.clientX - drag.startX;
   const dy = e.clientY - drag.startY;
   if (!drag.moved) {
-    if (Math.hypot(dx, dy) < DRAG_SLOP) return;
+    if (!passedSlop(dx, dy)) return;
     drag.moved = true;
     panel.classList.add("is-dragging");
+    // 第一次真拖到：把当前真实 rect 钉成自定义 rect（锚点从 right/bottom 转 left/top，尺寸显式写出）
+    const r = panel.getBoundingClientRect();
+    if (!panelPos) panelPos = { x: r.left, y: r.top, w: r.width, h: r.height };
+    else panelPos = { x: r.left, y: r.top, w: panelPos.w ?? r.width, h: panelPos.h ?? r.height };
   }
-  panelPos = clampPos(drag.origX + dx, drag.origY + dy);
+  const base = panelPos ?? { x: drag.origX, y: drag.origY };
+  panelPos = { ...base, ...clampPos(drag.origX + dx, drag.origY + dy) };
   applyPos();
 });
 
@@ -1562,12 +1614,51 @@ function endDrag(e) {
   const moved = drag.moved;
   drag = null;
   panel.classList.remove("is-dragging");
-  if (moved) lsSet(POS_KEY, JSON.stringify(panelPos)); // 面板停在哪就记哪（含被系统打断的 pointercancel）
+  if (moved && panelPos) lsSet(POS_KEY, serializePanelRect(panelPos)); // 面板停在哪就记哪（含被系统打断的 pointercancel）
 }
 head.addEventListener("pointerup", endDrag);
 head.addEventListener("pointercancel", endDrag);
 // 捕获丢了（拖到一半面板被隐藏 / 元素被移走）也要收尾，否则 is-dragging 残留 ⇒ 整个面板选不了文字
 head.addEventListener("lostpointercapture", endDrag);
+
+/* ── 边框缩放 ── */
+/** @type {{ id: number, edge: import("../stages/floating-panel.js").ResizeEdge, startX: number, startY: number, orig: import("../stages/floating-panel.js").PanelRect, moved: boolean } | null} */
+let resizing = null;
+
+for (const hd of rzHandles) {
+  hd.addEventListener("pointerdown", (e) => {
+    if (!e.isPrimary) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    const edge = /** @type {import("../stages/floating-panel.js").ResizeEdge} */ (hd.dataset.edge ?? "se");
+    // panelPos 为空（默认停靠）时先按当前真实 rect 钉住，缩放的锚边才有确定起点
+    const r = panel.getBoundingClientRect();
+    const orig = { x: r.left, y: r.top, w: r.width, h: r.height };
+    resizing = { id: e.pointerId, edge, startX: e.clientX, startY: e.clientY, orig, moved: false };
+    try { hd.setPointerCapture(e.pointerId); } catch { /* 同上：退回不捕获 */ }
+  });
+  hd.addEventListener("pointermove", (e) => {
+    if (!resizing || e.pointerId !== resizing.id) return;
+    const dx = e.clientX - resizing.startX;
+    const dy = e.clientY - resizing.startY;
+    if (!resizing.moved) {
+      if (!passedSlop(dx, dy)) return;
+      resizing.moved = true;
+      panel.classList.add("is-resizing");
+    }
+    panelPos = applyResize(resizing.orig, resizing.edge, dx, dy, viewportSize(), FBK_MIN, POS_MARGIN);
+    applyPos();
+  });
+  const endResize = (/** @type {PointerEvent} */ e) => {
+    if (!resizing || e.pointerId !== resizing.id) return;
+    const moved = resizing.moved;
+    resizing = null;
+    panel.classList.remove("is-resizing");
+    if (moved && panelPos) lsSet(POS_KEY, serializePanelRect(panelPos));
+  };
+  hd.addEventListener("pointerup", endResize);
+  hd.addEventListener("pointercancel", endResize);
+  hd.addEventListener("lostpointercapture", endResize);
+}
 
 resetBtn.addEventListener("click", () => {
   panelPos = null;
@@ -1576,12 +1667,13 @@ resetBtn.addEventListener("click", () => {
 });
 
 // 面板高度随列表 / 展开态变化、窗口旋转或缩放：重新夹一次，别让底部掉出屏幕
+// （自定义了高度的用户尺寸不跟内容走 ⇒ 只在无自定义尺寸时靠内容高度变化触发；有尺寸时夹取幂等无害）
 if (typeof ResizeObserver !== "undefined") {
   new ResizeObserver(() => {
     if (!panel.hidden && panelPos) applyPos();
   }).observe(panel);
 }
-/** 面板可见且被拖过时，重新夹回视口内。 */
+/** 面板可见且被拖过时，重新夹回视口内（尺寸一起夹：大号面板在小视口上先缩尺寸）。 */
 function reclamp() {
   if (!panel.hidden && panelPos) applyPos();
 }

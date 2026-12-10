@@ -19,6 +19,7 @@
     "tests",
     "scripts",
     "stages/tag-layout.js",
+    "stages/floating-panel.js",
     "final/tag-store.js",
     "final/pick-hit.js",
     "final/teach-store.js",

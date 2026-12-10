@@ -14,6 +14,8 @@
  * 跳页：复用对比页自己的 `#page-jump`（它的 change 已绑 goPage，保滚动位置），
  * 不自己改 state、不自己渲染 —— 单一实现，避免两套逻辑漂移。
  */
+import { applyResize, clampPanelRect, parsePanelRect, passedSlop, serializePanelRect } from "./floating-panel.js";
+
 const REVIEW_API = "/api/ratio-review";
 const TYPES_KEY = "qseg.review.wrongTypes";
 const DEFAULT_TYPES = ["列数判断错", "选项叠字/重叠", "公式/Latex 错", "漏读/多读"];
@@ -68,6 +70,18 @@ const STYLE = `
 .rv-done{font-size:12px;color:var(--azurite);margin-top:6px}
 .rv-msg{font-size:12px;color:var(--cinnabar);margin-left:8px}
 .rv-warn{padding:12px;font-size:13px;color:var(--ink-soft)}
+/* 拖动/缩放（2026-12-10）：标题行与浮标是把手；缩放命中条为 body 级固定定位层（不进面板滚动区） */
+.rv-fab{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+.rv-head{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+.rv-panel.is-dragging{user-select:none;-webkit-user-select:none}
+.rv-panel.is-dragging .rv-head{cursor:grabbing}
+.rv-panel.is-resizing{user-select:none;-webkit-user-select:none;outline:2px solid color-mix(in srgb,var(--azurite) 45%,transparent);outline-offset:-2px}
+.rv-rz{position:fixed;z-index:57;touch-action:none;background:transparent}
+.rv-rz:hover{background:color-mix(in srgb,var(--azurite) 14%,transparent)}
+.rv-rz-e,.rv-rz-w{cursor:ew-resize}
+.rv-rz-n,.rv-rz-s{cursor:ns-resize}
+.rv-rz-se,.rv-rz-nw{cursor:nwse-resize}
+.rv-rz-sw,.rv-rz-ne{cursor:nesw-resize}
 `;
 document.head.appendChild(Object.assign(document.createElement("style"), { textContent: STYLE }));
 
@@ -171,12 +185,13 @@ function render() {
   head.append(sel);
   head.append(h("span", "rv-prog", state.pages.length ? `${state.idx + 1} / ${state.pages.length}` : "0 / 0"));
   const close = btn("rv-close", "收起");
-  close.addEventListener("click", () => { panel.hidden = true; });
+  close.addEventListener("click", () => closePanel());
   head.append(close);
   panel.append(head);
 
   if (!state.pages.length) {
     panel.append(h("div", "rv-warn", state.kind === "table" ? `当前卷《${state.doc}》没有表格核查清单（需先生成 table-review.json）。` : `当前卷《${state.doc}》没有宽高比核查清单（需先生成 ratio-review.json）。`));
+    syncPanelChrome();
     return;
   }
   const pg = cur();
@@ -308,13 +323,16 @@ function render() {
   }
   ok.addEventListener("click", () => void submit("correct"));
   bad.addEventListener("click", () => void submit("wrong"));
+  syncPanelChrome();
 }
 
 async function open() {
   panel.hidden = false;
+  if (panelRect) applyPanelRect();
   state.doc = currentDoc();
   panel.replaceChildren();
   panel.append(h("div", "rv-warn", "正在读取核查清单…"));
+  syncRzHandles();
   try {
     const [list, store] = await Promise.all([loadList(state.doc, state.kind), loadStore()]);
     state.pages = Array.isArray(list.pages) ? list.pages : [];
@@ -327,7 +345,275 @@ async function open() {
   } catch (e) {
     panel.replaceChildren();
     panel.append(h("div", "rv-warn", `读取失败：${String(e).slice(0, 160)}`));
+    syncPanelChrome();
   }
 }
 
-fab.addEventListener("click", () => { if (panel.hidden) void open(); else panel.hidden = true; });
+fab.addEventListener("click", () => {
+  if (suppressFabClick) { suppressFabClick = false; return; } // 刚拖完浮标：这次 click 是拖动的尾巴，不是开合
+  if (panel.hidden) void open(); else closePanel();
+});
+
+/* ── 拖动 / 边框缩放 / 尺寸位置持久化（2026-12-10 用户需求；几何数学共用 stages/floating-panel.js）──
+   面板把手：标题行；浮标把手：整钮（slop 区分点击开合与拖动）。
+   缩放命中条是 body 级固定层（坐标每帧跟面板 rect 同步）：面板本身 overflow:auto，
+   把手做成面板子元素会被滚动内容带走（贴边角会被滚到屏外），故独立成层。
+   拖过一次即从 right/bottom 锚点转为显式 left/top/width/height，缩放数学才有确定锚边。 */
+const RV_PANEL_KEY = "qseg.rvPanelRect";
+const RV_FAB_KEY = "qseg.rvFabPos";
+const RV_MARGIN = 8;
+/** 缩放下限（标题行 + 一行内容能看清的最小面）；上限走视口。 */
+const RV_MIN = { minW: 320, minH: 200 };
+/** @type {import("./floating-panel.js").PanelRect | null} */
+let panelRect = readRect(RV_PANEL_KEY);
+/** @type {import("./floating-panel.js").PanelRect | null} */
+let fabRect = readRect(RV_FAB_KEY);
+/** 刚拖完浮标时吞掉紧随的 click（拖动尾巴不该把面板开/关掉）。 */
+let suppressFabClick = false;
+
+/** @param {string} key @returns {import("./floating-panel.js").PanelRect | null} */
+function readRect(key) {
+  try { return parsePanelRect(localStorage.getItem(key)); } catch { return null; }
+}
+/** @param {string} key @param {import("./floating-panel.js").PanelRect} rect */
+function saveRect(key, rect) {
+  try { localStorage.setItem(key, serializePanelRect(rect)); } catch { /* 隐私模式：本次会话内仍生效 */ }
+}
+/** @param {string} key */
+function removeRect(key) {
+  try { localStorage.removeItem(key); } catch { /* 同上 */ }
+}
+/** 视口尺寸（不用 innerWidth：含经典滚动条）。 */
+function rvViewport() {
+  return { w: document.documentElement.clientWidth || window.innerWidth, h: document.documentElement.clientHeight || window.innerHeight };
+}
+
+/* 缩放命中条（body 级固定层）：8 方向，位置由 syncRzHandles 按面板 rect 写。 */
+const rzHandles = [];
+for (const edge of ["e", "w", "n", "s", "se", "sw", "ne", "nw"]) {
+  const hd = h("div", `rv-rz rv-rz-${edge}`);
+  hd.dataset.edge = edge;
+  const isCorner = edge.length === 2;
+  hd.style.width = `${isCorner ? 20 : 14}px`;
+  hd.style.height = `${isCorner ? 20 : 14}px`;
+  hd.hidden = true;
+  document.body.append(hd);
+  rzHandles.push(hd);
+}
+/** 把命中条贴到面板四边/四角（面板隐藏时整层藏起）。 */
+function syncRzHandles() {
+  const show = !panel.hidden;
+  const r = panel.getBoundingClientRect();
+  for (const hd of rzHandles) {
+    hd.hidden = !show;
+    if (!show) continue;
+    const edge = hd.dataset.edge ?? "se";
+    const cs = getComputedStyle(hd);
+    const w = hd.offsetWidth || parseFloat(cs.width) || 14;
+    const hh = hd.offsetHeight || parseFloat(cs.height) || 14;
+    let x = r.left, y = r.top;
+    if (edge.includes("e")) x = r.right - w / 2;
+    if (edge.includes("w")) x = r.left - w / 2;
+    if (edge.includes("n")) y = r.top - hh / 2;
+    if (edge.includes("s")) y = r.bottom - hh / 2;
+    if (edge.endsWith("e") || edge.endsWith("w")) { /* 横边条已定横向，纵向拉满 */ y = r.top + 18; }
+    if (edge.endsWith("n") || edge.endsWith("s")) { /* 纵边条已定纵向，横向拉满 */ x = r.left + 18; }
+    hd.style.left = `${x}px`;
+    hd.style.top = `${y}px`;
+    if (edge === "e" || edge === "w") { hd.style.width = `${w}px`; hd.style.height = `${Math.max(0, r.height - 36)}px`; }
+    else if (edge === "n" || edge === "s") { hd.style.width = `${Math.max(0, r.width - 36)}px`; hd.style.height = `${hh}px`; }
+    else { hd.style.width = `${w}px`; hd.style.height = `${hh}px`; }
+  }
+}
+
+/** 应用面板 rect（只在可见时调用）：null = 清内联回样式表默认停靠。无尺寸的老形状不写 width/height。 */
+function applyPanelRect() {
+  if (!panelRect) {
+    panel.style.left = panel.style.top = panel.style.right = panel.style.bottom = "";
+    panel.style.width = panel.style.height = panel.style.maxHeight = "";
+    syncRzHandles();
+    return;
+  }
+  const clamped = clampPanelRect(
+    { ...panelRect, w: panelRect.w ?? panel.offsetWidth, h: panelRect.h ?? panel.offsetHeight },
+    rvViewport(), RV_MIN, RV_MARGIN,
+  );
+  panelRect = {
+    x: clamped.x, y: clamped.y,
+    ...(panelRect.w === undefined ? {} : { w: clamped.w }),
+    ...(panelRect.h === undefined ? {} : { h: clamped.h }),
+  };
+  panel.style.left = `${panelRect.x}px`;
+  panel.style.top = `${panelRect.y}px`;
+  panel.style.right = "auto";
+  panel.style.bottom = "auto";
+  panel.style.width = panelRect.w === undefined ? "" : `${panelRect.w}px`;
+  panel.style.height = panelRect.h === undefined ? "" : `${panelRect.h}px`;
+  panel.style.maxHeight = panelRect.h === undefined ? "" : "none";
+  syncRzHandles();
+}
+function closePanel() {
+  panel.hidden = true;
+  syncRzHandles();
+}
+/** 面板内容每次重建后调用：重新量尺寸定位命中条（标题把手的指针绑定在常驻 head 元素上，不随 render 变）。 */
+function syncPanelChrome() {
+  attachHeadDrag();
+  if (!panel.hidden) applyPanelRect();
+  else syncRzHandles();
+}
+
+/* 标题行拖动：排除行内按钮/下拉（它们照常点），其余区域是把手。
+   head 元素每次 render 都重建 ⇒ 由 syncPanelChrome 在每次重建后重绑（dataset 防重复绑）。 */
+/** @type {{ id: number, startX: number, startY: number, origX: number, origY: number, moved: boolean } | null} */
+let rvDrag = null;
+/** @param {PointerEvent} e */
+function endRvDrag(e) {
+  if (!rvDrag || e.pointerId !== rvDrag.id) return;
+  const moved = rvDrag.moved;
+  rvDrag = null;
+  panel.classList.remove("is-dragging");
+  if (moved && panelRect) saveRect(RV_PANEL_KEY, panelRect);
+  syncRzHandles();
+}
+function attachHeadDrag() {
+  const headEl = panel.querySelector(".rv-head");
+  if (!headEl || headEl.dataset.rvDragBound === "1") return;
+  headEl.dataset.rvDragBound = "1";
+  headEl.addEventListener("pointerdown", (e) => {
+    if (!e.isPrimary) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    if (e.target instanceof Element && e.target.closest("button,select,input,label")) return;
+    const r = panel.getBoundingClientRect();
+    rvDrag = { id: e.pointerId, startX: e.clientX, startY: e.clientY, origX: r.left, origY: r.top, moved: false };
+    try { headEl.setPointerCapture(e.pointerId); } catch { /* 指针已不在：退回不捕获 */ }
+  });
+  headEl.addEventListener("pointermove", (e) => {
+    if (!rvDrag || e.pointerId !== rvDrag.id) return;
+    const dx = e.clientX - rvDrag.startX;
+    const dy = e.clientY - rvDrag.startY;
+    if (!rvDrag.moved) {
+      if (!passedSlop(dx, dy)) return;
+      rvDrag.moved = true;
+      panel.classList.add("is-dragging");
+      const r = panel.getBoundingClientRect();
+      // 第一次真拖到：钉住当前真实 rect（锚点转 left/top，尺寸显式写出），之后缩放数学有确定起点
+      panelRect = { x: r.left, y: r.top, w: panelRect?.w ?? r.width, h: panelRect?.h ?? r.height };
+    }
+    const clamped = clampPanelRect(
+      { x: rvDrag.origX + dx, y: rvDrag.origY + dy, w: panelRect?.w ?? panel.offsetWidth, h: panelRect?.h ?? panel.offsetHeight },
+      rvViewport(), RV_MIN, RV_MARGIN,
+    );
+    panelRect = { ...panelRect, x: clamped.x, y: clamped.y };
+    applyPanelRect();
+  });
+  headEl.addEventListener("pointerup", endRvDrag);
+  headEl.addEventListener("pointercancel", endRvDrag);
+  headEl.addEventListener("lostpointercapture", endRvDrag);
+}
+
+/* 边框/四角缩放（命中条层） */
+for (const hd of rzHandles) {
+  /** @type {{ id: number, edge: import("./floating-panel.js").ResizeEdge, startX: number, startY: number, orig: import("./floating-panel.js").PanelRect, moved: boolean } | null} */
+  let rz = null;
+  hd.addEventListener("pointerdown", (e) => {
+    if (!e.isPrimary) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    const edge = /** @type {import("./floating-panel.js").ResizeEdge} */ (hd.dataset.edge ?? "se");
+    const r = panel.getBoundingClientRect();
+    rz = { id: e.pointerId, edge, startX: e.clientX, startY: e.clientY, orig: { x: r.left, y: r.top, w: r.width, h: r.height }, moved: false };
+    try { hd.setPointerCapture(e.pointerId); } catch { /* 指针已不在：退回不捕获 */ }
+  });
+  hd.addEventListener("pointermove", (e) => {
+    if (!rz || e.pointerId !== rz.id) return;
+    const dx = e.clientX - rz.startX;
+    const dy = e.clientY - rz.startY;
+    if (!rz.moved) {
+      if (!passedSlop(dx, dy)) return;
+      rz.moved = true;
+      panel.classList.add("is-resizing");
+    }
+    panelRect = applyResize(rz.orig, rz.edge, dx, dy, rvViewport(), RV_MIN, RV_MARGIN);
+    applyPanelRect();
+  });
+  const endRz = (/** @type {PointerEvent} */ e) => {
+    if (!rz || e.pointerId !== rz.id) return;
+    const moved = rz.moved;
+    rz = null;
+    panel.classList.remove("is-resizing");
+    if (moved && panelRect) saveRect(RV_PANEL_KEY, panelRect);
+    syncRzHandles();
+  };
+  hd.addEventListener("pointerup", endRz);
+  hd.addEventListener("pointercancel", endRz);
+  hd.addEventListener("lostpointercapture", endRz);
+}
+
+/* 浮标拖动：整钮是把手，点击（未过 slop）仍开合面板；位置持久化，回来用存的坐标。 */
+function applyFabRect() {
+  if (!fabRect) return;
+  const r = fab.getBoundingClientRect();
+  const clamped = clampPanelRect(
+    { x: fabRect.x, y: fabRect.y, w: fabRect.w ?? r.width, h: fabRect.h ?? r.height },
+    rvViewport(), { minW: 1, minH: 1 }, RV_MARGIN,
+  );
+  fab.style.left = `${clamped.x}px`;
+  fab.style.top = `${clamped.y}px`;
+  fab.style.right = "auto";
+  fab.style.bottom = "auto";
+}
+/** @type {{ id: number, startX: number, startY: number, origX: number, origY: number, moved: boolean } | null} */
+let fabDrag = null;
+fab.addEventListener("pointerdown", (e) => {
+  if (!e.isPrimary) return;
+  if (e.pointerType === "mouse" && e.button !== 0) return;
+  const r = fab.getBoundingClientRect();
+  fabDrag = { id: e.pointerId, startX: e.clientX, startY: e.clientY, origX: r.left, origY: r.top, moved: false };
+  try { fab.setPointerCapture(e.pointerId); } catch { /* 指针已不在：退回不捕获，click 仍可达 */ }
+});
+fab.addEventListener("pointermove", (e) => {
+  if (!fabDrag || e.pointerId !== fabDrag.id) return;
+  const dx = e.clientX - fabDrag.startX;
+  const dy = e.clientY - fabDrag.startY;
+  if (!fabDrag.moved) {
+    if (!passedSlop(dx, dy)) return;
+    fabDrag.moved = true;
+    const r = fab.getBoundingClientRect();
+    fabRect = { x: r.left, y: r.top, w: fabRect?.w ?? r.width, h: fabRect?.h ?? r.height };
+  }
+  const clamped = clampPanelRect(
+    { x: fabDrag.origX + dx, y: fabDrag.origY + dy, w: fabRect?.w ?? fab.offsetWidth, h: fabRect?.h ?? fab.offsetHeight },
+    rvViewport(), { minW: 1, minH: 1 }, RV_MARGIN,
+  );
+  fabRect = { ...fabRect, x: clamped.x, y: clamped.y };
+  applyFabRect();
+});
+/** @param {PointerEvent} e */
+function endFabDrag(e) {
+  if (!fabDrag || e.pointerId !== fabDrag.id) return;
+  const moved = fabDrag.moved;
+  fabDrag = null;
+  if (moved) {
+    suppressFabClick = true;
+    if (fabRect) saveRect(RV_FAB_KEY, fabRect);
+  }
+}
+fab.addEventListener("pointerup", endFabDrag);
+fab.addEventListener("pointercancel", endFabDrag);
+fab.addEventListener("lostpointercapture", endFabDrag);
+
+/** 视口变化：面板与浮标分别回夹（浮标隐藏不可见时也要夹：下次打开在屏内）。 */
+function rvReclamp() {
+  if (!panel.hidden && panelRect) applyPanelRect();
+  else syncRzHandles();
+  if (fabRect) applyFabRect();
+}
+window.addEventListener("resize", rvReclamp);
+window.addEventListener("orientationchange", () => { rvReclamp(); setTimeout(rvReclamp, 300); });
+const rvVv = window.visualViewport;
+if (rvVv) rvVv.addEventListener("resize", rvReclamp);
+if (typeof ResizeObserver !== "undefined") {
+  new ResizeObserver(() => { if (!panel.hidden && panelRect) applyPanelRect(); }).observe(panel);
+}
+// 初次落位（在 fab/panel 已挂 body 后执行）：恢复上次拖过的浮标位置
+applyFabRect();
