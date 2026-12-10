@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>审计选书 · 指定审计哪几本书</title>
+<style>
+  :root { color-scheme: dark; --bg:#14161a; --panel:#1c1f24; --line:#33383f; --tx:#e8eaed; --mut:#9aa3ab; --acc:#e8b64c; --warn:#ff8f6b; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--tx); font:15px/1.6 system-ui, "PingFang SC", sans-serif; }
+  header { padding:20px 24px 8px; }
+  h1 { font-size:20px; margin:0 0 6px; }
+  .sub { color:var(--mut); font-size:13px; max-width:860px; }
+  main { padding:8px 24px 40px; max-width:980px; }
+  .bar { position:sticky; top:0; background:var(--bg); padding:10px 0; display:flex; gap:10px; align-items:center; flex-wrap:wrap; border-bottom:1px solid var(--line); z-index:2; }
+  button { background:#2a2f36; color:var(--tx); border:1px solid var(--line); border-radius:8px; padding:8px 16px; cursor:pointer; font-size:14px; min-height:44px; }
+  button.primary { background:var(--acc); color:#191307; border-color:var(--acc); font-weight:600; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  #status { font-size:13px; color:var(--mut); }
+  #status.err { color:var(--warn); }
+  .group { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin:16px 0; }
+  .group h2 { margin:0 0 4px; font-size:16px; }
+  .group .hint { color:var(--mut); font-size:12.5px; margin:0 0 10px; }
+  .row { display:flex; gap:12px; align-items:flex-start; padding:10px 8px; border-top:1px solid var(--line); }
+  .row:first-of-type { border-top:none; }
+  .row input[type=checkbox] { width:20px; height:20px; margin-top:3px; accent-color:var(--acc); flex:none; }
+  .row .meta { flex:1; min-width:0; }
+  .row .name { font-weight:600; overflow-wrap:anywhere; }
+  .row .sub2 { color:var(--mut); font-size:12.5px; overflow-wrap:anywhere; }
+  .tag { display:inline-block; font-size:11.5px; padding:1px 8px; border-radius:99px; border:1px solid var(--line); margin-left:8px; vertical-align:1px; }
+  .tag.cur { color:#7fd48a; border-color:#2e5b34; }
+  .tag.stale { color:var(--warn); border-color:#6b3a28; }
+  .tag.rec { color:var(--acc); border-color:#6b5a26; }
+  .row.stale .name { color:var(--mut); }
+  .warnbox { display:none; margin:12px 0 0; padding:10px 12px; border:1px solid #6b3a28; border-radius:8px; color:var(--warn); font-size:13px; }
+  .warnbox.show { display:block; }
+</style>
+</head>
+<body>
+<header>
+  <h1>审计选书</h1>
+  <p class="sub">勾选要审计的书（可多选）。审计只审这里勾选的这些本；同一本书的多个副本只算一本书，每组默认只勾最新正式快照，过期副本单独列出（勾选过期快照会弹警告，审计结果会按过期本登记，请确认后再存）。选好点「保存」，下次打开自动选中。不勾选任何书 = 不审计任何书。</p>
+</header>
+<main>
+  <div class="bar">
+    <button id="save" class="primary" disabled>保存已选（0）</button>
+    <button id="clear">清空勾选</button>
+    <span id="status">加载中…</span>
+  </div>
+  <div id="warnbox" class="warnbox"></div>
+  <div id="groups"></div>
+</main>
+<script type="module">
+import { groupKey, isCurrent, recommendInGroup, validateSelection } from "./audit-scope.js";
+
+const groupsEl = document.getElementById("groups");
+const statusEl = document.getElementById("status");
+const saveBtn = document.getElementById("save");
+const warnbox = document.getElementById("warnbox");
+const LS_KEY = "audit-scope-docs";
+
+let items = [];
+let selected = new Set();
+let savedAt = null;
+
+function setStatus(text, isErr = false) {
+  statusEl.textContent = text;
+  statusEl.className = isErr ? "err" : "";
+}
+
+function render() {
+  const byGroup = new Map();
+  for (const it of items) {
+    const g = groupKey(it.label, it.id);
+    const rec = { ...it, group: g, current: isCurrent(it) };
+    if (!byGroup.has(g)) byGroup.set(g, []);
+    byGroup.get(g).push(rec);
+  }
+  const groupNames = [...byGroup.keys()].sort((a, b) => a.localeCompare(b, "zh"));
+  groupsEl.innerHTML = "";
+  for (const g of groupNames) {
+    const list = byGroup.get(g).sort((a, b) => String(b.builtAt || "").localeCompare(String(a.builtAt || "")));
+    const recId = recommendInGroup(list)?.id;
+    const div = document.createElement("section");
+    div.className = "group";
+    const h = document.createElement("h2"); h.textContent = g; div.appendChild(h);
+    const hint = document.createElement("p"); hint.className = "hint";
+    hint.textContent = list.length > 1 ? `同一本书的 ${list.length} 份副本，只审正式最新这份即可；其余为副本/过期快照。` : "这一份。";
+    div.appendChild(hint);
+    for (const it of list) {
+      const row = document.createElement("label");
+      row.className = "row" + (it.current ? "" : " stale");
+      const cb = document.createElement("input");
+      cb.type = "checkbox"; cb.value = it.id; cb.checked = selected.has(it.id);
+      cb.addEventListener("change", () => {
+        if (cb.checked) selected.add(it.id); else selected.delete(it.id);
+        refreshSave();
+      });
+      const meta = document.createElement("span"); meta.className = "meta";
+      const name = document.createElement("span"); name.className = "name"; name.textContent = it.label || it.id;
+      meta.appendChild(name);
+      const tag = document.createElement("span"); tag.className = "tag " + (it.current ? "cur" : "stale");
+      tag.textContent = it.current ? "正式快照" : "过期/副本";
+      meta.appendChild(tag);
+      if (it.id === recId) {
+        const t2 = document.createElement("span"); t2.className = "tag rec"; t2.textContent = "推荐最新"; meta.appendChild(t2);
+      }
+      const sub = document.createElement("div"); sub.className = "sub2";
+      sub.textContent = `${it.id}${it.builtAt ? " · 构建 " + String(it.builtAt).slice(0, 10) : " · 无构建戳"}${it.hasOcrPage ? "" : " · 无 ocr-page（题号交叉审计无法判，需注意）"}`;
+      meta.appendChild(sub);
+      row.append(cb, meta);
+      div.appendChild(row);
+    }
+    groupsEl.appendChild(div);
+  }
+  refreshSave();
+}
+
+function staleSelected() {
+  return items.filter((i) => selected.has(i.id) && !isCurrent(i));
+}
+
+function refreshSave() {
+  const v = validateSelection(items.map((i) => ({ ...i, group: groupKey(i.label, i.id) })), [...selected]);
+  saveBtn.textContent = `保存已选（${selected.size}）`;
+  saveBtn.disabled = !v.ok;
+  const stale = staleSelected();
+  if (stale.length) {
+    warnbox.className = "warnbox show";
+    warnbox.textContent = `⚠️ 已勾选过期/副本快照：${stale.map((s) => s.id).join("、")}。审计将按这些旧快照登记命中（可能与现行正式版不一致），确认无误再保存。`;
+  } else {
+    warnbox.className = "warnbox"; warnbox.textContent = "";
+  }
+  if (!v.ok) setStatus(v.error, true);
+}
+
+saveBtn.addEventListener("click", async () => {
+  saveBtn.disabled = true;
+  setStatus("保存中…");
+  try {
+    const r = await fetch("/api/audit-scope", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ docs: [...selected] }),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok || data.ok === false) throw new Error(data.error || `HTTP ${r.status}`);
+    savedAt = data.updatedAt;
+    try { localStorage.setItem(LS_KEY, JSON.stringify([...selected])); } catch {}
+    setStatus(`已保存（${selected.size} 本）${savedAt ? " · " + String(savedAt).slice(0, 19).replace("T", " ") : ""}。下次审计只审这些本。`);
+  } catch (e) {
+    setStatus(`保存失败：${e.message}`, true);
+    saveBtn.disabled = false;
+  }
+});
+
+document.getElementById("clear").addEventListener("click", () => {
+  selected.clear();
+  for (const cb of groupsEl.querySelectorAll('input[type="checkbox"]')) cb.checked = false;
+  refreshSave();
+  setStatus("已清空勾选（点保存后生效；未保存前审计仍按上次保存的清单）。");
+});
+
+async function init() {
+  try {
+    const [docsRes, scopeRes] = await Promise.all([fetch("/api/docs"), fetch("/api/audit-scope")]);
+    const docsData = await docsRes.json();
+    const scopeData = await scopeRes.json().catch(() => ({ docs: [] }));
+    items = (docsData.docs || []).filter((d) => d.examined);
+    const serverDocs = Array.isArray(scopeData.docs) ? scopeData.docs : [];
+    if (serverDocs.length) {
+      selected = new Set(serverDocs.filter((id) => items.some((i) => i.id === id)));
+      savedAt = scopeData.updatedAt;
+      setStatus(`已载入上次保存的 ${selected.size} 本（${savedAt ? String(savedAt).slice(0, 19).replace("T", " ") : "时间未知"}）。`);
+    } else {
+      let seed = null;
+      try { seed = JSON.parse(localStorage.getItem(LS_KEY) || "null"); } catch {}
+      if (Array.isArray(seed) && seed.length) {
+        selected = new Set(seed.filter((id) => items.some((i) => i.id === id)));
+        setStatus("服务端暂无保存记录，已恢复浏览器本地上次选择；请点保存落盘。");
+      } else {
+        setStatus("尚未指定任何书：默认不审任何书。请勾选后再保存。");
+      }
+    }
+    render();
+  } catch (e) {
+    setStatus(`加载失败：${e.message}（请确认查看器服务已启动）`, true);
+  }
+}
+init();
+</script>
+</body>
+</html>

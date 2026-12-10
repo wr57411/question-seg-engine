@@ -31,6 +31,7 @@
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { AUDIT_SCOPE_HINT, scopedDocs } from "./audit-scope.js";
 import {
   Q_LINE,
   baselineKeys,
@@ -114,9 +115,17 @@ function main(): void {
     process.exit(1);
   }
 
+  // 只审网页上显式勾选的书；未指定 => 不审+响亮提示（绝不自动全扫，防过期快照混报）。
+  const scope = root === DEFAULT_ROOT ? scopedDocs() : null;
+  if (root === DEFAULT_ROOT && !scope) {
+    console.log(`题号行交叉核对：${AUDIT_SCOPE_HINT}`);
+    return;
+  }
   const hits: Hit[] = [];
   let docs = 0;
+  const wanted = new Set(scope ?? []);
   for (const name of readdirSync(root).sort()) {
+    if (scope && !wanted.has(name)) continue;
     if (SKIP_EXACT.has(name) || SKIP_SUFFIX.test(name)) continue;
     const dir = join(root, name);
     const ocrDir = join(dir, "ocr-page");

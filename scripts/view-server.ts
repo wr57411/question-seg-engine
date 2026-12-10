@@ -56,6 +56,7 @@ const TAG_DIR = join(ROOT, "data", "out", "tags");
 const FEEDBACK_DIR = join(ROOT, "data", "out", "feedback");
 const FEEDBACK_FILE = join(FEEDBACK_DIR, "feedbacks.json");
 const REVIEW_VERDICTS_FILE = join(FEEDBACK_DIR, "ratio-verdicts.json");
+const AUDIT_SCOPE_FILE = join(ROOT, "scripts", "audit-scope.json");
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -367,6 +368,8 @@ interface DocListItem {
   id: string;
   label: string;
   kind: "quiz" | "answer";
+  builtAt?: string;
+  hasOcrPage?: boolean;
   /** 有 meta.json = 跑过 `npm run daily` 的体检；false 时前端显示「未体检」，不假装健康 */
   examined: boolean;
   stats: Record<string, unknown> | null;
@@ -391,6 +394,7 @@ async function listDocs(): Promise<DocListItem[]> {
       kind?: "quiz" | "answer";
       stats?: Record<string, unknown>;
       health?: { level: string; issues: string[] };
+      build?: { builtAt?: string };
     } | null = null;
     try {
       meta = JSON.parse(await readFile(join(dir, "meta.json"), "utf8"));
@@ -404,6 +408,8 @@ async function listDocs(): Promise<DocListItem[]> {
       examined: Boolean(meta),
       stats: meta?.stats ?? null,
       health: meta?.health ?? null,
+      builtAt: meta?.build?.builtAt,
+      hasOcrPage: existsSync(join(dir, "ocr-page")),
     });
   }
   // 题册在前、答案册在后，同类按名字（与用户的翻书顺序一致）
@@ -828,6 +834,47 @@ async function handleReviewVerdictsPut(req: IncomingMessage, res: ServerResponse
   jsonOut(res, 200, { ok: true, key });
 }
 
+/* ── 审计选书（网页显式指定审计哪几本书；配置为唯一真相，审计脚本只认它）── */
+
+async function handleAuditScopeGet(res: ServerResponse): Promise<void> {
+  let raw: string | null = null;
+  try { raw = await readFile(AUDIT_SCOPE_FILE, "utf8"); } catch { raw = null; }
+  if (!raw) { jsonOut(res, 200, { docs: [], updatedAt: null }); return; }
+  try {
+    const parsed = JSON.parse(raw) as { docs?: unknown; updatedAt?: unknown };
+    jsonOut(res, 200, {
+      docs: Array.isArray(parsed.docs) ? parsed.docs.filter((d): d is string => typeof d === "string") : [],
+      updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : null,
+    });
+  } catch {
+    jsonOut(res, 500, { ok: false, error: "audit-scope.json 损坏，未当空配置（请人工修复）" });
+  }
+}
+
+async function handleAuditScopePut(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (READ_ONLY) {
+    jsonOut(res, 403, { ok: false, error: "审计选书写通道已关闭（TAGS_WRITE=0 只读模式）" });
+    return;
+  }
+  let body: unknown;
+  try { body = JSON.parse((await readBody(req, 64 * 1024)).toString("utf8")); }
+  catch { jsonOut(res, 400, { ok: false, error: "请求体不是合法 JSON" }); return; }
+  const docsRaw = (body as { docs?: unknown } | null)?.docs;
+  if (!Array.isArray(docsRaw)) { jsonOut(res, 400, { ok: false, error: "docs 必须是数组" }); return; }
+  const outRoot = join(ROOT, "data", "out");
+  const docs: string[] = [];
+  for (const d of docsRaw) {
+    if (typeof d !== "string" || !d || d.includes("/") || d.includes("\\") || d.includes("..")) {
+      jsonOut(res, 400, { ok: false, error: `非法 docId: ${JSON.stringify(d)}` }); return;
+    }
+    if (!existsSync(join(outRoot, d))) { jsonOut(res, 400, { ok: false, error: `docId 不存在: ${d}` }); return; }
+    if (!docs.includes(d)) docs.push(d);
+  }
+  const payload = { version: 1, docs, updatedAt: new Date().toISOString() };
+  await atomicWrite(AUDIT_SCOPE_FILE, `${JSON.stringify(payload, null, 1)}\n`);
+  jsonOut(res, 200, { ok: true, docs, updatedAt: payload.updatedAt });
+}
+
 /* ── 静态读 ── */
 
 const server = createServer(async (req, res) => {
@@ -837,6 +884,10 @@ const server = createServer(async (req, res) => {
       const docs = await listDocs();
       res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
       res.end(JSON.stringify({ docs }));
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/audit-scope") {
+      await handleAuditScopeGet(res);
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/teach-usage") {
@@ -854,7 +905,7 @@ const server = createServer(async (req, res) => {
     if (req.method === "POST") {
       // 只读开关（`TAGS_WRITE=0`）必须罩住**所有**写入口，否则「只读」是假承诺：
       // 合并后 teach 的两条写路径（归类 / 跨卷管理）与业务标签同级，一并受控。
-      if (READ_ONLY && (url.pathname === "/api/teach" || url.pathname === "/api/teach-manage")) {
+      if (READ_ONLY && (url.pathname === "/api/teach" || url.pathname === "/api/teach-manage" || url.pathname === "/api/audit-scope")) {
         res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
         res.end(JSON.stringify({ ok: false, error: "教学归类写通道已关闭（TAGS_WRITE=0）" }));
         return;
@@ -864,6 +915,7 @@ const server = createServer(async (req, res) => {
       else if (url.pathname === "/api/teach-manage") await handleTeachManage(req, res);
       else if (url.pathname === "/api/feedback") await handleFeedbackWrite(req, res);
       else if (url.pathname === "/api/ratio-review") await handleReviewVerdictsPut(req, res);
+      else if (url.pathname === "/api/audit-scope") await handleAuditScopePut(req, res);
       else res.writeHead(405).end("method not allowed");
       return;
     }
@@ -878,7 +930,7 @@ const server = createServer(async (req, res) => {
     } else if (path.endsWith("/")) path += "index.html";
     const file = join(ROOT, path);
     // 路径安全：只允许 /viewer /stages /final /topic 与 /data/out 前缀，且归一化后必须仍落在 ROOT 内
-    if (!file.startsWith(ROOT) || !/^\/?(viewer|stages|final|topic|data\/out)/.test(path)) {
+    if (!file.startsWith(ROOT) || !/^\/?(viewer|stages|final|topic|audit|data\/out)/.test(path)) {
       res.writeHead(403).end("forbidden");
       return;
     }

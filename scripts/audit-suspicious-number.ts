@@ -21,6 +21,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { AUDIT_SCOPE_HINT, scopedDocs } from "./audit-scope.js";
 
 const DEFAULT_ROOT = join("data", "out");
 const BASELINE_PATH = join("scripts", "suspicious-number-baseline.json");
@@ -73,7 +74,14 @@ function main(): void {
     process.exit(2);
   }
 
+  const scope = root === DEFAULT_ROOT ? scopedDocs() : null;
+  if (root === DEFAULT_ROOT && !scope) {
+    console.log(`可疑题号行审计（只报警、不改数据）\n  ${AUDIT_SCOPE_HINT}`);
+    return;
+  }
+  const wanted = new Set(scope ?? []);
   const docs = readdirSync(root, { withFileTypes: true })
+    .filter((e) => (scope ? wanted.has(e.name) : true))
     .filter((e) => e.isDirectory())
     .map((e) => e.name)
     .filter((d) => !SKIP_EXACT.has(d) && !SKIP_SUFFIX.test(d))
