@@ -24,7 +24,7 @@
  * 留白 22px 里 12px 高的目标在触屏上点不准。数据独立落在 `data/out/tags/`，
  * 不碰快照（快照每次导出都会被冲掉）。
  */
-import { CANVAS_W, el, enc, mergeContext, renderPaper } from "../stages/reconstruct.js";
+import { CANVAS_W, el, enc, mergeContext, optionDisplayBboxes, renderPaper } from "../stages/reconstruct.js";
 import { entryCrop, entrySegments, fitEntryCrops } from "./entry-paper.js";
 import { pickQuestionAt } from "./pick-hit.js";
 import { prettifyLatex } from "../stages/latex-display.js";
@@ -508,6 +508,8 @@ function paper(p) {
     return { wrap, canvas: wrap };
   }
   return renderPaper(p, {
+    // 选项组列还原：与对比页同一份共享判定（p.optionMiddle，只 honor decision，见 DECISIONS §128 / Spec §9）
+    optionLayout: true,
     doc: state.doc,
     paneW: state.paneW,
     diagnostics: state.audit,
@@ -1605,7 +1607,8 @@ function bindPickPointer() {
     if (!rect.width || !rect.height) return;
     const xPt = ((e.clientX - rect.left) * slot.p.width) / rect.width;
     const yPt = ((e.clientY - rect.top) * slot.p.height) / rect.height;
-    const q = pickQuestionAt(slot.p, xPt, yPt, 6);
+    // 命中须按**显示后**的位置：optionLayout 已把选项块搬到列位，只用原始 bbox 会在原位误命中、搬走处落空
+    const q = pickQuestionAt(slot.p, xPt, yPt, 6, optionDisplayBboxes(slot.p));
     if (q) pickQuestion(/** @type {SnapQuestion} */ (q), slot.p);
   });
   book.addEventListener("pointercancel", () => {

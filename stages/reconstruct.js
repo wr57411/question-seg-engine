@@ -918,6 +918,24 @@ export function renderPaper(p, opts = {}) {
 }
 
 /**
+ * 选项组列还原后的**显示 bbox**（块下标 → pt 框），与 applyOptionLayout 落位同源。
+ * 供成品页挑题命中按显示位置判（final/pick-hit.js）；无组时返回空 Map。
+ * @param {Page} p 整页快照
+ * @returns {Map<number, number[]>}
+ */
+export function optionDisplayBboxes(p) {
+  /** @type {Map<number, number[]>} */
+  const out = new Map();
+  const groups = detectOptionGroups(p);
+  if (!groups.length) return out;
+  const bounds = columnBounds(p);
+  for (const g of groups) {
+    for (const { i, bbox } of layoutOptionGroup(g, bounds, p.width)) out.set(i, bbox);
+  }
+  return out;
+}
+
+/**
  * 把「被压成一列」的选项组按列还原（见 `option-columns.js` 的判据与阈值）。
  * 只改节点定位，**不改数据**（检测不改写）；文字变窄后允许折行。
  * @param {HTMLElement} c 内容画布

@@ -38,6 +38,7 @@ export function el(tag: string, cls: string, text?: string): any;
 export function enc(s: string): string;
 export function paperCanvas(p: any): any;
 export function posStyle(node: any, bbox: number[], w: number, h: number): any;
+export function optionDisplayBboxes(p: any): Map<number, number[]>;
 export function blockNode(b: any, p: any, canvasW?: number, baseFont?: number | null, mergeCtx?: any, doc?: string): any;
 export function textWidthEm(s: string): number;
 export function tableColWidths(rows: any[], cols: number): number[];
