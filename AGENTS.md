@@ -15,9 +15,17 @@ npm run check       # 全部门: typecheck x2 + test + audits + check-stamp；�
 
 ## 已机械化的红线（违反即测试红，不靠自觉）
 
-解耦、renderPaper 单一定义、`0` 非题号、OXR 正式版通道、`.d.ts` 漂移、类型纪律、配对报表不漂移——
-全部由 `tests/` 对应门机械拦截（`decoupling`、`paper-render-single-source`、`zero-not-question-number`、
-`oxr-paid-only`、`dts-drift`、`display-tscheck-coverage` 及 `check` 内各 audit 登记表）；本文不再复述正文，红时按失败测试定位。
+| 规则 | 机械门（先看测试头注释再改门） |
+|---|---|
+| 展示层不得 import 引擎 `src/`，只消费快照 JSON | `decoupling` |
+| 纸面重建 `renderPaper` 全仓仅 `stages/reconstruct.js` 一处定义 | `paper-render-single-source` |
+| `0` 永远不是题号（`[1-9]` 开头） | `zero-not-question-number` |
+| OXR 只许 SoMark 正式版，禁免费档静默降级 | `oxr-paid-only`（`assertPaidChannel`） |
+| 手写 `.d.ts` 不得与实现导出集合漂移 | `dts-drift` |
+| 展示层类型纪律（纯逻辑纳管；DOM 不进主 tsconfig、不得假 `@ts-check`） | `display-tscheck-coverage` |
+| 题数/配对报表不漂移 | `check` 内 `audit:*` / `bank:all` 登记表（未登记必红） |
+
+改任何机械门前，先读对应测试文件头与被测实现旁引用；测试名和失败断言就是当前门定义。完整历史背景查 `docs/HANDOFF.md` §5 与 `tasks/lessons.md`。
 
 ## 仍靠判断（没有测试能替你做决定）
 
