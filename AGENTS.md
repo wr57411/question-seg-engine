@@ -15,15 +15,9 @@ npm run check       # 全部门: typecheck x2 + test + audits + check-stamp；�
 
 ## 已机械化的红线（违反即测试红，不靠自觉）
 
-| 规则 | 强制点 |
-|---|---|
-| 展示层不得 import 引擎 `src/` | `tests/decoupling.test.ts` |
-| 纸面重建 `renderPaper` 全仓仅一处定义（`stages/reconstruct.js`） | `tests/paper-render-single-source.test.ts` |
-| `0` 永远不是题号（值域首位 `[1-9]`，`src/patterns.ts`） | `tests/zero-not-question-number.test.ts` + patterns 既有用例 |
-| OXR 只许 SoMark 正式版，禁免费档静默降级 | `tests/oxr-paid-only.test.ts`（`assertPaidChannel`） |
-| 手写 `.d.ts` 不得与实现漂移 | `tests/dts-drift.test.ts` |
-| 展示层类型纪律（纯逻辑纳管、DOM 不进主 tsconfig、假 `@ts-check`） | `tests/display-tscheck-coverage.test.ts` |
-| 题数/配对报表不漂移 | `check` 内 `audit:*` / `bank:all` 登记表模式（未登记必红） |
+解耦、renderPaper 单一定义、`0` 非题号、OXR 正式版通道、`.d.ts` 漂移、类型纪律、配对报表不漂移——
+全部由 `tests/` 对应门机械拦截（`decoupling`、`paper-render-single-source`、`zero-not-question-number`、
+`oxr-paid-only`、`dts-drift`、`display-tscheck-coverage` 及 `check` 内各 audit 登记表）；本文不再复述正文，红时按失败测试定位。
 
 ## 仍靠判断（没有测试能替你做决定）
 
