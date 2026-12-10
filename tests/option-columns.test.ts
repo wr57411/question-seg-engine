@@ -24,12 +24,13 @@ function group(startY: number, step: number, x0: number, x1: number, h = 8): OCB
   }));
 }
 
-function makePage(blocks: OCBlock[], optionMiddle?: unknown) {
-  const p: { width: number; height: number; blocks: OCBlock[]; optionMiddle?: unknown } = {
+function makePage(blocks: OCBlock[], optionMiddle?: unknown, index?: number) {
+  const p: { width: number; height: number; index?: number; blocks: OCBlock[]; optionMiddle?: unknown } = {
     width: 596,
     height: 842,
     blocks,
   };
+  if (index !== undefined) p.index = index;
   if (optionMiddle !== undefined) p.optionMiddle = optionMiddle;
   return p;
 }
@@ -73,6 +74,43 @@ test("清单 cols2：还原两组 —— A/C 左列、B/D 右列，A/B 同行、
   assert.equal(box.get(2)![0], 50, "C 左列");
   assert.equal(box.get(1)![0], 175, "B 右列");
   assert.equal(box.get(3)![0], 175, "D 右列");
+  // 每块高度都必须给足 ~2×行距（分式上下两行），不能回落到单行墨迹高（h=8）
+  for (const k of [0, 1, 2, 3]) {
+    const b = box.get(k)!;
+    assert.ok(b[3]! - b[1]! >= 2 * 16.46, `块 ${k} 高度应 ≥ 2×步长，实测 ${b[3]! - b[1]!}`);
+  }
+});
+
+test("cols2 第二行（C/D）高度不回落到墨迹高（行距锚定首行，Round 1 修复）", () => {
+  // 复现入参：y=100/116/132/148、墨迹高 6、步长 16 ⇒ 每块高须 ≥32，
+  // 修复前 C/D 因步长算成负数被钳为 1、高度只剩 6。
+  const blocks = group(100, 16, 51, 228.8, 6);
+  const groups = detectOptionGroups(makePage(blocks, { page: 1, groups: entry(0, "cols2") }));
+  assert.equal(groups.length, 1);
+  const laid = layoutOptionGroup(groups[0]!, BOUNDS, 596);
+  for (const x of laid) {
+    assert.ok(x.bbox[3]! - x.bbox[1]! >= 32, `块 ${x.i} 高度 ${x.bbox[3]! - x.bbox[1]!} 应 ≥ 32`);
+  }
+  const box = new Map(laid.map((x) => [x.i, x.bbox]));
+  assert.equal(box.get(0)![1], box.get(1)![1], "A/B 同行 top");
+  assert.equal(box.get(2)![1], box.get(3)![1], "C/D 同行 top");
+  assert.ok(box.get(2)![1]! > box.get(0)![1]!, "下行在上行之下");
+});
+
+test("清单 cols2（右栏）：inRightColumn 分支按右栏范围均分", () => {
+  const blocks = group(100, 16, 310, 490, 6);
+  const groups = detectOptionGroups(makePage(blocks, { page: 1, groups: entry(0, "cols2") }));
+  assert.equal(groups.length, 1);
+  const laid = layoutOptionGroup(groups[0]!, BOUNDS, 596);
+  const box = new Map(laid.map((x) => [x.i, x.bbox]));
+  // 右栏 [midEdge=300, rightEdge=550]，slotW=125
+  assert.equal(box.get(0)![0], 300, "A 右栏左列");
+  assert.equal(box.get(2)![0], 300, "C 右栏左列");
+  assert.equal(box.get(1)![0], 425, "B 右栏右列");
+  assert.equal(box.get(3)![0], 425, "D 右栏右列");
+  assert.equal(box.get(0)![1], box.get(1)![1], "A/B 同行");
+  assert.equal(box.get(2)![1], box.get(3)![1], "C/D 同行");
+  for (const x of laid) assert.ok(x.bbox[3]! - x.bbox[1]! >= 32, `块 ${x.i} 高度应 ≥32`);
 });
 
 test("清单 cols4：四个同一行（一行四列）", () => {
@@ -126,8 +164,11 @@ test("畸形清单（形状不对）：回退旧判据，不报错", () => {
       `畸形清单 ${JSON.stringify(bad)} 应回退 ratio 判据`,
     );
   }
-  // groups 是数组（形状成立）⇒ 视为有效清单：垃圾条目全跳过、返回空，不回退
-  assert.deepEqual(detectOptionGroups(makePage(blocks, { groups: [null, 42, "x"] })), []);
+  // groups 非空但没有任何可识别 decision ⇒ 畸形清单，回退旧判据（不静默压制回退）
+  assert.deepEqual(
+    detectOptionGroups(makePage(blocks, { groups: [null, 42, "x"] })).map((g) => [g.start, g.cols]),
+    [[4, 4]],
+  );
 });
 
 test("畸形条目：未识别 decision / groupStart 越界或非整数 / 几何不符 ⇒ 安全跳过", () => {
@@ -155,4 +196,47 @@ test("有效清单但无可还原组（全 keep）：返回空，不回退（清
   const blocks = group(100, 6.28, 48, 228);
   const got = detectOptionGroups(makePage(blocks, { page: 1, groups: entry(0, "keep", 7.17) }));
   assert.deepEqual(got, []);
+});
+
+test("畸形清单（非空但无可识别 decision）：回退旧判据认出 ratio≥5 组", () => {
+  const blocks = group(100, 6.28, 48, 228);
+  const garbage: unknown[] = [
+    [{ groupStart: 0, decision: "bogus" }],
+    [{ groupStart: 0 }],
+    [null, 42],
+  ];
+  for (const groups of garbage) {
+    const got = detectOptionGroups(makePage(blocks, { page: 1, groups }));
+    assert.deepEqual(
+      got.map((g) => [g.start, g.cols]),
+      [[0, 4]],
+      `仅垃圾条目 ${JSON.stringify(groups)} 应回退 ratio 判据`,
+    );
+  }
+});
+
+test("重复 groupStart：第一个通过校验的为准，后续同 start 跳过", () => {
+  const blocks = group(100, 16.46, 51, 228.8);
+  const mid: OCMiddlePage = {
+    page: 1,
+    groups: [...(entry(0, "cols2") ?? []), ...(entry(0, "cols4") ?? [])],
+  };
+  const got = detectOptionGroups(makePage(blocks, mid));
+  assert.deepEqual(
+    got.map((g) => [g.start, g.cols]),
+    [[0, 2]],
+  );
+});
+
+test("条目页码与页面 index 不符（1-based vs 0-based）：跳过该条；index 缺失则不拒绝", () => {
+  const blocks = group(100, 16.46, 51, 228.8);
+  // entry() 写死 page:1；页面 index=1（0-based，第二页）⇒ 条目属于上一页，跳过
+  const got = detectOptionGroups(makePage(blocks, { page: 2, groups: entry(0, "cols2") }, 1));
+  assert.deepEqual(got, []);
+  // 页面无 index ⇒ 不做页码校验，条目照常生效
+  const got2 = detectOptionGroups(makePage(blocks, { page: 2, groups: entry(0, "cols2") }));
+  assert.equal(got2.length, 1);
+  // 页码相符（index=0 ⇔ page=1）⇒ 照常生效
+  const got3 = detectOptionGroups(makePage(blocks, { page: 1, groups: entry(0, "cols2") }, 0));
+  assert.equal(got3.length, 1);
 });

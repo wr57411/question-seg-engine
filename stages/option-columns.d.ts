@@ -26,7 +26,7 @@ export interface OCMiddleGroup {
   bbox?: number[];
   ratio?: number;
   rate?: number;
-  decision?: "cols4" | "cols2" | "keep" | string;
+  decision?: "cols4" | "cols2" | "keep";
 }
 
 /** T02 注入的每页判定清单（`StagePage.optionMiddle`）。 */
@@ -52,7 +52,14 @@ export function columnBounds(p: { width: number; blocks?: OCBlock[] }): {
 export function detectOptionGroups(p: {
   width: number;
   height: number;
+  /** 页面 0-based 下标（`StagePage.index`）；缺失时不做清单条目页码校验。 */
+  index?: number;
   blocks?: OCBlock[];
+  /**
+   * T02 注入的每页判定清单。声明为 `OCMiddlePage | unknown`（即 unknown）是刻意的：
+   * 运行时快照可能畸形，消费层必须容忍并回退旧判据，类型放宽只为承载这条路径，
+   * 合法形状见 `OCMiddlePage`。
+   */
   optionMiddle?: OCMiddlePage | unknown;
 }): OCGroup[];
 

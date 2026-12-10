@@ -26,7 +26,7 @@
 
 /** @typedef {{ i?: number, text?: string, bbox: number[] }} OCBlock */
 /** @typedef {{ start: number, cols: 2 | 4, ratio: number, blocks: OCBlock[] }} OCGroup */
-/** @typedef {{ page?: number, groupStart?: unknown, midX?: number, bbox?: number[], ratio?: number, rate?: number, decision?: unknown }} OCMiddleGroup */
+/** @typedef {{ page?: number, groupStart?: unknown, midX?: number, bbox?: number[], ratio?: number, rate?: number, decision?: "cols4" | "cols2" | "keep" }} OCMiddleGroup */
 /** @typedef {{ page?: number, groups?: OCMiddleGroup[] | unknown }} OCMiddlePage */
 
 /** 4列阈值：宽高比 ≥ 此值判一行四个 */
@@ -97,31 +97,48 @@ function groupRatio(g) {
   return width / blockH;
 }
 
+const MIDDLE_DECISIONS = new Set(["cols4", "cols2", "keep"]);
+
 /**
  * 消费 T02 注入的每页判定清单 `p.optionMiddle`（{ page, groups: [{ groupStart, decision, ratio, … }] }）。
  * 返回 null ⇒ 清单缺失/畸形，调用方回退旧判据；返回数组（可为空）⇒ 清单有效、存在但无可还原组。
  * 不在清单里或 decision 未识别的组一律不还原，宁漏勿误。
+ * 畸形清单的边界（Round 1 加固）：groups 非空却没有任何一条可识别 decision
+ * （cols4/cols2/keep 任一，对象条目上）⇒ 视为畸形回退旧判据，而不是静默返回 []
+ * 压制回退；合法的全 keep 仍返回 []。条目 `page`（1-based）与页面
+ * `index`（0-based，见 scripts/export-stages.ts 的 StagePage）都为数字且不等
+ * （page !== index + 1）⇒ 该条不是本页的，跳过（index 缺失则不拒绝）。
+ * 同一 groupStart 重复出现时第一个通过校验的为准，后续重复跳过。
  * @param {OCBlock[]} blocks
  * @param {unknown} middle `p.optionMiddle`
+ * @param {number} [pageIndex] 页面 0-based 下标（`p.index`），缺失则不做页码校验
  * @returns {OCGroup[] | null}
  */
-function groupsFromMiddle(blocks, middle) {
+function groupsFromMiddle(blocks, middle, pageIndex) {
   if (!middle || typeof middle !== "object") return null;
   const groups = /** @type {OCMiddlePage} */ (middle).groups;
   if (!Array.isArray(groups)) return null;
+  const recognized = groups.some(
+    (e) => !!e && typeof e === "object" && MIDDLE_DECISIONS.has(/** @type {OCMiddleGroup} */ (e).decision),
+  );
+  if (groups.length > 0 && !recognized) return null;
   /** @type {OCGroup[]} */
   const out = [];
+  /** @type {Set<number>} */
+  const seenStarts = new Set();
   for (const entry of groups) {
     if (!entry || typeof entry !== "object") continue;
-    const start = /** @type {OCMiddleGroup} */ (entry).groupStart;
-    const decision = /** @type {OCMiddleGroup} */ (entry).decision;
+    const { groupStart: start, decision, page } = /** @type {OCMiddleGroup} */ (entry);
     // keep（真竖排）与无法识别的判定一律放过；groupStart 必须整数且在界内
     if (decision !== "cols2" && decision !== "cols4") continue;
     if (typeof start !== "number" || !Number.isInteger(start) || start < 0 || start + 3 >= blocks.length) continue;
+    if (seenStarts.has(start)) continue;
+    if (typeof page === "number" && typeof pageIndex === "number" && page !== pageIndex + 1) continue;
     const g = blocks.slice(start, start + 4);
     if (!isUniformABCD(g)) continue;
     const ratio = groupRatio(g);
     if (ratio === null) continue;
+    seenStarts.add(start);
     out.push({
       start,
       cols: decision === "cols4" ? 4 : 2,
@@ -136,12 +153,12 @@ function groupsFromMiddle(blocks, middle) {
  * 找出本页可还原的「选项组被压成一列」组。
  * 优先吃每页清单 `p.optionMiddle`（T02 像素中线两段式判定）：decision 为
  * cols2/cols4 才返回组、keep 跳过；清单缺失/畸形时回退 ratio≥5 只认 4 列（旧快照兼容）。
- * @param {{ width: number, height: number, blocks?: OCBlock[], optionMiddle?: unknown }} p
+ * @param {{ width: number, height: number, index?: number, blocks?: OCBlock[], optionMiddle?: unknown }} p
  * @returns {OCGroup[]}
  */
 export function detectOptionGroups(p) {
   const blocks = p.blocks ?? [];
-  const fromMiddle = groupsFromMiddle(blocks, p.optionMiddle);
+  const fromMiddle = groupsFromMiddle(blocks, p.optionMiddle, p.index);
   if (fromMiddle !== null) return fromMiddle;
 
   /** @type {OCGroup[]} */
@@ -185,7 +202,11 @@ export function layoutOptionGroup(group, bounds, pageW) {
     const h = Math.max(1, b.bbox[3] - b.bbox[1]);
     // 高度按**行距**给足，不能用单行墨迹高：选项常含分式（.frac 上下两行），
     // 墨迹高只有 5.4pt 而分式要 ~2 倍行距，沿用会溢出被裁成空白条（2026-11-26 实测踩到）。
-    const step = Math.max(1, (group.blocks[1]?.bbox[1] ?? y + h) - y);
+    // 行距用首组相对步长（块1.y − 块0.y），锚定第一行，不能拿「块1.y − 当前行 y」：
+    // cols2 的 C/D 行当前 y = C.y，块1.y − C.y 为负，会被钳成 1 ⇒ rowH 掉回墨迹高，
+    // C/D 的分式被裁成空白条。cols4 时当前行 y 即首块 y，结果与旧式等价。
+    const firstY = group.blocks[0]?.bbox[1] ?? y;
+    const step = Math.max(1, (group.blocks[1]?.bbox[1] ?? firstY + h) - firstY);
     const rowH = Math.max(h, step * 2);
     return { i: group.start + k, bbox: [x, y, Math.max(x + 1, x + slotW - gap), y + rowH] };
   });
