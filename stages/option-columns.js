@@ -26,7 +26,7 @@
 
 /** @typedef {{ i?: number, text?: string, bbox: number[] }} OCBlock */
 /** @typedef {{ start: number, cols: 2 | 4, ratio: number, blocks: OCBlock[] }} OCGroup */
-/** @typedef {{ page?: number, groupStart?: unknown, midX?: number, bbox?: number[], ratio?: number, rate?: number, decision?: "cols4" | "cols2" | "keep" }} OCMiddleGroup */
+/** @typedef {{ page?: number, groupStart?: unknown, midX?: number, bbox?: number[], ratio?: number, rate?: number, hgap?: number, decision?: "cols4" | "cols2" | "keep" }} OCMiddleGroup */
 /** @typedef {{ page?: number, groups?: OCMiddleGroup[] | unknown }} OCMiddlePage */
 
 /** 4列阈值：宽高比 ≥ 此值判一行四个 */

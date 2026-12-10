@@ -35,9 +35,9 @@ function makePage(blocks: OCBlock[], optionMiddle?: unknown, index?: number) {
   return p;
 }
 
-/** 造清单条目（ratio/rate 是清单里的展示值，消费层不拿它裁决） */
-function entry(groupStart: number, decision: string, ratio = 2.7): OCMiddlePage["groups"] {
-  return [{ page: 1, groupStart, midX: 140, bbox: [51, 100, 229, 160], ratio, rate: 0, decision } as never];
+/** 造清单条目（ratio/rate/hgap 是清单里的展示值，消费层不拿它裁决） */
+function entry(groupStart: number, decision: string, ratio = 2.7, hgap = 0): OCMiddlePage["groups"] {
+  return [{ page: 1, groupStart, midX: 140, bbox: [51, 100, 229, 160], ratio, rate: 0, hgap, decision } as never];
 }
 
 const BOUNDS = { leftEdge: 50, midEdge: 300, rightEdge: 550 };
@@ -127,6 +127,21 @@ test("清单 cols4：四个同一行（一行四列）", () => {
   assert.equal(ys.size, 1, "四个 y 全同（同一行）");
   const xs = laid.map((x) => x.bbox[0]);
   assert.deepEqual(xs, [50, 112.5, 175, 237.5], "四列均分左栏宽");
+});
+
+test("v2 hgap 不二次裁决：cols4 带正 hgap 仍 4 列、cols2 带 ratio≥5 仍 2 列（只 honor decision）", () => {
+  // p56 型：ratio 5.03、hgap 0、decision cols2（旧规则会拉成一行四列）
+  const blocks2 = group(100, 8.4, 49, 230);
+  const got2 = detectOptionGroups(makePage(blocks2, { page: 1, groups: entry(0, "cols2", 5.03, 0) }));
+  assert.deepEqual(got2.map((g) => [g.start, g.cols]), [[0, 2]]);
+  // p9 型：ratio 6.97、hgap 0.114952、decision cols4（不得因 hgap>0.01 被拉成 2 列）
+  const blocks4 = group(100, 6.28, 49, 268);
+  const got4 = detectOptionGroups(makePage(blocks4, { page: 1, groups: entry(0, "cols4", 6.97, 0.114952) }));
+  assert.deepEqual(got4.map((g) => [g.start, g.cols]), [[0, 4]]);
+  // p8 型：rate 0.010926、hgap 0.007228、decision keep（旧规则误判 cols2，v2 收紧为 keep）
+  const blocksKeep = group(100, 16.46, 309, 437);
+  const gotKeep = detectOptionGroups(makePage(blocksKeep, { page: 1, groups: [{ page: 1, groupStart: 0, ratio: 1.54, rate: 0.010926, hgap: 0.007228, decision: "keep" }] }));
+  assert.deepEqual(gotKeep, []);
 });
 
 test("清单 keep：跳过不还原（真竖排）；同页 cols2 仍还原", () => {

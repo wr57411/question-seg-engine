@@ -26,6 +26,8 @@ export interface OCMiddleGroup {
   bbox?: number[];
   ratio?: number;
   rate?: number;
+  /** v2 组内水平墨迹间隙（可选；展示层不消费、更不二次裁决，旧快照无此字段）。 */
+  hgap?: number;
   decision?: "cols4" | "cols2" | "keep";
 }
 
