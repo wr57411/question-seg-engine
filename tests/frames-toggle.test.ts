@@ -149,23 +149,34 @@ function bodyDeclares(body: string, props: readonly string[]): boolean {
 
 const css = readFileSync(new URL("stages/stages.css", root), "utf8");
 const rules = parseRules(css);
+const finalCss = readFileSync(new URL("final/final.css", root), "utf8");
+const finalRules = parseRules(finalCss);
 
-/** 每个目标框：裸选择器正则 + 必须声明的属性（任一命中即视为「该框有边框规则」）。 */
-const TARGETS: Array<{ label: string; bare: RegExp; props: readonly string[] }> = [
-  { label: ".blk-line .txt（文本长条框）", bare: /^\.blk-line\s+\.txt$/, props: ["border"] },
-  { label: ".blk-line.kind-image（图片虚线框）", bare: /^\.blk-line\.kind-image$/, props: ["border", "background"] },
-  { label: ".blk-raw.type-text .txt（原料文本框边）", bare: /^\.blk-raw\.type-text\s+\.txt$/, props: ["border-color", "border"] },
-  { label: ".blk-raw.type-image（原料图片框）", bare: /^\.blk-raw\.type-image$/, props: ["border", "background"] },
-  { label: ".blk-raw.type-table（原料表格框）", bare: /^\.blk-raw\.type-table$/, props: ["border", "background"] },
-  { label: ".blk-raw.type-chart（原料图表框）", bare: /^\.blk-raw\.type-chart$/, props: ["border", "background"] },
+/** 目标框选择器尾巴：一 selector 以「自身或空格 + frag」结尾即命中该框（含 #book 等前缀）。 */
+function endsWithTarget(sel: string, frag: string): boolean {
+  return sel === frag || sel.endsWith(` ${frag}`);
+}
+
+/** 每个目标框：选择器尾巴 + 必须声明的属性（任一命中即视为「该框有边框规则」）。 */
+const TARGETS: Array<{ label: string; frag: string; props: readonly string[] }> = [
+  { label: ".blk-line .txt（文本长条框）", frag: ".blk-line .txt", props: ["border", "border-color"] },
+  { label: ".blk-line.kind-image（图片虚线框）", frag: ".blk-line.kind-image", props: ["border", "background"] },
+  { label: ".blk-raw.type-text .txt（原料文本框边）", frag: ".blk-raw.type-text .txt", props: ["border-color", "border"] },
+  { label: ".blk-raw.type-image（原料图片框）", frag: ".blk-raw.type-image", props: ["border", "background"] },
+  { label: ".blk-raw.type-table（原料表格框）", frag: ".blk-raw.type-table", props: ["border", "background"] },
+  { label: ".blk-raw.type-chart（原料图表框）", frag: ".blk-raw.type-chart", props: ["border", "background"] },
 ];
 
 test("CSS 契约：每个目标框的边框规则只存在于 .canvas.frames-on 作用域下（无裸露规则）", () => {
   for (const t of TARGETS) {
-    const scoped = new RegExp(`^\\.canvas\\.frames-on\\s+${t.bare.source.slice(1, -1)}$`);
+    const scopedSel = `.canvas.frames-on ${t.frag}`;
     const hits = rules.filter((r) => bodyDeclares(r.body, t.props));
-    const scopedHits = hits.filter((r) => r.selectors.some((s) => scoped.test(s)));
-    const bareHits = hits.filter((r) => r.selectors.some((s) => t.bare.test(s) && !s.includes("frames-on")));
+    const scopedHits = hits.filter((r) => r.selectors.some((s) => s === scopedSel));
+    // 裸露 = 以目标尾巴结尾且选择器完全不含 frames-on（:not(.frames-on) 门控亦豁免）。
+    // `.blk-raw .txt` 的 transparent 占位边不命中任何 frag（尾巴含 type-*），不误报。
+    const bareHits = hits.filter((r) =>
+      r.selectors.some((s) => endsWithTarget(s, t.frag) && !s.includes("frames-on")),
+    );
 
     assert.ok(scopedHits.length >= 1, `${t.label} 缺 .canvas.frames-on 作用域下的边框规则`);
     assert.deepEqual(
@@ -178,17 +189,43 @@ test("CSS 契约：每个目标框的边框规则只存在于 .canvas.frames-on 
 
 test("CSS 契约：.canvas.frames-on 作用域确实覆盖全部目标框（开时能恢复显示）", () => {
   const scopedSels = rules.flatMap((r) => r.selectors).filter((s) => s.startsWith(".canvas.frames-on "));
-  for (const frag of [
-    ".blk-line .txt",
-    ".blk-line.kind-image",
-    ".blk-raw.type-text .txt",
-    ".blk-raw.type-image",
-    ".blk-raw.type-table",
-    ".blk-raw.type-chart",
-  ]) {
+  for (const t of TARGETS) {
     assert.ok(
-      scopedSels.some((s) => s === `.canvas.frames-on ${frag}`),
-      `缺少 .canvas.frames-on ${frag} 规则`,
+      scopedSels.some((s) => s === `.canvas.frames-on ${t.frag}`),
+      `缺少 .canvas.frames-on ${t.frag} 规则`,
     );
   }
+});
+
+/* ── CSS 契约（final.css）：成品页压制边框的规则必须 :not(.frames-on) 门控 ──
+ * final.css 在 stages.css 之后加载且带 #book 高特指度；若压制规则无门控，
+ * 开框时 stages.css 的 .canvas.frames-on 边框会被压死（Round 1 Critical）。 */
+
+const FINAL_SUPPRESSIONS: Array<{ label: string; sel: string; props: readonly string[] }> = [
+  { label: ".blk-line .txt 压制", sel: "#book .canvas:not(.frames-on) .blk-line .txt", props: ["border-color"] },
+  {
+    label: ".blk-line.kind-image 压制",
+    sel: "#book .canvas:not(.frames-on) .blk-line.kind-image",
+    props: ["border", "background"],
+  },
+];
+
+test("CSS 契约：final.css 的两条边框压制规则存在且均以 :not(.frames-on) 门控（默认关仍压制）", () => {
+  for (const sup of FINAL_SUPPRESSIONS) {
+    const hit = finalRules.filter(
+      (r) => r.selectors.includes(sup.sel) && bodyDeclares(r.body, sup.props),
+    );
+    assert.ok(hit.length >= 1, `final.css 缺门控压制规则 ${sup.sel}（声明 ${sup.props.join("/")}）`);
+  }
+});
+
+test("CSS 契约：final.css 中没有任何 .blk-line 边框规则是无门控的（不含 frames-on 即裸露）", () => {
+  const offenders: string[] = [];
+  for (const r of finalRules) {
+    if (!bodyDeclares(r.body, ["border", "border-color", "background"])) continue;
+    for (const s of r.selectors) {
+      if (s.includes(".blk-line") && !s.includes("frames-on")) offenders.push(s);
+    }
+  }
+  assert.deepEqual(offenders, [], "final.css 存在会压死 frames-on 的无门控 .blk-line 边框规则");
 });

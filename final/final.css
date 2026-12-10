@@ -675,8 +675,8 @@ body.pick-mode #toast { bottom: calc(112px + env(safe-area-inset-bottom)); }
    原版书上没有。题册字号大时被文字盖住看不出来，换到窄行小字的卷（光学，2026-10-27）
    整页就像表格 —— 只有换卷才会暴露。
    图片块的青绿虚线框同理（那是「这里是图片块」的标记，不是图本身的边框）。 */
-#book .blk-line .txt { border-color: transparent; }
-#book .blk-line.kind-image { border: 0; background: none; }
+#book .canvas:not(.frames-on) .blk-line .txt { border-color: transparent; }
+#book .canvas:not(.frames-on) .blk-line.kind-image { border: 0; background: none; }
 
 /* ── 手机端文本流（DECISIONS §88）────────────────────────────────────────────
    手机（较短边 < 500）不跟原卷坐标：纸面等比缩放在 375 宽下正文只有 5-6px，
