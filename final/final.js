@@ -2330,6 +2330,41 @@ function jumpToQuestion(hit) {
   return Boolean(chip);
 }
 
+/**
+ * 按精确 questionId 居中跳转（组卷页「原页」按钮用）：找到该题**第一个片段**所在页，
+ * 把题目几何中心滚到视口中央（避让 sticky 顶栏），并高亮号牌。
+ * 与 jumpToQuestion（按题号，会重号）区别：qid 全局唯一，跨页题定位到起始页片段。
+ * @param {string} qid @returns {boolean}
+ */
+function jumpToQuestionById(qid) {
+  const data = /** @type {any} */ (state.data);
+  if (!data || !qid) return false;
+  for (let pi = 0; pi < (data.pages ?? []).length; pi++) {
+    const p = data.pages[pi];
+    const q = (p.questions ?? []).find((/** @type {any} */ x) => x.id === qid);
+    if (!q || !q.blocks?.length) continue;
+    const canvas = document.querySelector(`#pg-${pi + 1} .canvas`);
+    if (!canvas) continue;
+    const first = canvas.querySelector(`.blk[data-bi="${q.blocks[0]}"]`);
+    if (!first) continue;
+    const lastBi = q.blocks[q.blocks.length - 1];
+    const last = canvas.querySelector(`.blk[data-bi="${lastBi}"]`);
+    const r1 = first.getBoundingClientRect();
+    const r2 = last ? last.getBoundingClientRect() : r1;
+    const midY = window.scrollY + (r1.top + r2.bottom) / 2;
+    const barH = document.querySelector(".fb-bar")?.getBoundingClientRect().height || 0;
+    const top = Math.max(0, midY - (barH + window.innerHeight) / 2);
+    window.scrollTo({ top, behavior: "smooth" });
+    const chip = document.querySelector(`.q-chip[data-qid="${CSS.escape(qid)}"]`);
+    markHit(chip);
+    posLockUntil = Date.now() + 1500;
+    savePosition(pi + 1, true);
+    flash(`已到第 ${q.number} 题（第 ${pi + 1} 页）`);
+    return true;
+  }
+  return false;
+}
+
 /** 搜正文：返回 { pageIndex, blockIndex, snippet }，最多 60 条（再多也没人翻）
  * @param {string} text
  * @returns {HitBlock[]}
@@ -2669,6 +2704,12 @@ async function main() {
   await loadBank();
   await loadDoc(asked);
   if (qs.get("pick") === "1") setPickMode(true);
+  // ?qid= 精确题目定位（组卷页「原页」按钮用）：等两帧布局稳定后把题目居中并高亮。
+  // 优先于 #pg hash 与 ?q 题号跳转（qid 全局唯一，不受重号影响）。
+  const qidParam = qs.get("qid");
+  if (qidParam) {
+    requestAnimationFrame(() => requestAnimationFrame(() => jumpToQuestionById(qidParam)));
+  }
   const hash = /^#pg-(\d+)$/.exec(location.hash);
   if (hash) document.getElementById(`pg-${hash[1]}`)?.scrollIntoView();
   // ?q= 打开即执行一次跳转/搜索（方便收藏"某个搜索"，也让交互可被自动化核对）

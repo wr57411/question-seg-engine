@@ -761,9 +761,9 @@ function buildActs(item) {
   });
   const jump = el("button", "pf-act", "原页");
   jump.type = "button";
-  jump.title = "在成品页打开原册这一页核对";
+  jump.title = "在成品页定位到这道题（画面中央）核对";
   jump.addEventListener("click", () => {
-    window.open(`/final/?doc=${enc(item.doc)}&page=${item.page || 1}`, "_blank", "noopener");
+    window.open(`/final/?doc=${enc(item.doc)}&qid=${enc(item.questionId)}&page=${item.page || 1}`, "_blank", "noopener");
   });
   acts.append(rm, jump);
   return acts;
@@ -825,9 +825,9 @@ function segmentArticle(d) {
     if (d.kind !== "zero" && d.item.stem) box.append(el("p", "pf-fallback", d.item.stem));
     const jump = el("button", "pf-act", "原页");
     jump.type = "button";
-    jump.title = "在成品页打开原册这一页核对";
+    jump.title = "在成品页定位到这道题（画面中央）核对";
     jump.addEventListener("click", () => {
-      window.open(`/final/?doc=${enc(d.item.doc)}&page=${d.item.page || 1}`, "_blank", "noopener");
+      window.open(`/final/?doc=${enc(d.item.doc)}&qid=${enc(d.item.questionId)}&page=${d.item.page || 1}`, "_blank", "noopener");
     });
     box.append(jump);
   }
