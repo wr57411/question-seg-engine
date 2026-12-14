@@ -188,11 +188,15 @@
     margin: 0 0 10px; letter-spacing: .02em;
   }
   #pk-groups { padding: 0; }
+  /* main 命中 stages.css 的 padding:12px 上边距：打印时若不清零，
+     纸面整体下移 12px ⇒ sheet 底超页高 ⇒ 页脚溢出到空白页（实测 4 张纸印 6 页）。 */
+  #pk-main { padding: 0; margin: 0; max-width: none; }
   .pf-stack { gap: 0; }
   .pf-sheet {
-    /* 打印固定 A4 高 297mm：页脚 margin-top:auto 贴到页底（问题 A 已确认修法，
-       只在 print 里做，不动屏幕 aspect-ratio 高度）。 */
-    box-shadow: none; border: none; width: 100%; height: 297mm; aspect-ratio: auto;
+    /* 打印固定 A4 高：297mm 恰满页时，Chrome 舍入溢出会把页脚顶到下一页
+       （实测 4 张纸印出 6 页、含纯页脚页与尾部空白页，B-103 打印复现）⇒ 留 1mm 余量。
+       页脚 margin-top:auto 仍贴到纸底（问题 A 已确认修法，只在 print 里做）。 */
+    box-shadow: none; border: none; width: 100%; height: 296mm; aspect-ratio: auto;
     break-after: page; page-break-after: always;
     /* 四向边距与屏幕同一表达式（变量单位 pt，浏览器换算）。旧写法
        calc(var(--pf-margin-top,42pt) * 0.3528mm) 是长度×长度的非法算式，
