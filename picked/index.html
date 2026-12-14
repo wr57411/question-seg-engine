@@ -49,11 +49,15 @@
 
   <div class="notice" id="notice" hidden></div>
   <div class="pk-hint" id="pk-hint">
-    长按卡片拖动改组卷顺序；「移出」只退出当前组卷、不改成品页的归类；筛选只藏不删，藏了几道顶栏计数会写明。
+    卷面按 A4 双栏排版，题号连续；来源在下方「出处清单」长按拖动改组卷顺序。「移出」只退出当前组卷、不改成品页归类。
   </div>
 
-  <main id="pk-main" aria-label="组卷题卡">
+  <main id="pk-main" aria-label="组卷卷面">
     <section id="pk-groups"></section>
+    <details class="pk-sources" id="pk-sources" open>
+      <summary>出处清单 <span id="pk-source-count"></span> · 长按一行拖动改组卷顺序</summary>
+      <div id="pk-source-list"></div>
+    </details>
     <section class="pk-pool" id="pk-pool" aria-label="题池（不在组卷里的题）">
       <h2>题池 <span id="pool-count" class="pk-count"></span></h2>
       <p class="pk-pool-hint">被筛选藏住或已移出的题在这里，点「加入组卷」回到卡组末尾。</p>

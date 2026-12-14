@@ -24,6 +24,7 @@
     "final/pick-hit.js",
     "final/teach-store.js",
     "topic/topic-model.js",
-    "picked/picked-store.js"
+    "picked/picked-store.js",
+    "picked/paper-flow.js"
   ]
 }
