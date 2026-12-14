@@ -296,6 +296,10 @@ function paperForSegment(page, blockIdx, doc, slotPt) {
         for (const node of /** @type {NodeListOf<HTMLElement>} */ (canvas.querySelectorAll(".blk, .q-chip-wrap, [style*='top:']"))) {
           const t = parseFloat(node.style.top || "");
           if (Number.isFinite(t)) node.style.top = `calc(${t}% * ${page.height} / ${h} - ${(top / h) * 100}%)`;
+          // 高度必须同步换算：只改 top 不改 height 时，图片块容器仍按整页 % 高，
+          // 里面的 img(height:100%; object-fit:contain) 会被矮容器压扁变形。
+          const hh = parseFloat(node.style.height || "");
+          if (Number.isFinite(hh) && hh > 0) node.style.height = `calc(${hh}% * ${page.height} / ${h})`;
         }
         // 题号牌不在 canvas 内（挂在 wrap 留白里），top 需同步平移
         for (const node of /** @type {NodeListOf<HTMLElement>} */ (wrap.querySelectorAll("[style*='top:']"))) {
