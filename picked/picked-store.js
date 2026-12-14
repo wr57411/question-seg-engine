@@ -339,6 +339,26 @@ export function scaleContract(kind, srcColWidthPt, doubleSlotPt, maxSlotPt) {
   return { scale, slotPt, rightInsetPt: RIGHT_INSET_PT, displayWidthPt: src * scale };
 }
 
+/**
+ * 窗口裁剪与缩放契约叠加后的**有效字号倍数**（纯函数）。
+ * 双栏收窗把逻辑宽压到窗口宽（w/page.width），画布像素宽随之等比缩小，
+ * 但字号是固定 px、只由块百分比承担位置换算——字号必须乘同一倍数
+ * effective = (w / page.width) × contract.scale，否则字宽与画布宽错位、
+ * 行末越框被裁（实测教训）。无窗口时传整页宽 ⇒ effective == contract.scale。
+ * @param {number} windowWidthPt 裁剪窗口逻辑宽（无裁剪传整页宽）
+ * @param {number} pageWidthPt 整页逻辑宽
+ * @param {number} contractScale scaleContract 的倍数
+ * @returns {number}
+ */
+export function effectiveScaleForWindow(windowWidthPt, pageWidthPt, contractScale) {
+  const ratio = typeof windowWidthPt === 'number' && Number.isFinite(windowWidthPt) && windowWidthPt > 0
+    && typeof pageWidthPt === 'number' && Number.isFinite(pageWidthPt) && pageWidthPt > 0
+    ? windowWidthPt / pageWidthPt
+    : 1;
+  const scale = typeof contractScale === 'number' && Number.isFinite(contractScale) && contractScale > 0 ? contractScale : 1;
+  return ratio * scale;
+}
+
 /** 当前槽宽合法区间（pt）：与服务端 preferences 守卫 SLOT_MIN/MAX 同口径，前后两端锁同一数值。 */
 export const SLOT_MIN = 180;
 export const SLOT_MAX = 320;

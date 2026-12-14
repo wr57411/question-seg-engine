@@ -9,10 +9,11 @@
  * 等来源信息搬到纸外的「出处清单」。单栏装不下时在块边界续到下一栏并标「（续）」。
  *
  * 数据：`topics/index.json` + 按 doc 懒加载 `stages.json`。
- * 渲染（内部保真）：每题整体用 renderPaper 按原页绝对坐标画成一个不可拆图幅
+ * 渲染（内部保真）：每题整体用 renderPaper 按原页绝对坐标画成保真图幅
  *       （图甲/乙并排、图注在图下、上下关系不重排，2026-12-14 拍板内部保真拼版）；
- *       A4 双栏纸面只是「放图幅的位置」，整题按估高排进左→右→下一页，绝不拆题。
- *       分页纯逻辑在 paper-flow.js（paginateQuestions）。
+ *       A4 双栏纸面只是「放图幅的位置」——2026-12-14 片段分页补正：跨页题按段估高
+ *       独立进栏（段内仍整体保真、绝不重排块），避免整题被推走留栏底大空白。
+ *       分页纯逻辑在 paper-flow.js（paginateQuestions，重复 questionId 按段处理）。
  * 状态：组卷序/筛选/分组存 localStorage，不影响 teach 归属。
  *
  * 解耦红线：只消费快照 JSON + picked/* 纯逻辑 + stages/latex-display.js，不 import src/。
@@ -32,6 +33,7 @@ import {
   removeFromOrder,
   reorder,
   scaleContract,
+  effectiveScaleForWindow,
   effectiveSlotPt,
   segmentsOf,
   serializeState,
@@ -273,15 +275,21 @@ function paperForSegment(page, blockIdx, doc, slotPt, maxContentPt) {
     };
     shiftNodes(/** @type {NodeListOf<HTMLElement>} */ (canvas.querySelectorAll(".blk, [style*='left:']")));
   }
-  // 缩放契约落地（picked-store scaleContract）：canvas 像素宽与字号同步乘 scale
-  // （只缩小不放大）。窗口裁剪已把像素宽按 w/pageW 收过，这里再乘 scale；
-  // 字号只乘 scale——窗口换算已由块百分比承担，双乘会把字缩两次（推导见 store 注释）。
-  if (canvas && contract.scale !== 1) {
+  // 缩放契约落地（picked-store scaleContract）：canvas 像素宽与字号同乘 effective
+  // = (w/page.width) × contract.scale。窗口裁剪已把像素宽按 w/pageW 收过一次，
+  // 这里画布再乘 contract.scale（等价于乘 effective，避免重复乘）；但字号必须
+  // 乘 effective——只乘 contract.scale 会让字宽与已收紧的画布错位（行末越框
+  // 被 overflow:hidden 裁掉，绕排块盖邻行；历史口径错误的实测结论，勿改回）。
+  // 无 colWin 时 w=page.width、effective==contract.scale，行为与旧口径一致。
+  const effective = colWin
+    ? effectiveScaleForWindow(Math.max(40, colWin.x1 - colWin.x0), page.width, contract.scale)
+    : contract.scale;
+  if (canvas && effective !== 1) {
     const curPx0 = parseFloat(canvas.style.width || "");
     if (Number.isFinite(curPx0) && curPx0 > 0) canvas.style.width = `${Math.round(curPx0 * contract.scale)}px`;
     for (const node of /** @type {NodeListOf<HTMLElement>} */ (wrap.querySelectorAll("[style*='font-size']"))) {
       const fs0 = parseFloat(node.style.fontSize || "");
-      if (Number.isFinite(fs0) && fs0 > 0) node.style.fontSize = `${(fs0 * contract.scale).toFixed(2)}px`;
+      if (Number.isFinite(fs0) && fs0 > 0) node.style.fontSize = `${(fs0 * effective).toFixed(2)}px`;
     }
   }
   if (canvas && blocks.length) {
@@ -323,69 +331,79 @@ function paperForSegment(page, blockIdx, doc, slotPt, maxContentPt) {
 }
 
 /**
- * 一题的估高（pt）：快照块 bbox 并集高 × scaleContract 倍数（slotPt）。
- * 只用于分页决策（整题进哪一栏）；跨页题按片段分别估、顺序衔接。
+ * 单片段的估高（pt）：该段块 bbox 并集高（+12pt 余量）× 该段 scaleContract 倍数。
+ * 供片段分页逐段估高（跨页题每段独立进栏，不再整题估高把整题推走造成栏底大空白）。
  * @param {string} doc
- * @param {string} questionId
+ * @param {import("./picked-store.js").Segment} sg
  * @param {number} slotPt
  * @returns {number}
  */
-// 有效槽宽：左右边距变大时可用栏宽变窄，请求槽宽超过可用栏宽会横向溢出。
-// 取 min(请求, 可用) 只缩小不放大（与契约 scale=min(1,…) 一致），保证不溢出。
-function estHeightPt(doc, questionId, slotPt) {
+function estSegmentHeightPt(doc, sg, slotPt) {
   const snap = snaps.get(doc);
-  if (snap) {
-    const segs = segmentsOf(snap, questionId);
-    let h = 0;
-    for (const sg of segs) {
-      const pg = snap.pages[sg.pageIndex];
-      if (!pg) continue;
-      const keep = new Set(sg.blocks);
-      let y0 = Number.POSITIVE_INFINITY;
-      let y1 = 0;
-      let x0 = Number.POSITIVE_INFINITY;
-      let x1 = 0;
-      for (const b of pg.blocks) {
-        if (!keep.has(b.i) || !Array.isArray(b.bbox) || b.bbox.length < 4) continue;
-        y0 = Math.min(y0, b.bbox[1]); y1 = Math.max(y1, b.bbox[3]);
-        x0 = Math.min(x0, b.bbox[0]); x1 = Math.max(x1, b.bbox[2]);
-      }
-      if (Number.isFinite(y0) && y1 > y0) {
-        const lay = layoutOf(pg, sg.blocks);
-        const srcColW = lay.kind === "double" && !lay.spansBoth
-          ? (lay.side === "left" ? lay.info.midPt - lay.info.leftPt : lay.info.rightPt - lay.info.midPt)
-          : lay.info.widthPt;
-        const scale = scaleContract(lay.kind === "double" && lay.spansBoth ? "single" : lay.kind, srcColW, slotPt).scale;
-        h += (y1 - y0 + 12) * scale;
-      }
+  const pg = snap?.pages[sg.pageIndex];
+  if (snap && pg) {
+    const keep = new Set(sg.blocks);
+    let y0 = Number.POSITIVE_INFINITY;
+    let y1 = 0;
+    for (const b of pg.blocks) {
+      if (!keep.has(b.i) || !Array.isArray(b.bbox) || b.bbox.length < 4) continue;
+      y0 = Math.min(y0, b.bbox[1]); y1 = Math.max(y1, b.bbox[3]);
     }
-    if (h > 0) return h;
+    if (Number.isFinite(y0) && y1 > y0) {
+      const lay = layoutOf(pg, sg.blocks);
+      const srcColW = lay.kind === "double" && !lay.spansBoth
+        ? (lay.side === "left" ? lay.info.midPt - lay.info.leftPt : lay.info.rightPt - lay.info.midPt)
+        : lay.info.widthPt;
+      const scale = scaleContract(lay.kind === "double" && lay.spansBoth ? "single" : lay.kind, srcColW, slotPt).scale;
+      return (y1 - y0 + 12) * scale;
+    }
   }
   return 120;
 }
 
 /**
- * 一道题 → 不可拆保真图幅节点（题号在画幅外左上，来源不进纸；续段不重复题号只标「（续）」）。
+ * 一题拆成逐段分页条目（同 questionId 可多次出现、保持片段顺序）。
+ * 快照未就绪/无片段时回退单条 120pt，DOM 由 fidelityQuestionNode 兜底文案。
+ * @param {string} doc
+ * @param {string} questionId
+ * @param {number} slotPt
+ * @returns {{ questionId: string, heightPt: number }[]}
+ */
+function segmentItemsOf(doc, questionId, slotPt) {
+  const snap = snaps.get(doc);
+  const segs = snap ? segmentsOf(snap, questionId) : [];
+  if (!segs.length) return [{ questionId, heightPt: 120 }];
+  return segs.map((sg) => ({ questionId, heightPt: estSegmentHeightPt(doc, sg, slotPt) }));
+}
+
+/**
+ * 一个片段 → 保真图幅节点（题号在画幅外左上，来源不进纸；续段标「（续）」不重复题号）。
+ * 片段分页后每段独立成节点进栏（renderPaperStack 按段渲染）；不传 segIndex 时
+ * 渲染全部片段（旧口径兼容）。纯函数签名便于测试：fidelitySegmentsOf 给出段序。
  * @param {import("./picked-store.js").PoolItem} item
  * @param {number} ordinal 全局组卷序号
  * @param {number} slotPt 当前槽宽（pt）
  * @param {number} [maxContentPt] 可用内容宽上限（pt，左右边距决定）
+ * @param {number} [segIndex] 只渲染第几段（缺省全部）；续段（>0）不挂 pf-acts
  * @returns {HTMLElement}
  */
-function fidelityQuestionNode(item, ordinal, slotPt, maxContentPt) {
+function fidelityQuestionNode(item, ordinal, slotPt, maxContentPt, segIndex) {
   const box = el("article", "pf-q");
   box.dataset.questionId = item.questionId;
   const snap = snaps.get(item.doc);
   const segs = snap ? segmentsOf(snap, item.questionId) : [];
+  const onlySeg = typeof segIndex === "number" && segIndex >= 0;
   if (!snap || !segs.length) {
     // 快照未就绪兜底：只给题干文本，绝不含册名/原题号（那是纸外出处清单的内容）。
     box.append(el("span", "pf-num", `${ordinal}.`));
     box.append(el("p", "pf-fallback", "【快照未就绪，题干文本兜底】"));
     if (item.stem) box.append(el("p", "pf-fallback", item.stem));
   } else {
-    segs.forEach((sg, i) => {
+    const renderSegs = onlySeg ? [{ sg: segs[segIndex], i: segIndex }] : segs.map((sg, i) => ({ sg, i }));
+    for (const { sg, i } of renderSegs) {
+      if (!sg) continue;
       const page = snap.pages[sg.pageIndex];
-      if (!page) return;
+      if (!page) continue;
       const wrapBox = el("div", "pf-seg");
       const num = el("span", "pf-num", i === 0 ? `${ordinal}.` : "（续）");
       wrapBox.append(num);
@@ -399,8 +417,9 @@ function fidelityQuestionNode(item, ordinal, slotPt, maxContentPt) {
       for (const chip of wrap.querySelectorAll(".q-chip, .q-chip-wrap, [class*='q-chip']")) chip.remove();
       wrapBox.append(wrap);
       box.append(wrapBox);
-    });
+    }
   }
+  if (onlySeg && (segIndex ?? 0) > 0) return box; // 续段独立节点不挂操作钮（首段才挂，避免重复操作区）
   const acts = el("span", "pf-acts");
   const rm = el("button", "pf-act", "移出");
   rm.type = "button";
@@ -440,11 +459,15 @@ function fidelityQuestionNode(item, ordinal, slotPt, maxContentPt) {
     stack.style.setProperty("--pf-margin-bottom", `${margins.marginBottomPt}pt`);
     stack.style.setProperty("--pf-margin-left", `${margins.marginLeftPt}pt`);
     stack.style.setProperty("--pf-margin-right", `${margins.marginRightPt}pt`);
+  // 片段分页：跨页题拆成逐段条目（同 questionId 多次、保持段序），每段估高独立进栏。
   const paged = paginateQuestions(
-    items.map((item) => ({ questionId: item.questionId, heightPt: estHeightPt(item.doc, item.questionId, effSlot) })),
+    items.flatMap((item) => segmentItemsOf(item.doc, item.questionId, effSlot)),
     cap,
   );
   const byQ = new Map(items.map((x) => [x.questionId, x]));
+  // 段序游标：paginate 按全局顺序输出 left→right，逐条消费即为该题第几段。
+  /** @type {Map<string, number>} */
+  const segCursor = new Map();
   paged.pages.forEach((page, pi) => {
     const sheet = el("section", "pf-sheet");
     sheet.style.setProperty("--pf-margin-top", `${margins.marginTopPt}pt`);
@@ -457,7 +480,9 @@ function fidelityQuestionNode(item, ordinal, slotPt, maxContentPt) {
       for (const qid of page[side]) {
         const item = byQ.get(qid);
         if (!item) continue;
-        const node = fidelityQuestionNode(item, ordinals.get(qid) ?? 0, effSlot, box.contentWidthPt);
+        const segIdx = segCursor.get(qid) ?? 0;
+        segCursor.set(qid, segIdx + 1);
+        const node = fidelityQuestionNode(item, ordinals.get(qid) ?? 0, effSlot, box.contentWidthPt, segIdx);
         node.style.setProperty("--pf-scale", "1");
         col.append(node);
       }

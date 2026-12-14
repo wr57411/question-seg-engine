@@ -23,6 +23,7 @@ import {
   parseState,
   sortByColumnKind,
   scaleContract,
+  effectiveScaleForWindow,
   SLOT_WIDTH_PT,
   SLOT_MIN,
   SLOT_MAX,
@@ -247,6 +248,20 @@ test("缩放契约：只缩小不放大、右留白0.5cm、数值与实测栏宽
   // 坏输入不崩不放大
   assert.equal(scaleContract("double", 0).scale, 1);
   assert.equal(scaleContract("double", NaN).scale, 1);
+});
+
+test("有效字号倍数：窗口比 × 契约倍数；无窗口时等于契约倍数（问题 C 回归）", () => {
+  // 无 colWin（窗口=整页宽）⇒ effective == contract.scale，旧行为不变
+  assert.ok(Math.abs(effectiveScaleForWindow(596, 596, 0.8) - 0.8) < 1e-12);
+  // colWin 把逻辑宽收紧到 244/596 ⇒ 字号须再乘窗口比（不能只乘 contract.scale，
+  // 否则字宽与已收紧画布错位、行末越框被裁）
+  const eff = effectiveScaleForWindow(244, 596, 0.9);
+  assert.ok(Math.abs(eff - (244 / 596) * 0.9) < 1e-12);
+  assert.ok(eff < 0.9, "收窗后 effective 小于 contract.scale（字号跟画布同缩）");
+  // 坏输入回 1×contract.scale，不放大
+  assert.ok(Math.abs(effectiveScaleForWindow(0, 596, 0.7) - 0.7) < 1e-12);
+  assert.ok(Math.abs(effectiveScaleForWindow(244, NaN, 0.7) - 0.7) < 1e-12);
+  assert.equal(effectiveScaleForWindow(244, 596, 0), 244 / 596);
 });
 
 test("一键导出入口真实存在且与页面按钮接线一致", () => {

@@ -1,6 +1,7 @@
-// tests/paper-flow.test.ts — A4 保真拼版分页纯逻辑：整题图幅按估高排进双栏。
-// 2026-12-14 内部保真拍板后，块级流式分页（flowBlocks/paginate）已废弃删除，
-// 只留整题分页 paginateQuestions：左栏→右栏→下一页，整题不可拆，页码连续。
+// tests/paper-flow.test.ts — A4 保真拼版分页纯逻辑：片段图幅按估高排进双栏。
+// 2026-12-14 内部保真拍板后，块级流式分页（flowBlocks/paginate）已废弃删除；
+// 片段分页补正（问题 B）：paginateQuestions 按片段条目分页，同 questionId 可重复
+// 出现多段、各段独立进栏，左栏→右栏→下一页，页码连续。段内保真由 picked.js 保证。
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -25,8 +26,8 @@ test("短题按序填左栏→右栏，顺序不乱、不丢", () => {
   assert.deepEqual([...r.pages[0]!.left, ...r.pages[0]!.right], ["q1", "q2", "q3"]);
 });
 
-test("整题不可拆：当前栏剩余不足整题时整题移下一栏", () => {
-  // cap=200：左栏放 q1(120)+gap10+q2(60)=190，再放 q3(60) 超 → q3 进右栏（不拆 q3）
+test("段不可拆：当前栏剩余不足该段时整段移下一栏（段内不切块）", () => {
+  // cap=200：左栏放 q1(120)+gap10+q2(60)=190，再放 q3(60) 超 → q3 进右栏（不拆 q3 本段）
   const r = paginateQuestions(
     [
       { questionId: "q1", heightPt: 120 },
@@ -36,7 +37,27 @@ test("整题不可拆：当前栏剩余不足整题时整题移下一栏", () =>
     200,
   );
   assert.deepEqual(r.pages[0]!.left, ["q1", "q2"]);
-  assert.deepEqual(r.pages[0]!.right, ["q3"], "q3 整题在右栏，不被切成两半");
+  assert.deepEqual(r.pages[0]!.right, ["q3"], "q3 本段在右栏，不被切成两半");
+});
+
+test("片段分页：同 questionId 两段可分落连续栏位、段序保持、无丢失（问题 B 回归）", () => {
+  // 跨页题 X 两段高 100/190：栏容量 300。前面塞 Y(170) 使左栏只剩 ~120——
+  // 整题口径 (100+190=290) 放不进剩余、会被整体推走；片段口径第一段进左栏填空，
+  // 第二段进右栏，顺序连续、不吞内容。
+  const r = paginateQuestions(
+    [
+      { questionId: "Y", heightPt: 170 },
+      { questionId: "X", heightPt: 100 },
+      { questionId: "X", heightPt: 190 },
+      { questionId: "Z", heightPt: 50 },
+    ],
+    300,
+  );
+  const flat = r.pages.flatMap((p) => [...p.left, ...p.right]);
+  assert.deepEqual(flat, ["Y", "X", "X", "Z"], "重复 id 按段出现、顺序不乱不多不少");
+  assert.ok(r.pages[0]!.left.includes("X"), "X 第一段填入左栏剩余空间，不被整题口径推走");
+  assert.ok(r.pages[0]!.right.includes("X"), "X 第二段落下一栏（右栏）");
+  assert.ok(r.pages[0]!.left.indexOf("X") > r.pages[0]!.left.indexOf("Y"), "段序：Y 先、X 段一后");
 });
 
 test("右栏满翻页、页码连续、题序全局连续", () => {
