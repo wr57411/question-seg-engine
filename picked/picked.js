@@ -20,13 +20,11 @@
 
 import { CANVAS_W, el, enc, renderPaper } from "../stages/reconstruct.js";
 import {
-  CANVAS_W as _unusedCanvasW,
-} from "../stages/reconstruct.js";
-import {
   addToOrder,
   applyFilters,
   clampMarginYPt,
   columnInfoOf,
+  contentBoxPt,
   groupPool,
   orderItems,
   parseState,
@@ -34,9 +32,10 @@ import {
   removeFromOrder,
   reorder,
   scaleContract,
+  effectiveSlotPt,
   segmentsOf,
   serializeState,
-  stepMarginY,
+  stepMargin,
   stepSlotWidth,
   SLOT_MAX,
   SLOT_MIN,
@@ -70,9 +69,18 @@ const els = {
   slotMinus: /** @type {HTMLButtonElement} */ ($("slot-minus")),
   slotPlus: /** @type {HTMLButtonElement} */ ($("slot-plus")),
   slotVal: /** @type {HTMLElement} */ ($("slot-val")),
-  marginMinus: /** @type {HTMLButtonElement} */ ($("margin-minus")),
-  marginPlus: /** @type {HTMLButtonElement} */ ($("margin-plus")),
-  marginVal: /** @type {HTMLElement} */ ($("margin-val")),
+  mtMinus: /** @type {HTMLButtonElement} */ ($("mt-minus")),
+  mtPlus: /** @type {HTMLButtonElement} */ ($("mt-plus")),
+  mtVal: /** @type {HTMLElement} */ ($("mt-val")),
+  mbMinus: /** @type {HTMLButtonElement} */ ($("mb-minus")),
+  mbPlus: /** @type {HTMLButtonElement} */ ($("mb-plus")),
+  mbVal: /** @type {HTMLElement} */ ($("mb-val")),
+  mlMinus: /** @type {HTMLButtonElement} */ ($("ml-minus")),
+  mlPlus: /** @type {HTMLButtonElement} */ ($("ml-plus")),
+  mlVal: /** @type {HTMLElement} */ ($("ml-val")),
+  mrMinus: /** @type {HTMLButtonElement} */ ($("mr-minus")),
+  mrPlus: /** @type {HTMLButtonElement} */ ($("mr-plus")),
+  mrVal: /** @type {HTMLElement} */ ($("mr-val")),
   printBtn: /** @type {HTMLButtonElement} */ ($("pk-print")),
   pdfBtn: /** @type {HTMLButtonElement} */ ($("pk-pdf")),
 };
@@ -166,8 +174,9 @@ function layoutOf(page, blockIdx) {
  * @param {number[]} blockIdx 页内下标（快照 questions[].blocks）
  * @param {string} doc
  * @param {number} slotPt 当前双栏槽宽（pt，用户可调）
+ * @param {number} [maxContentPt] 可用内容宽上限（左右边距决定；缺省不限）
  */
-function paperForSegment(page, blockIdx, doc, slotPt) {
+function paperForSegment(page, blockIdx, doc, slotPt, maxContentPt) {
   const lay = layoutOf(page, blockIdx);
   const keep = new Set(blockIdx);
   const remap = new Map();
@@ -235,7 +244,7 @@ function paperForSegment(page, blockIdx, doc, slotPt) {
   const srcColW = lay.kind === "double" && !lay.spansBoth
     ? (lay.side === "left" ? lay.info.midPt - lay.info.leftPt : lay.info.rightPt - lay.info.midPt)
     : lay.info.widthPt;
-  const contract = scaleContract(lay.kind === "double" && lay.spansBoth ? "single" : lay.kind, srcColW, slotPt);
+  const contract = scaleContract(lay.kind === "double" && lay.spansBoth ? "single" : lay.kind, srcColW, slotPt, maxContentPt);
   const colWin = lay.kind === "double" && !lay.spansBoth && blockX
     ? { x0: Math.max(0, blockX.x0 - 4), x1: Math.min(page.width, blockX.x1 + 4) }
     : null;
@@ -321,6 +330,8 @@ function paperForSegment(page, blockIdx, doc, slotPt) {
  * @param {number} slotPt
  * @returns {number}
  */
+// 有效槽宽：左右边距变大时可用栏宽变窄，请求槽宽超过可用栏宽会横向溢出。
+// 取 min(请求, 可用) 只缩小不放大（与契约 scale=min(1,…) 一致），保证不溢出。
 function estHeightPt(doc, questionId, slotPt) {
   const snap = snaps.get(doc);
   if (snap) {
@@ -358,9 +369,10 @@ function estHeightPt(doc, questionId, slotPt) {
  * @param {import("./picked-store.js").PoolItem} item
  * @param {number} ordinal 全局组卷序号
  * @param {number} slotPt 当前槽宽（pt）
+ * @param {number} [maxContentPt] 可用内容宽上限（pt，左右边距决定）
  * @returns {HTMLElement}
  */
-function fidelityQuestionNode(item, ordinal, slotPt) {
+function fidelityQuestionNode(item, ordinal, slotPt, maxContentPt) {
   const box = el("article", "pf-q");
   box.dataset.questionId = item.questionId;
   const snap = snaps.get(item.doc);
@@ -377,7 +389,7 @@ function fidelityQuestionNode(item, ordinal, slotPt) {
       const wrapBox = el("div", "pf-seg");
       const num = el("span", "pf-num", i === 0 ? `${ordinal}.` : "（续）");
       wrapBox.append(num);
-      const wrap = paperForSegment(page, sg.blocks, item.doc, slotPt);
+      const wrap = paperForSegment(page, sg.blocks, item.doc, slotPt, maxContentPt);
       // 题面首行内嵌的原题号（如「1. [广东…]」）是来源信息：只剥本片段首块行首号，卷面题号已在画幅外。
       const firstBlk = wrap.querySelector(".blk .txt");
       if (firstBlk && i === 0 && firstBlk.textContent) {
@@ -417,27 +429,35 @@ function fidelityQuestionNode(item, ordinal, slotPt) {
  * @param {Map<string, number>} ordinals
  * @param {number} pageStart 本组首页的全局页码（多专题组接续）
  * @param {number} slotPt 当前槽宽（pt）
- * @param {number} marginYPt 当前上下页边距（pt）
- */
-function renderPaperStack(items, ordinals, pageStart, slotPt, marginYPt) {
-  const stack = el("div", "pf-stack");
-  const cap = 842 - 2 * marginYPt - 24; // A4 高 842 − 上下边距 − 页脚预留
-  stack.style.setProperty("--pf-margin-y", `${marginYPt}pt`);
+   * @param {{ marginTopPt: number, marginBottomPt: number, marginLeftPt: number, marginRightPt: number }} margins 四向页边距（pt）
+   */
+  function renderPaperStack(items, ordinals, pageStart, slotPt, margins) {
+    const stack = el("div", "pf-stack");
+    const box = contentBoxPt(margins);
+    const cap = box.contentHeightPt - 24; // 内容高 − 页脚预留
+    const effSlot = effectiveSlotPt(slotPt, margins); // 左右边距变大 → 槽自动收窄
+    stack.style.setProperty("--pf-margin-top", `${margins.marginTopPt}pt`);
+    stack.style.setProperty("--pf-margin-bottom", `${margins.marginBottomPt}pt`);
+    stack.style.setProperty("--pf-margin-left", `${margins.marginLeftPt}pt`);
+    stack.style.setProperty("--pf-margin-right", `${margins.marginRightPt}pt`);
   const paged = paginateQuestions(
-    items.map((item) => ({ questionId: item.questionId, heightPt: estHeightPt(item.doc, item.questionId, slotPt) })),
+    items.map((item) => ({ questionId: item.questionId, heightPt: estHeightPt(item.doc, item.questionId, effSlot) })),
     cap,
   );
   const byQ = new Map(items.map((x) => [x.questionId, x]));
   paged.pages.forEach((page, pi) => {
     const sheet = el("section", "pf-sheet");
-    sheet.style.setProperty("--pf-margin-y", `${marginYPt}pt`);
+    sheet.style.setProperty("--pf-margin-top", `${margins.marginTopPt}pt`);
+    sheet.style.setProperty("--pf-margin-bottom", `${margins.marginBottomPt}pt`);
+    sheet.style.setProperty("--pf-margin-left", `${margins.marginLeftPt}pt`);
+    sheet.style.setProperty("--pf-margin-right", `${margins.marginRightPt}pt`);
     const cols = el("div", "pf-cols");
     for (const side of /** @type {const} */ (["left", "right"])) {
       const col = el("div", `pf-col pf-col-${side}`);
       for (const qid of page[side]) {
         const item = byQ.get(qid);
         if (!item) continue;
-        const node = fidelityQuestionNode(item, ordinals.get(qid) ?? 0, slotPt);
+        const node = fidelityQuestionNode(item, ordinals.get(qid) ?? 0, effSlot, box.contentWidthPt);
         node.style.setProperty("--pf-scale", "1");
         col.append(node);
       }
@@ -592,7 +612,10 @@ function render() {
       seen.add(item.questionId);
       groupItems.push(item);
     }
-    const stack = renderPaperStack(groupItems, ordinals, pageCursor, state.slotWidthPt, state.marginYPt);
+    const stack = renderPaperStack(groupItems, ordinals, pageCursor, state.slotWidthPt, {
+      marginTopPt: state.marginTopPt, marginBottomPt: state.marginBottomPt,
+      marginLeftPt: state.marginLeftPt, marginRightPt: state.marginRightPt,
+    });
     els.groups.append(stack);
     pageCursor += stack.querySelectorAll(".pf-sheet").length;
   }
@@ -675,7 +698,12 @@ let prefTimer = 0;
 function schedulePrefSync() {
   window.clearTimeout(prefTimer);
   prefTimer = window.setTimeout(() => {
-    const body = { version: 1, slotWidthPt: state.slotWidthPt, marginYPt: state.marginYPt, updatedAt: new Date().toISOString() };
+    const body = {
+      version: 1, slotWidthPt: state.slotWidthPt,
+      marginTopPt: state.marginTopPt, marginBottomPt: state.marginBottomPt,
+      marginLeftPt: state.marginLeftPt, marginRightPt: state.marginRightPt,
+      updatedAt: new Date().toISOString(),
+    };
     fetch("/api/teach?scope=preferences", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -694,9 +722,18 @@ function refreshPrefControls() {
   els.slotVal.textContent = `${state.slotWidthPt}pt`;
   els.slotMinus.disabled = state.slotWidthPt <= SLOT_MIN;
   els.slotPlus.disabled = state.slotWidthPt >= SLOT_MAX;
-  els.marginVal.textContent = `${state.marginYPt}pt`;
-  els.marginMinus.disabled = state.marginYPt <= MARGIN_MIN;
-  els.marginPlus.disabled = state.marginYPt >= MARGIN_MAX;
+  els.mtVal.textContent = `${state.marginTopPt}pt`;
+  els.mtMinus.disabled = state.marginTopPt <= MARGIN_MIN;
+  els.mtPlus.disabled = state.marginTopPt >= MARGIN_MAX;
+  els.mbVal.textContent = `${state.marginBottomPt}pt`;
+  els.mbMinus.disabled = state.marginBottomPt <= MARGIN_MIN;
+  els.mbPlus.disabled = state.marginBottomPt >= MARGIN_MAX;
+  els.mlVal.textContent = `${state.marginLeftPt}pt`;
+  els.mlMinus.disabled = state.marginLeftPt <= MARGIN_MIN;
+  els.mlPlus.disabled = state.marginLeftPt >= MARGIN_MAX;
+  els.mrVal.textContent = `${state.marginRightPt}pt`;
+  els.mrMinus.disabled = state.marginRightPt <= MARGIN_MIN;
+  els.mrPlus.disabled = state.marginRightPt >= MARGIN_MAX;
 }
 
 /**
@@ -711,8 +748,14 @@ async function loadCloudPrefs() {
     if (!j || typeof j !== "object") throw new Error("bad");
     if (typeof j.slotWidthPt === "number" && Number.isFinite(j.slotWidthPt))
       state.slotWidthPt = Math.min(SLOT_MAX, Math.max(SLOT_MIN, j.slotWidthPt));
-    if (typeof j.marginYPt === "number" && Number.isFinite(j.marginYPt))
-      state.marginYPt = clampMarginYPt(j.marginYPt);
+    // 四向边距云端优先；旧云端文件只有 marginYPt（上下统一）时迁移为上下同值
+    const migY = typeof j.marginYPt === "number" && Number.isFinite(j.marginYPt) ? clampMarginYPt(j.marginYPt) : null;
+    if (typeof j.marginTopPt === "number" && Number.isFinite(j.marginTopPt)) state.marginTopPt = clampMarginYPt(j.marginTopPt);
+    else if (migY !== null) state.marginTopPt = migY;
+    if (typeof j.marginBottomPt === "number" && Number.isFinite(j.marginBottomPt)) state.marginBottomPt = clampMarginYPt(j.marginBottomPt);
+    else if (migY !== null) state.marginBottomPt = migY;
+    if (typeof j.marginLeftPt === "number" && Number.isFinite(j.marginLeftPt)) state.marginLeftPt = clampMarginYPt(j.marginLeftPt);
+    if (typeof j.marginRightPt === "number" && Number.isFinite(j.marginRightPt)) state.marginRightPt = clampMarginYPt(j.marginRightPt);
     save();
     return true;
   } catch {
@@ -729,16 +772,81 @@ els.slotPlus.addEventListener("click", () => {
   state.slotWidthPt = stepSlotWidth(state.slotWidthPt, 1);
   save(); refreshPrefControls(); schedulePrefSync(); render();
 });
-els.marginMinus.addEventListener("click", () => {
-  state.marginYPt = stepMarginY(state.marginYPt, -1);
-  save(); refreshPrefControls(); schedulePrefSync(); render();
+/**
+ * 四向边距统一接线：key=状态字段，minus/plus 两个按钮。
+ * @param {HTMLButtonElement} minusEl
+ * @param {HTMLButtonElement} plusEl
+ * @param {"marginTopPt" | "marginBottomPt" | "marginLeftPt" | "marginRightPt"} key
+ */
+function bindMarginButton(minusEl, plusEl, key) {
+  minusEl?.addEventListener("click", () => {
+    state[key] = stepMargin(state[key], -1);
+    save(); refreshPrefControls(); schedulePrefSync(); render();
+  });
+  plusEl?.addEventListener("click", () => {
+    state[key] = stepMargin(state[key], 1);
+    save(); refreshPrefControls(); schedulePrefSync(); render();
+  });
+}
+bindMarginButton(els.mtMinus, els.mtPlus, "marginTopPt");
+bindMarginButton(els.mbMinus, els.mbPlus, "marginBottomPt");
+bindMarginButton(els.mlMinus, els.mlPlus, "marginLeftPt");
+bindMarginButton(els.mrMinus, els.mrPlus, "marginRightPt");
+/**
+ * 打印前命名（异步）：弹框提醒命名；确认后把名字写进卷面顶部标题并设为文档标题
+ * （Chrome 打印另存 PDF 时默认以文档标题命名文件）；取消则不打印。
+ * 必须在 `close` 回调里写标题：showModal 的同步返回在 Chrome 里早于 submit 处理。
+ * @returns {Promise<boolean>}
+ */
+function askPaperName() {
+  const dlg = /** @type {HTMLDialogElement | null} */ ($("paper-name-dialog"));
+  const input = /** @type {HTMLInputElement | null} */ ($("paper-name-input"));
+  if (!dlg || !input) return Promise.resolve(true);
+  const prev = document.title;
+  return new Promise((resolve) => {
+    const onSubmit = (/** @type {SubmitEvent} */ e) => {
+      e.preventDefault();
+      dlg.close("ok");
+    };
+    const onClose = () => {
+      dlg.removeEventListener("close", onClose);
+      $("paper-name-form")?.removeEventListener("submit", onSubmit);
+      if (dlg.returnValue !== "ok") {
+        document.title = prev;
+        resolve(false);
+        return;
+      }
+      const name = input.value.trim() || "组卷试卷";
+      document.title = name;
+      // 标题只进第一页顶部（真实卷子只在首页有题名；多页重复注入是错的）
+      const firstSheet = document.querySelector(".pf-sheet");
+      if (firstSheet) {
+        // 清理历史可能误注入到后续页的残留标题（兼容旧会话）
+        for (const s of document.querySelectorAll(".pf-sheet .pf-paper-title")) s.remove();
+        const existing = /** @type {HTMLElement | null} */ (firstSheet.querySelector(".pf-paper-title"));
+        const t = existing ?? el("div", "pf-paper-title", "");
+        if (!firstSheet.contains(t)) firstSheet.prepend(t);
+        t.textContent = name;
+      }
+      showToast(`试卷「${name}」已命名，开始打印`);
+      resolve(true);
+    };
+    dlg.addEventListener("close", onClose);
+    $("paper-name-form")?.addEventListener("submit", onSubmit, { once: true });
+    try {
+      dlg.showModal();
+    } catch {
+      dlg.removeEventListener("close", onClose);
+      resolve(true); // 弹框不可用时不阻断打印
+    }
+  });
+}
+els.printBtn.addEventListener("click", async () => {
+  if (!(await askPaperName())) return;
+  window.print();
 });
-els.marginPlus.addEventListener("click", () => {
-  state.marginYPt = stepMarginY(state.marginYPt, 1);
-  save(); refreshPrefControls(); schedulePrefSync(); render();
-});
-els.printBtn.addEventListener("click", () => window.print());
-els.pdfBtn.addEventListener("click", () => {
+els.pdfBtn.addEventListener("click", async () => {
+  if (!(await askPaperName())) return;
   showToast("在打印对话框选择「另存为 PDF」即可得到可下载文件");
   window.print();
 });

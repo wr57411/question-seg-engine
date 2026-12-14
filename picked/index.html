@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>组卷预览 · 挑完的题</title>
-  <!-- 纸面样式与成品页同源（stages.css 的 .canvas/.blk/.q-chip），否则「一样」只是口号 -->
+  <!-- 只显卷面内容：屏蔽反馈浮层等页面 chrome 的打印污染（浏览器页眉页脚由 @page margin 控制，见 picked.css） -->
   <link rel="stylesheet" href="../stages/stages.css" />
   <link rel="stylesheet" href="../final/final.css" />
   <link rel="stylesheet" href="./picked.css" />
@@ -56,10 +56,28 @@
       <button type="button" id="slot-plus" aria-label="增大槽宽">+</button>
     </span>
     <span class="pk-tool">
-      <span class="pk-tool-label">上下页边距</span>
-      <button type="button" id="margin-minus" aria-label="减小上下页边距">−</button>
-      <span id="margin-val" aria-live="polite">42pt</span>
-      <button type="button" id="margin-plus" aria-label="增大上下页边距">+</button>
+      <span class="pk-tool-label">上边距</span>
+      <button type="button" id="mt-minus" aria-label="减小上页边距">−</button>
+      <span id="mt-val" aria-live="polite">42pt</span>
+      <button type="button" id="mt-plus" aria-label="增大上页边距">+</button>
+    </span>
+    <span class="pk-tool">
+      <span class="pk-tool-label">下边距</span>
+      <button type="button" id="mb-minus" aria-label="减小下页边距">−</button>
+      <span id="mb-val" aria-live="polite">42pt</span>
+      <button type="button" id="mb-plus" aria-label="增大下页边距">+</button>
+    </span>
+    <span class="pk-tool">
+      <span class="pk-tool-label">左边距</span>
+      <button type="button" id="ml-minus" aria-label="减小左页边距">−</button>
+      <span id="ml-val" aria-live="polite">42pt</span>
+      <button type="button" id="ml-plus" aria-label="增大左页边距">+</button>
+    </span>
+    <span class="pk-tool">
+      <span class="pk-tool-label">右边距</span>
+      <button type="button" id="mr-minus" aria-label="减小右页边距">−</button>
+      <span id="mr-val" aria-live="polite">42pt</span>
+      <button type="button" id="mr-plus" aria-label="增大右页边距">+</button>
     </span>
     <span class="pk-tool pk-tool-actions">
       <button type="button" id="pk-print">打印卷面</button>
@@ -84,6 +102,19 @@
       <div id="pool-list"></div>
     </section>
   </main>
+
+  <!-- 试卷命名弹框：打印/导出前先给卷子命名；名字进卷面标题，并决定导出 PDF 文件名 -->
+  <dialog class="paper-name-dialog" id="paper-name-dialog" aria-labelledby="paper-name-title">
+    <form method="dialog" id="paper-name-form">
+      <h2 id="paper-name-title">给这份试卷起个名字</h2>
+      <p class="paper-name-hint">名字会显示在卷面顶部，并作为导出 PDF 的文件名。</p>
+      <input id="paper-name-input" type="text" maxlength="60" placeholder="例如：高一物理周测 · 第一次组卷" autocomplete="off" />
+      <div class="paper-name-actions">
+        <button type="submit" value="ok" id="paper-name-ok">开始打印</button>
+        <button type="button" id="paper-name-cancel">取消</button>
+      </div>
+    </form>
+  </dialog>
 
   <div class="toast" id="toast" hidden></div>
 

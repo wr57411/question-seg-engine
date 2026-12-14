@@ -300,7 +300,7 @@ test("状态序列化往返：坏数据回缺省不崩，隐藏成员不丢", ()
     filters: { doc: "书A", topicId: "tp1", categoryId: "" },
     groupBy: "doc" as const,
     slotWidthPt: 260,
-    marginYPt: 42,
+    marginTopPt: 42, marginBottomPt: 42, marginLeftPt: 42, marginRightPt: 42,
   };
   const round = parseState(serializeState(state));
   assert.deepEqual(round, state);
@@ -310,17 +310,24 @@ test("状态序列化往返：坏数据回缺省不崩，隐藏成员不丢", ()
     filters: { doc: "", topicId: "", categoryId: "" },
     groupBy: "topic",
     slotWidthPt: 260,
-    marginYPt: 42,
+    marginTopPt: 42, marginBottomPt: 42, marginLeftPt: 42, marginRightPt: 42,
   });
   // 槽宽坏值回缺省、越界钳制（与服务端 preferences 守卫同口径）
   assert.equal(parseState(JSON.stringify({ slotWidthPt: "bad" })).slotWidthPt, 260);
   assert.equal(parseState(JSON.stringify({ slotWidthPt: 9999 })).slotWidthPt, 320);
   assert.equal(parseState(JSON.stringify({ slotWidthPt: 10 })).slotWidthPt, 180);
-  // marginYPt 往返 + 坏值回缺省 42、越界钳制（与服务端 preferences 守卫同口径）
-  assert.equal(parseState(JSON.stringify({ marginYPt: 60 })).marginYPt, 60);
-  assert.equal(parseState(JSON.stringify({ marginYPt: "bad" })).marginYPt, 42);
-  assert.equal(parseState(JSON.stringify({ marginYPt: 9999 })).marginYPt, 80);
-  assert.equal(parseState(JSON.stringify({ marginYPt: 1 })).marginYPt, 20);
+  // 四向边距往返 + 坏值回缺省 42、越界钳制（与服务端 preferences 守卫同口径）
+  assert.equal(parseState(JSON.stringify({ marginTopPt: 60 })).marginTopPt, 60);
+  assert.equal(parseState(JSON.stringify({ marginTopPt: "bad" })).marginTopPt, 42);
+  assert.equal(parseState(JSON.stringify({ marginBottomPt: 9999 })).marginBottomPt, 80);
+  assert.equal(parseState(JSON.stringify({ marginLeftPt: 1 })).marginLeftPt, 20);
+  assert.equal(parseState(JSON.stringify({ marginRightPt: 30 })).marginRightPt, 30);
+  // 旧存档（只有 marginYPt）：上下迁移同值，左右取默认
+  const migrated = parseState(JSON.stringify({ marginYPt: 55 }));
+  assert.equal(migrated.marginTopPt, 55);
+  assert.equal(migrated.marginBottomPt, 55);
+  assert.equal(migrated.marginLeftPt, 42);
+  assert.equal(migrated.marginRightPt, 42);
   assert.deepEqual(parseState("{}").order, []);
   assert.equal(parseState("{}").groupBy, "topic");
 });

@@ -43,8 +43,12 @@
   color: #1a1a18;
   border: 1px solid rgba(0,0,0,.18);
   box-shadow: 0 3px 14px rgba(0,0,0,.10);
-  /* 上下边距实时可调（pt→px ×4/3）；左右固定 45pt=60px。--pf-margin-y 由 JS 按调节值写入每张纸。 */
-  padding: calc(var(--pf-margin-y, 42pt) * 1.3333) 60px;
+  /* 四向边距实时可调（pt→px ×4/3）；变量由 JS 按调节值写入每组纸堆。 */
+  padding:
+    calc(var(--pf-margin-top, 42pt) * 1.3333)
+    calc(var(--pf-margin-right, 42pt) * 1.3333)
+    calc(var(--pf-margin-bottom, 42pt) * 1.3333)
+    calc(var(--pf-margin-left, 42pt) * 1.3333);
   box-sizing: border-box;
   display: flex; flex-direction: column;
   font-family: "Songti SC", "SimSun", "Noto Serif CJK SC", serif;
@@ -140,17 +144,49 @@
 }
 .pk-tool button:disabled { opacity: .4; cursor: default; }
 .pk-tool .pk-tool-actions button { font-size: 14px; }
-#slot-val, #margin-val { min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; font-weight: 700; }
+#slot-val, #mt-val, #mb-val, #ml-val, #mr-val { min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; font-weight: 700; }
 
-@page { size: A4 portrait; margin: 12mm; }
+/* @page 边距 0：页边距由用户四向调节唯一决定（.pf-sheet padding），避免 12mm 再叠加一层 */
+@page { size: A4 portrait; margin: 0; }
 @media print {
-  .pk-bar, .pk-tools, .pk-hint, .pk-sources, .pk-pool, .notice, .toast, .pf-acts, .pk-group-title { display: none !important; }
+  /* 只出卷面：工具条、清单、题池、通知、反馈浮层一律不打印 */
+  .pk-bar, .pk-tools, .pk-hint, .pk-sources, .pk-pool, .notice, .toast, .pf-acts, .pk-group-title,
+  .fb-bar, .fb-detail { display: none !important; }
+  /* 反馈小钮等页面浮层（用户截图中「反馈」误入页面的源头）：打印一律隐藏。
+     真实类名是 .fbk-fab / .fbk-panel（final/feedback.js），不是 .fb-fab。 */
+  .fbk-fab, .fbk-panel, #fbk-panel, [id*="feedback" i], [class*="feedback" i] { display: none !important; }
+  .pf-paper-title {
+    display: block; text-align: center; font-size: 18px; font-weight: 500;
+    margin: 0 0 10px; letter-spacing: .02em;
+  }
   #pk-groups { padding: 0; }
   .pf-stack { gap: 0; }
   .pf-sheet {
     box-shadow: none; border: none; width: 100%; height: auto; aspect-ratio: auto;
     break-after: page; page-break-after: always;
+    /* 打印四向边距优先本次调节值（pt→mm ×0.3528）；@page 12mm 兜底 */
+    padding:
+      calc(var(--pf-margin-top, 42pt) * 0.3528mm)
+      calc(var(--pf-margin-right, 42pt) * 0.3528mm)
+      calc(var(--pf-margin-bottom, 42pt) * 0.3528mm)
+      calc(var(--pf-margin-left, 42pt) * 0.3528mm);
   }
   .pf-sheet:last-child { break-after: auto; page-break-after: auto; }
   .pf-q, .pf-seg { break-inside: avoid; page-break-inside: avoid; }
+  .paper-name-dialog { display: none !important; }
 }
+.paper-name-dialog {
+  border: 1px solid var(--border, rgba(0,0,0,.25)); border-radius: 10px;
+  padding: 18px 20px; width: min(92vw, 420px);
+  background: var(--card, #fff); color: var(--foreground, #222);
+}
+.paper-name-dialog::backdrop { background: rgba(0,0,0,.35); }
+.paper-name-dialog h2 { font-size: 16px; margin: 0 0 6px; }
+.paper-name-hint { font-size: 13px; opacity: .7; margin: 0 0 10px; }
+#paper-name-input {
+  width: 100%; min-height: 44px; padding: 0 10px; font-size: 15px;
+  border: 1px solid var(--border, rgba(0,0,0,.3)); border-radius: 6px; box-sizing: border-box;
+}
+.paper-name-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+.paper-name-actions button { min-height: 44px; min-width: 88px; padding: 0 14px; font-size: 14px; border-radius: 6px; cursor: pointer; }
+#paper-name-ok { background: #b3541e; color: #fff; border: 1px solid #b3541e; }

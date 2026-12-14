@@ -31,7 +31,7 @@
  */
 /** @typedef {{ items: PoolItem[]; topics: TopicRef[]; docs: string[] }} Pool */
 /** @typedef {{ doc: string; topicId: string; categoryId: string }} Filters */
-/** @typedef {{ order: string[]; removed: string[]; filters: Filters; groupBy: "topic" | "doc"; slotWidthPt: number; marginYPt: number }} PickedState */
+/** @typedef {{ order: string[]; removed: string[]; filters: Filters; groupBy: "topic" | "doc"; slotWidthPt: number; marginTopPt: number; marginBottomPt: number; marginLeftPt: number; marginRightPt: number }} PickedState */
 /** @typedef {{ pageIndex: number; startsHere: boolean; blocks: number[] }} Segment */
 /** @typedef {{ kind: "single" | "double"; widthPt: number; leftPt: number; midPt: number; rightPt: number }} ColInfo */
 /** @typedef {{ key: string; label: string; items: PoolItem[] }} PoolGroup */
@@ -324,12 +324,16 @@ export const RIGHT_INSET_PT = 14.17; // 0.5cm
  * @param {"single" | "double"} kind
  * @param {number} srcColWidthPt 该题所在栏的原宽（pt；single/跨栏传整页可用宽）
  * @param {number} [doubleSlotPt] 当前双栏槽宽（pt，用户可调；缺省用默认 260）
+ * @param {number} [maxSlotPt] 本页可用内容宽上限（pt，左右边距决定；缺省不限）；
+ *        单栏路径也受此钳制——左右边距调到 80+80 时单栏题按 540 放必然溢出
  * @returns {{ scale: number; slotPt: number; rightInsetPt: number; displayWidthPt: number }}
  */
-export function scaleContract(kind, srcColWidthPt, doubleSlotPt) {
-  const slotPt = kind === 'double'
+export function scaleContract(kind, srcColWidthPt, doubleSlotPt, maxSlotPt) {
+  const base = kind === 'double'
     ? (typeof doubleSlotPt === 'number' && Number.isFinite(doubleSlotPt) && doubleSlotPt > 0 ? doubleSlotPt : SLOT_WIDTH_PT.double)
     : SLOT_WIDTH_PT.single;
+  const cap = typeof maxSlotPt === 'number' && Number.isFinite(maxSlotPt) && maxSlotPt > 0 ? maxSlotPt : Number.POSITIVE_INFINITY;
+  const slotPt = Math.min(base, cap);
   const src = Number.isFinite(srcColWidthPt) && srcColWidthPt > 0 ? srcColWidthPt : slotPt;
   const scale = Math.min(1, slotPt / src);
   return { scale, slotPt, rightInsetPt: RIGHT_INSET_PT, displayWidthPt: src * scale };
@@ -354,7 +358,7 @@ export function stepSlotWidth(cur, dir) {
   return Math.min(SLOT_MAX, Math.max(SLOT_MIN, next));
 }
 
-/** 上下页边距（pt）：默认 42、步长 2、范围 20–80，与服务端 preferences 守卫同口径。 */
+/** 四向页边距（pt）：默认 42、步长 2、范围 20–80，与服务端 preferences 守卫同口径。 */
 export const MARGIN_MIN = 20;
 export const MARGIN_MAX = 80;
 export const MARGIN_DEFAULT = 42;
@@ -365,6 +369,44 @@ export function clampMarginYPt(v) {
   return typeof v === 'number' && Number.isFinite(v)
     ? Math.min(MARGIN_MAX, Math.max(MARGIN_MIN, v))
     : MARGIN_DEFAULT;
+}
+
+/**
+ * 四向边距的单步调节（纯函数）：任一方向点一次 ±2pt 并限幅。
+ * @param {number} cur
+ * @param {1 | -1} dir
+ * @returns {number}
+ */
+export function stepMargin(cur, dir) {
+  const base = typeof cur === 'number' && Number.isFinite(cur) ? cur : MARGIN_DEFAULT;
+  return Math.min(MARGIN_MAX, Math.max(MARGIN_MIN, base + dir * MARGIN_STEP));
+}
+
+/**
+ * 由四向边距算可用内容尺寸（pt）。左右边距影响双栏槽宽下限（见 scaleContract 的 effective）。
+ * @param {{ marginLeftPt: number, marginRightPt: number, marginTopPt: number, marginBottomPt: number }} m
+ * @returns {{ contentWidthPt: number, contentHeightPt: number, columnWidthPt: number }}
+ */
+export function contentBoxPt(m) {
+  const contentWidthPt = Math.max(120, 596 - clampMarginYPt(m.marginLeftPt) - clampMarginYPt(m.marginRightPt));
+  const contentHeightPt = Math.max(120, 842 - clampMarginYPt(m.marginTopPt) - clampMarginYPt(m.marginBottomPt));
+  return {
+    contentWidthPt,
+    contentHeightPt,
+    columnWidthPt: Math.max(80, (contentWidthPt - 16) / 2),
+  };
+}
+
+/**
+ * 有效槽宽（pt）：请求槽宽被左右边距决定的可用栏宽钳制（只缩不放）。
+ * 左右边距调大 → 可用栏变窄 → 有效槽宽自动减小，题目整幅等比缩放不溢出。
+ * @param {number} requested
+ * @param {{ marginLeftPt: number, marginRightPt: number, marginTopPt: number, marginBottomPt: number }} margins
+ * @returns {number}
+ */
+export function effectiveSlotPt(requested, margins) {
+  const req = typeof requested === 'number' && Number.isFinite(requested) ? requested : SLOT_DEFAULT;
+  return Math.min(req, contentBoxPt(margins).columnWidthPt);
 }
 
 /**
@@ -428,7 +470,7 @@ export function splitSheetColumns(items, heightOf) {
 
 /** @returns {PickedState} */
 export function defaultState() {
-  return { order: [], removed: [], filters: { doc: '', topicId: '', categoryId: '' }, groupBy: 'topic', slotWidthPt: 260, marginYPt: MARGIN_DEFAULT };
+  return { order: [], removed: [], filters: { doc: '', topicId: '', categoryId: '' }, groupBy: 'topic', slotWidthPt: 260, marginTopPt: MARGIN_DEFAULT, marginBottomPt: MARGIN_DEFAULT, marginLeftPt: MARGIN_DEFAULT, marginRightPt: MARGIN_DEFAULT };
 }
 
 /**
@@ -471,6 +513,10 @@ export function parseState(raw) {
     slotWidthPt: typeof parsed.slotWidthPt === 'number' && Number.isFinite(parsed.slotWidthPt)
       ? Math.min(320, Math.max(180, parsed.slotWidthPt))
       : 260,
-    marginYPt: clampMarginYPt(parsed.marginYPt),
+    // 旧存档只有 marginYPt（上下统一）：迁移为上下同值，左右取默认，保证不丢用户既有调节
+    marginTopPt: clampMarginYPt(typeof parsed.marginTopPt === 'number' ? parsed.marginTopPt : parsed.marginYPt),
+    marginBottomPt: clampMarginYPt(typeof parsed.marginBottomPt === 'number' ? parsed.marginBottomPt : parsed.marginYPt),
+    marginLeftPt: clampMarginYPt(parsed.marginLeftPt),
+    marginRightPt: clampMarginYPt(parsed.marginRightPt),
   };
 }
