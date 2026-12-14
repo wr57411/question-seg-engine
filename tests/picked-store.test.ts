@@ -235,13 +235,13 @@ test("双栏版式分栏：左栏先满、按高切分、单题不空左栏", ()
 });
 
 test("缩放契约：只缩小不放大、右留白0.5cm、数值与实测栏宽对齐", () => {
-  assert.equal(SLOT_WIDTH_PT.double, 260);
+  assert.equal(SLOT_WIDTH_PT.double, 275);
   assert.equal(SLOT_WIDTH_PT.single, 540);
   assert.ok(Math.abs(RIGHT_INSET_PT - 14.17) < 0.01, "右留白 0.5cm");
   // 原栏比槽宽 → scale=1 原样；原栏宽于槽 → 按比缩小，永不 >1
   assert.equal(scaleContract("double", 198).scale, 1, "新高考版右栏198pt 窄于槽，原样");
-  assert.ok(Math.abs(scaleContract("double", 341).scale - 260 / 341) < 1e-9, "新高考版左栏341pt 缩小");
-  assert.equal(scaleContract("double", 260).scale, 1);
+  assert.ok(Math.abs(scaleContract("double", 341).scale - 275 / 341) < 1e-9, "新高考版左栏341pt 缩小");
+  assert.equal(scaleContract("double", 275).scale, 1);
   assert.ok(scaleContract("double", 287).scale < 1);
   assert.equal(scaleContract("single", 540).scale, 1);
   assert.ok(scaleContract("single", 596).scale < 1);
@@ -250,18 +250,25 @@ test("缩放契约：只缩小不放大、右留白0.5cm、数值与实测栏宽
   assert.equal(scaleContract("double", NaN).scale, 1);
 });
 
-test("有效字号倍数：窗口比 × 契约倍数；无窗口时等于契约倍数（问题 C 回归）", () => {
-  // 无 colWin（窗口=整页宽）⇒ effective == contract.scale，旧行为不变
-  assert.ok(Math.abs(effectiveScaleForWindow(596, 596, 0.8) - 0.8) < 1e-12);
-  // colWin 把逻辑宽收紧到 244/596 ⇒ 字号须再乘窗口比（不能只乘 contract.scale，
-  // 否则字宽与已收紧画布错位、行末越框被裁）
-  const eff = effectiveScaleForWindow(244, 596, 0.9);
-  assert.ok(Math.abs(eff - (244 / 596) * 0.9) < 1e-12);
-  assert.ok(eff < 0.9, "收窗后 effective 小于 contract.scale（字号跟画布同缩）");
-  // 坏输入回 1×contract.scale，不放大
-  assert.ok(Math.abs(effectiveScaleForWindow(0, 596, 0.7) - 0.7) < 1e-12);
-  assert.ok(Math.abs(effectiveScaleForWindow(244, NaN, 0.7) - 0.7) < 1e-12);
-  assert.equal(effectiveScaleForWindow(244, 596, 0), 244 / 596);
+test("单一有效倍数：effective=min(1,槽/并集宽)，与成品页同源只缩一次（保真缩放回归）", () => {
+  // 有窗（并集宽 244 < 槽 275）⇒ effective=1，字号/画布倍数皆 1（与成品页逐字同 px，
+  // 不再是旧双口径的 (244/596)×contract ≈ 0.37）
+  assert.equal(effectiveScaleForWindow(244, 596, 0.9, 275), 1);
+  // 有窗并集宽于槽（341 > 275）⇒ effective=275/341 一次等比，不再叠加窗口比
+  const eff = effectiveScaleForWindow(341, 596, 0.81, 275);
+  assert.ok(Math.abs(eff - 275 / 341) < 1e-12);
+  assert.ok(eff > (341 / 596) * 0.81, "禁止双口径：只缩一次、不乘窗口比");
+  // 默认槽 275 对最宽左栏 287 ⇒ 275/287≈0.958（≥90% 下限）
+  const eff287 = effectiveScaleForWindow(287, 596, 1, 275);
+  assert.ok(Math.abs(eff287 - 275 / 287) < 1e-12 && eff287 >= 0.9);
+  // 无窗退化：整页宽/null/坏窗 ⇒ effective == contract.scale（旧行为不变）
+  assert.ok(Math.abs(effectiveScaleForWindow(596, 596, 0.8, 275) - 0.8) < 1e-12);
+  assert.ok(Math.abs(effectiveScaleForWindow(null, 596, 0.8, 275) - 0.8) < 1e-12);
+  assert.ok(Math.abs(effectiveScaleForWindow(undefined, 596, 0.7) - 0.7) < 1e-12);
+  // 坏输入回 contract.scale（坏值回 1），不放大
+  assert.ok(Math.abs(effectiveScaleForWindow(0, 596, 0.7, 275) - 0.7) < 1e-12);
+  assert.ok(Math.abs(effectiveScaleForWindow(244, NaN, 0.7, 275) - Math.min(1, 275 / 244)) < 1e-12);
+  assert.equal(effectiveScaleForWindow(244, 596, 0, 275), 1, "坏契约倍数回 1 且有窗按槽/并集取min");
 });
 
 test("一键导出入口真实存在且与页面按钮接线一致", () => {
@@ -314,7 +321,7 @@ test("状态序列化往返：坏数据回缺省不崩，隐藏成员不丢", ()
     removed: ["书A:p4:q2"],
     filters: { doc: "书A", topicId: "tp1", categoryId: "" },
     groupBy: "doc" as const,
-    slotWidthPt: 260,
+    slotWidthPt: 275,
     marginTopPt: 42, marginBottomPt: 42, marginLeftPt: 42, marginRightPt: 42,
   };
   const round = parseState(serializeState(state));
@@ -324,11 +331,11 @@ test("状态序列化往返：坏数据回缺省不崩，隐藏成员不丢", ()
     removed: [],
     filters: { doc: "", topicId: "", categoryId: "" },
     groupBy: "topic",
-    slotWidthPt: 260,
+    slotWidthPt: 275,
     marginTopPt: 42, marginBottomPt: 42, marginLeftPt: 42, marginRightPt: 42,
   });
   // 槽宽坏值回缺省、越界钳制（与服务端 preferences 守卫同口径）
-  assert.equal(parseState(JSON.stringify({ slotWidthPt: "bad" })).slotWidthPt, 260);
+  assert.equal(parseState(JSON.stringify({ slotWidthPt: "bad" })).slotWidthPt, 275);
   assert.equal(parseState(JSON.stringify({ slotWidthPt: 9999 })).slotWidthPt, 320);
   assert.equal(parseState(JSON.stringify({ slotWidthPt: 10 })).slotWidthPt, 180);
   // 四向边距往返 + 坏值回缺省 42、越界钳制（与服务端 preferences 守卫同口径）
@@ -348,8 +355,8 @@ test("状态序列化往返：坏数据回缺省不崩，隐藏成员不丢", ()
 });
 
 test("槽宽/边距步进限幅：每点 5pt/2pt，到限停住（工具按钮 disabled 同口径）", () => {
-  assert.equal(stepSlotWidth(260, 1), 265);
-  assert.equal(stepSlotWidth(260, -1), 255);
+  assert.equal(stepSlotWidth(275, 1), 280);
+  assert.equal(stepSlotWidth(275, -1), 270);
   assert.equal(stepSlotWidth(SLOT_MAX, 1), SLOT_MAX);
   assert.equal(stepSlotWidth(SLOT_MIN, -1), SLOT_MIN);
   assert.equal(stepSlotWidth(318, 1), SLOT_MAX);

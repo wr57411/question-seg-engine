@@ -189,9 +189,9 @@ function paperForSegment(page, blockIdx, doc, slotPt, maxContentPt) {
     blocks.push({ ...b, i: blocks.length });
   }
   const q = page.questions.find((x) => x.blocks.some((bi) => keep.has(bi)));
-  // 子集页保持整页逻辑宽/paneW：renderPaper 的字号按 (bboxH/pageW)×canvasW 算，
-  // 改小 width 会把字号按 pageW/新宽倍数放大（实测左栏收窗 ×2.2，折行点全错位）。
-  // 双栏收窗只做事后 CSS 窗口裁剪（见 return 前），不碰坐标系与字号口径。
+  // 子集页保持整页逻辑宽/paneW=CANVAS_W（成品页同口径）：renderPaper 的字号按
+  // (bboxH/pageW)×canvasW 算，改小 width 会把字号放大（实测左栏收窗 ×2.2，折行点全错位）。
+  // 双栏收窗只做事后窗口裁剪（见 return 前），不碰坐标系与字号口径。
   const sub = {
     ...page,
     blocks,
@@ -207,8 +207,8 @@ function paperForSegment(page, blockIdx, doc, slotPt, maxContentPt) {
     discarded: [],
     ocrFill: [],
   };
-  // 收窗只做渲染后的窗口裁剪（见下方）：逻辑宽与 paneW 保持整页口径，
-  // 字号/折行/选项还原全部按原书算，不同书栏宽不同也能按同一 pt 尺度对比。
+  // 收窗只做渲染后的窗口裁剪（见下方）：子集页 paneW=CANVAS_W 整页逻辑宽，字号/折行/
+  // 选项还原与成品页逐块同源；等比只缩一次（effective，见缩放契约落地）。
   const paneW = CANVAS_W;
   const paper = renderPaper(/** @type {any} */ (sub), {
     doc,
@@ -220,9 +220,9 @@ function paperForSegment(page, blockIdx, doc, slotPt, maxContentPt) {
   });
   // 裁掉整页空白：按本片段块的 bbox 并集收紧画布高度（仍用 renderPaper 的坐标系，
   // 只是把画布裁到内容区；块定位的百分比不变）。否则一题一张「整页」卡，卷面全是空页。
-  // 双栏收窗（横向）：本题只落一侧时，把画布逻辑宽收紧到该侧原栏宽并平移块 x。
+  // 双栏收窗（横向）：本题只落一侧时，把画布逻辑宽收紧到本题块 bbox 并集窗并平移块 x。
   // 块是百分比定位，改 aspectRatio 不改相对位置；x 平移用同样的 calc 把百分比
-  // 换算到新逻辑宽坐标系。字号是固定 px，不随窗口变——与原书一致。
+  // 换算到新逻辑宽坐标系。收窗只换原点定画幅，不缩字号——缩放统一在下方 effective 一次完成。
   const wrap = paper.wrap;
   const canvas = /** @type {HTMLElement} */ (wrap.querySelector(".canvas"));
   // 收窗窗口 = 本题块实际横向并集（不是整栏）：原书里题块只占栏的一部分
@@ -241,8 +241,9 @@ function paperForSegment(page, blockIdx, doc, slotPt, maxContentPt) {
     }
     return Number.isFinite(x0) && x1 > x0 ? { x0, x1 } : null;
   })();
-  // 缩放契约（picked-store scaleContract）：窗 = 块并集；scale=min(1,槽宽/原栏宽)，
-  // 只缩小不放大。下面把画布像素宽与逻辑宽同步乘 scale，块百分比不变（等比）。
+  // 缩放契约（picked-store）：窗 = 本题块 bbox 并集；有窗 effective=min(1,槽宽/并集宽)，
+  // 只缩小不放大；无窗退化 contract.scale=min(1,槽宽/原栏宽)。画布像素宽与字号同乘
+  // effective 只缩一次（见下），块百分比不变（等比）。
   const srcColW = lay.kind === "double" && !lay.spansBoth
     ? (lay.side === "left" ? lay.info.midPt - lay.info.leftPt : lay.info.rightPt - lay.info.midPt)
     : lay.info.widthPt;
@@ -253,13 +254,9 @@ function paperForSegment(page, blockIdx, doc, slotPt, maxContentPt) {
   if (canvas && colWin) {
     const w = Math.max(40, colWin.x1 - colWin.x0);
     canvas.style.aspectRatio = `${w} / ${page.height}`;
-    // 像素宽同步收紧：renderPaper 按整页 paneW 写了内联 px 宽，逻辑宽收紧后
-    // 若不改像素宽，组卷卡里右半全是空纸（截图实测）。等比：新像素宽 = 原像素宽 × w/整页宽。
-    const curPx = parseFloat(canvas.style.width || "");
-    if (Number.isFinite(curPx) && curPx > 0) canvas.style.width = `${Math.round((curPx * w) / page.width)}px`;
-    // 号牌留白同步：wrap 的 marginLeft 是整页口径（22px 号牌列）；收窗后画布已按
-    // 窗口宽等比缩小，留白原样保留会让「双栏左栏」标签被挤出卡外（截图实测）。
-    // 按同一比例同步缩放留白；号牌本身不缩（可点性优先）。
+    // 号牌留白同步：wrap 的 marginLeft 是整页口径（22px 号牌列）；收窗后画布窗口宽变了，
+    // 留白原样保留会让「双栏左栏」标签相对错位（截图实测）。按窗口宽比同步缩放留白；
+    // 号牌本身不缩（可点性优先）。画布像素宽不在此收——统一由下方 effective 一次落地。
     const ml = parseFloat(wrap.style.marginLeft || "");
     if (Number.isFinite(ml) && ml > 0) wrap.style.marginLeft = `${Math.max(0, Math.round(ml * (w / page.width)))}px`;
     const mr = parseFloat(wrap.style.marginRight || "");
@@ -275,22 +272,31 @@ function paperForSegment(page, blockIdx, doc, slotPt, maxContentPt) {
     };
     shiftNodes(/** @type {NodeListOf<HTMLElement>} */ (canvas.querySelectorAll(".blk, [style*='left:']")));
   }
-  // 缩放契约落地（picked-store scaleContract）：canvas 像素宽与字号同乘 effective
-  // = (w/page.width) × contract.scale。窗口裁剪已把像素宽按 w/pageW 收过一次，
-  // 这里画布再乘 contract.scale（等价于乘 effective，避免重复乘）；但字号必须
-  // 乘 effective——只乘 contract.scale 会让字宽与已收紧的画布错位（行末越框
-  // 被 overflow:hidden 裁掉，绕排块盖邻行；历史口径错误的实测结论，勿改回）。
-  // 无 colWin 时 w=page.width、effective==contract.scale，行为与旧口径一致。
-  const effective = colWin
-    ? effectiveScaleForWindow(Math.max(40, colWin.x1 - colWin.x0), page.width, contract.scale)
-    : contract.scale;
+  // 缩放契约落地（picked-store effectiveScaleForWindow，单一倍数只缩一次）：
+  // 与成品页同源渲染（paneW=CANVAS_W 整页口径）后，取画幅区域整体等比缩进槽宽——
+  // 有窗（并集窗 w）：effective = min(1, slotPt / w)；无窗：effective = contract.scale
+  // = min(1, slotPt / srcColW)。不变式：字号倍数 == 画布倍数 == effective，块百分比不变；
+  // 禁止旧双口径「画布乘窗口比 (w/pageW)、字号只乘 contract.scale」——那把字压到约四成。
+  // 这里画布像素宽设明确值 = 原像素宽 × (画幅逻辑宽比) × effective（有窗画幅比 = w/pageW，
+  // 无窗 = 1），字号同乘 effective（不乘画幅比）——字相对新画布的占比由块百分比保持，
+  // 与成品页逐块同源。纵向裁剪在下段只改 top/height 百分比换算，不碰字号/像素宽。
+  const winW = colWin ? Math.max(40, colWin.x1 - colWin.x0) : null;
+  const effective = effectiveScaleForWindow(winW, page.width, contract.scale, contract.slotPt);
   if (canvas && effective !== 1) {
     const curPx0 = parseFloat(canvas.style.width || "");
-    if (Number.isFinite(curPx0) && curPx0 > 0) canvas.style.width = `${Math.round(curPx0 * contract.scale)}px`;
+    if (Number.isFinite(curPx0) && curPx0 > 0) {
+      const frameRatio = winW !== null ? winW / page.width : 1;
+      canvas.style.width = `${Math.max(1, Math.round(curPx0 * frameRatio * effective))}px`;
+    }
     for (const node of /** @type {NodeListOf<HTMLElement>} */ (wrap.querySelectorAll("[style*='font-size']"))) {
       const fs0 = parseFloat(node.style.fontSize || "");
       if (Number.isFinite(fs0) && fs0 > 0) node.style.fontSize = `${(fs0 * effective).toFixed(2)}px`;
     }
+  } else if (canvas && winW !== null) {
+    // effective=1（并集窄于槽、免缩放）：画布像素宽仍须按画幅比收紧到窗口宽，
+    // 否则整页宽画布在组卷卡里右半全是空纸；字号不动（== 成品页 px）。
+    const curPx0 = parseFloat(canvas.style.width || "");
+    if (Number.isFinite(curPx0) && curPx0 > 0) canvas.style.width = `${Math.max(1, Math.round(curPx0 * (winW / page.width)))}px`;
   }
   if (canvas && blocks.length) {
     let y0 = Number.POSITIVE_INFINITY;
@@ -331,8 +337,10 @@ function paperForSegment(page, blockIdx, doc, slotPt, maxContentPt) {
 }
 
 /**
- * 单片段的估高（pt）：该段块 bbox 并集高（+12pt 余量）× 该段 scaleContract 倍数。
- * 供片段分页逐段估高（跨页题每段独立进栏，不再整题估高把整题推走造成栏底大空白）。
+ * 单片段的估高（pt）：该段块 bbox 并集高（+12pt 余量）× 该段 effective 单一倍数。
+ * 与 paperForSegment 同口径：双栏单侧取并集宽定窗 effective=min(1,槽/并集宽)，
+ * 无窗（跨栏/单栏）退化 contract.scale。供片段分页逐段估高（跨页题每段独立进栏，
+ * 不再整题估高把整题推走造成栏底大空白）。
  * @param {string} doc
  * @param {import("./picked-store.js").Segment} sg
  * @param {number} slotPt
@@ -345,16 +353,23 @@ function estSegmentHeightPt(doc, sg, slotPt) {
     const keep = new Set(sg.blocks);
     let y0 = Number.POSITIVE_INFINITY;
     let y1 = 0;
+    let x0 = Number.POSITIVE_INFINITY;
+    let x1 = 0;
     for (const b of pg.blocks) {
       if (!keep.has(b.i) || !Array.isArray(b.bbox) || b.bbox.length < 4) continue;
       y0 = Math.min(y0, b.bbox[1]); y1 = Math.max(y1, b.bbox[3]);
+      x0 = Math.min(x0, b.bbox[0]); x1 = Math.max(x1, b.bbox[2]);
     }
     if (Number.isFinite(y0) && y1 > y0) {
       const lay = layoutOf(pg, sg.blocks);
       const srcColW = lay.kind === "double" && !lay.spansBoth
         ? (lay.side === "left" ? lay.info.midPt - lay.info.leftPt : lay.info.rightPt - lay.info.midPt)
         : lay.info.widthPt;
-      const scale = scaleContract(lay.kind === "double" && lay.spansBoth ? "single" : lay.kind, srcColW, slotPt).scale;
+      const contract = scaleContract(lay.kind === "double" && lay.spansBoth ? "single" : lay.kind, srcColW, slotPt);
+      const winW = lay.kind === "double" && !lay.spansBoth && Number.isFinite(x0) && x1 > x0
+        ? Math.max(40, Math.min(pg.width, x1 + 4) - Math.max(0, x0 - 4))
+        : null;
+      const scale = effectiveScaleForWindow(winW, pg.width, contract.scale, contract.slotPt);
       return (y1 - y0 + 12) * scale;
     }
   }
