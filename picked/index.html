@@ -111,6 +111,10 @@
       <h2 id="paper-name-title">给这份试卷起个名字</h2>
       <p class="paper-name-hint">名字会显示在卷面顶部，并作为导出 PDF 的文件名。</p>
       <input id="paper-name-input" type="text" maxlength="60" placeholder="例如：高一物理周测 · 第一次组卷" autocomplete="off" />
+      <label class="paper-include-answers">
+        <input type="checkbox" id="paper-include-answers" checked />
+        <span>连答案一起打印（每道题下面附答案）</span>
+      </label>
       <div class="paper-name-actions">
         <button type="submit" value="ok" id="paper-name-ok">开始打印</button>
         <button type="button" id="paper-name-cancel">取消</button>

@@ -101,6 +101,16 @@
    让内容整体移 1px 破坏逐块等值）；去阴影/白底，融入纸面。 */
 .pf-win .pf-scale > div { max-width: none; border-color: transparent; box-shadow: none; background: transparent; }
 
+/* 答案区（B-105 打印带答案）：每道题窗口下方附答案，打印弹框可关（body.no-answers 时藏） */
+.pf-answer {
+  margin-top: 6px; padding: 6px 8px;
+  border-top: 1px dashed rgba(0,0,0,.18);
+  background: rgba(0,0,0,.03);
+  font-size: 12.5px; line-height: 1.6;
+}
+.pf-answer-label { font-weight: 700; color: #b3541e; margin-right: .5em; }
+.pf-answer-text { margin: 2px 0 0; white-space: pre-line; word-break: break-word; text-align: justify; }
+.pf-answer-img { max-width: 100%; height: auto; display: block; margin-top: 6px; }
 .pf-fallback { margin: 0 0 .45em; font-size: 14px; line-height: 1.4; text-align: justify; word-break: break-word; }
 .pf-q.pf-pending .pf-fallback { opacity: .6; }
 .pf-foot { text-align: center; font-size: 12px; margin-top: 10px; letter-spacing: .1em; opacity: .75; }
@@ -183,6 +193,8 @@
   .fbk-fab, .fbk-panel, #fbk-panel, [id*="feedback" i], [class*="feedback" i] { display: none !important; }
   /* 测量壳打印时无意义，隐藏；缩小标记保持可见（缩放须显式标明） */
   .pk-measure { display: none; }
+  /* 不连答案打印时藏答案区（弹框取消勾选后 beforeprint 加 .no-answers，默认带答案） */
+  body.no-answers .pf-answer { display: none !important; }
   .pf-paper-title {
     display: block; text-align: center; font-size: 18px; font-weight: 500;
     margin: 0 0 10px; letter-spacing: .02em;
@@ -224,6 +236,8 @@
   width: 100%; min-height: 44px; padding: 0 10px; font-size: 15px;
   border: 1px solid var(--border, rgba(0,0,0,.3)); border-radius: 6px; box-sizing: border-box;
 }
+.paper-include-answers { display: flex; align-items: center; gap: 8px; font-size: 14px; min-height: 44px; margin-top: 4px; cursor: pointer; }
+.paper-include-answers input { width: 20px; height: 20px; }
 .paper-name-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
 .paper-name-actions button { min-height: 44px; min-width: 88px; padding: 0 14px; font-size: 14px; border-radius: 6px; cursor: pointer; }
 #paper-name-ok { background: #b3541e; color: #fff; border: 1px solid #b3541e; }

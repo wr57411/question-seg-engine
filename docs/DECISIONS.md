@@ -5144,6 +5144,9 @@ borrowed = 借入豁免块，0.11s 级）；机械门 `picked-layout-parity`（T
 - 组卷页：题池带入答案三字段（`poolFromIndex`），纯函数 `hasAnswerOfItem`（三字段口径与
   成品页 `hasAnswerFor` / 导出缺答案判定一致）；无答案题池行按鈕禁用 + `⚠无答案` 标记，
   render 阶段排除出卷面（旧 index 存量同样拦截，题仍在池区可见不静默消失）。
-- 挑题模式：`#pick-answer-status` 横幅（三态：齊全✓ / 不全⚠ / 未配對✗ / 未知），
+- 挑题模式：`#pick-answer-status` 横幅（三态：齐全✓ / 不全⚠ / 未配对✗ / 未知），
   数据为本册全部题目去重后 `hasAnswerFor` 计数，打开挑题模式即刷新，
   不必点中某题才知道。
+- 组卷打印带答案（同日增补，用户定案）：打印前弹框勾选「连答案一起打印」（默认勾选），
+  勾选时每道题下方渲染答案区（`prettifyLatex` 渲染解析 + 答案图，只在首段、续段不重复，
+  高度按 `estimateAnswerHeightPt` 计入分页估高）；不勾选时 `body.no-answers` 藏答案区打印。

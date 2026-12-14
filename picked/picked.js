@@ -28,10 +28,12 @@
  */
 
 import { el, enc, renderPaper } from "../stages/reconstruct.js";
+import { prettifyLatex } from "../stages/latex-display.js";
 import {
   addToOrder,
   applyFilters,
   clampMarginYPt,
+  estimateAnswerHeightPt,
   groupPool,
   hasAnswerOfItem,
   orderItems,
@@ -771,6 +773,35 @@ function buildActs(item) {
 }
 
 /**
+ * 答案区节点（B-105 打印带答案）：每道题的段窗口下方附答案字母/解析/答案图。
+ * 无答案（旧 index 未连答案导出）→ null（不渲染；这类题已在 render 排除出卷面）。
+ * 答案文本含 LaTeX 源码（$...$），必须经 prettifyLatex 转 HTML（与题面同源），
+ * 禁止 textContent 直写（会显示源码、压平分式）。
+ * @param {import("./picked-store.js").PoolItem} item
+ * @returns {HTMLElement | null}
+ */
+function answerNode(item) {
+  if (!hasAnswerOfItem(item)) return null;
+  const box = el("div", "pf-answer");
+  box.append(el("span", "pf-answer-label", "答案"));
+  if (item.answerText) {
+    const p = el("p", "pf-answer-text");
+    p.innerHTML = prettifyLatex(item.answerText);
+    box.append(p);
+  } else if (item.answerKey) {
+    box.append(el("p", "pf-answer-text", item.answerKey));
+  }
+  for (const im of item.answerImages ?? []) {
+    const img = el("img", "pf-answer-img");
+    img.src = `/data/out/${enc(im.doc)}/images/${enc(im.path)}`;
+    img.alt = "答案图";
+    img.loading = "lazy";
+    box.append(img);
+  }
+  return box;
+}
+
+/**
  * 段描述 → article.pf-q（探针 DOM 契约，类名与 data 属性一字不能差）：
  * article.pf-q[data-question-id][data-doc][data-page][data-band][data-k]
  *   > .pf-head(.pf-num + .pf-shrink?) + .pf-win > .pf-scale > .canvas 克隆
@@ -813,6 +844,10 @@ function segmentArticle(d) {
     if (cvs) scale.append(cvs);
     win.append(scale);
     box.append(win);
+    // B-105 打印带答案：每题窗口下方附答案区（高度已计入 d.heightPt 分页估高）；
+    // 只渲染在首段，续段不重复整段答案。
+    const ans = d.bandGlobal === 0 ? answerNode(d.item) : null;
+    if (ans) box.append(ans);
   } else if (d.kind === "pending") {
     box.classList.add("pf-pending");
     box.append(el("p", "pf-fallback", "【排版中…】"));
@@ -901,7 +936,10 @@ function renderPaperStack(items, ordinals, pageStart, slotPt, margins, geomHost)
           const sc = scaleFor(b.win, geom.colW, geom.wideW, geom.capPx, slotPx);
           d.k = sc.k;
           d.wide = sc.wide;
-          d.heightPt = sc.heightPt;
+          // B-105 打印带答案：段高含答案区估高（按落位栏宽的 pt），避免答案溢出栏底被裁。
+          // 答案只渲染在该题首段（续段不重复整段答案）。
+          const ansColPt = (sc.wide ? geom.wideW : geom.colW) * (3 / 4);
+          d.heightPt = sc.heightPt + (d.bandGlobal === 0 ? estimateAnswerHeightPt(d.item, ansColPt) : 0);
           noteMeta(d.item.questionId, { k: sc.k, orphan: b.orphan, borrowed: b.borrowedCount > 0, borrowedTable: !!b.borrowedTable, wide: sc.wide });
         }
       }
@@ -1347,8 +1385,12 @@ bindMarginButton(els.mtMinus, els.mtPlus, "marginTopPt");
 bindMarginButton(els.mbMinus, els.mbPlus, "marginBottomPt");
 bindMarginButton(els.mlMinus, els.mlPlus, "marginLeftPt");
 bindMarginButton(els.mrMinus, els.mrPlus, "marginRightPt");
+/** 本次打印是否带答案（B-105）：弹框勾选决定，默认带；beforeprint 时据此切 .no-answers。 */
+let printWithAnswers = true;
+
 /**
- * 打印前命名（异步）：弹框提醒命名；确认后把名字写进卷面顶部标题并设为文档标题
+ * 打印前命名（异步）：弹框提醒命名并问是否连答案打印（默认勾选）；
+ * 确认后把名字写进卷面顶部标题并设为文档标题
  * （Chrome 打印另存 PDF 时默认以文档标题命名文件）；取消则不打印。
  * 必须在 `close` 回调里写标题：showModal 的同步返回在 Chrome 里早于 submit 处理。
  * @returns {Promise<boolean>}
@@ -1373,6 +1415,9 @@ function askPaperName() {
       }
       const name = input.value.trim() || "组卷试卷";
       document.title = name;
+      // B-105：本次是否连答案打印（弹框勾选，默认勾选；缺省勾选框时按默认带）
+      const ansChk = /** @type {HTMLInputElement | null} */ ($("paper-include-answers"));
+      printWithAnswers = !ansChk || ansChk.checked;
       // 标题只进第一页顶部（真实卷子只在首页有题名；多页重复注入是错的）
       const firstSheet = document.querySelector(".pf-sheet");
       if (firstSheet) {
@@ -1438,6 +1483,8 @@ window.addEventListener("resize", () => {
 });
 
 window.addEventListener("beforeprint", () => {
+  // B-105：不连答案打印时藏答案区（默认带答案；CSS `@media print body.no-answers .pf-answer{display:none}`）。
+  document.body.classList.toggle("no-answers", !printWithAnswers);
   // 屏幕纸宽与打印纸宽（A4 210mm @96dpi）相差 > 1px 时，用打印几何同步重排一次
   // （只改 k/窗口尺寸/分页——母版与 paneW 无关，不重建）。
   // 打印媒体下 #pk-measure（fixed）会被打印布局排除 ⇒ 骨架挂 body 流内量测。
@@ -1448,6 +1495,7 @@ window.addEventListener("beforeprint", () => {
   }
 });
 window.addEventListener("afterprint", () => {
+  document.body.classList.remove("no-answers");
   // Chrome 在 afterprint 时媒体查询仍是 print（切回 screen 是异步的），此时立即
   // 重排会再次量到打印几何 ⇒ 等 print 媒体退出（rAF 轮询，上限 2s）再排回屏幕几何。
   paperWidthOverride = 0;

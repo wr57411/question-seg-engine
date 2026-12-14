@@ -129,6 +129,43 @@ export function hasAnswerOfItem(item) {
 }
 
 /**
+ * 答案區高度估算（pt，B-105 打印帶答案）：供片段分頁估高（避免答案溢出欄底被裁）。
+ * 口徑：正文字號 10.5pt、行高 1.4（與 paper-flow bodyPt 同源）；每段按換行分段估行數，
+ * 每行字數 = 欄寬 / 10.5（全角按 1 字、西文/公式粗略同按 1 字——答案多為中文解析，
+ * 誤差在 ±1 行內由 DOM 實測複核兜底）。無答案 → 0。壞輸入（欄寬≤0）按 246pt 默認欄寬。
+ * @param {{ answerKey?: unknown, answerText?: unknown, answerImages?: unknown } | null | undefined} item
+ * @param {number} columnWidthPt 欄可用寬（pt）
+ * @returns {number}
+ */
+export function estimateAnswerHeightPt(item, columnWidthPt) {
+  if (!item || !hasAnswerOfItem(item)) return 0;
+  const colW = typeof columnWidthPt === 'number' && Number.isFinite(columnWidthPt) && columnWidthPt > 0 ? columnWidthPt : 246;
+  const perLine = Math.max(8, Math.floor(colW / 10.5));
+  const text = typeof item.answerText === 'string' ? item.answerText : '';
+  let lines = 0;
+  if (text.trim()) {
+    for (const seg of text.split('\n')) {
+      const n = [...seg].length;
+      lines += Math.max(1, Math.ceil(n / perLine));
+    }
+  } else if (typeof item.answerKey === 'string' && item.answerKey) {
+    lines = 1;
+  }
+  let imgH = 0;
+  const imgs = Array.isArray(item.answerImages) ? item.answerImages : [];
+  for (const im of imgs) {
+    const bb = isRec(im) && Array.isArray(im.bbox) && im.bbox.length >= 4 ? im.bbox : null;
+    const bw = bb ? Number(bb[2]) - Number(bb[0]) : NaN;
+    const bh = bb ? Number(bb[3]) - Number(bb[1]) : NaN;
+    imgH += Number.isFinite(bw) && bw > 0 && Number.isFinite(bh) && bh > 0
+      ? Math.min(colW * (bh / bw), 220) + 6
+      : 60;
+  }
+  // 6pt 上間距 + 行高 14.7pt/行 + 圖高；純字母答案無文本時至少 1 行
+  return 6 + Math.max(1, lines) * 14.7 + imgH;
+}
+
+/**
  * 三维筛选叠加（书 × 专题 × 类别）：空串 = 不限。一题多专题/多类别时，
  * 任一命中即可见（与专题页类别单选口径一致）。只过滤不删改——隐藏数由调用方计数。
  * @param {PoolItem[]} items
