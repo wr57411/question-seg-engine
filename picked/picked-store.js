@@ -31,7 +31,7 @@
  */
 /** @typedef {{ items: PoolItem[]; topics: TopicRef[]; docs: string[] }} Pool */
 /** @typedef {{ doc: string; topicId: string; categoryId: string }} Filters */
-/** @typedef {{ order: string[]; removed: string[]; filters: Filters; groupBy: "topic" | "doc" }} PickedState */
+/** @typedef {{ order: string[]; removed: string[]; filters: Filters; groupBy: "topic" | "doc"; slotWidthPt: number; marginYPt: number }} PickedState */
 /** @typedef {{ pageIndex: number; startsHere: boolean; blocks: number[] }} Segment */
 /** @typedef {{ kind: "single" | "double"; widthPt: number; leftPt: number; midPt: number; rightPt: number }} ColInfo */
 /** @typedef {{ key: string; label: string; items: PoolItem[] }} PoolGroup */
@@ -292,6 +292,10 @@ export function sortByColumnKind(items, kindOf) {
 
 /**
  * 跨书缩放契约（用户 2026-12-10 拍板）：**只缩小不放大**，原比例不变，右对齐。
+ * **内部空间关系必须保真**（2026-12-14 用户纠正，取代「A4 流式重排」试版）：
+ * 每道题用 `renderPaper` 按原页坐标画成一个整体图幅，图甲/图乙并排、标注、
+ * 选项的相对位置一个像素不动；A4 双栏只是「放图幅的位置」，不拆题、不重排块。
+ * 字号随整块等比（canvas 与字号同倍数，根治行末裁字）。
  *
  * - 参照原页渲染（`renderPaper` 整页口径，字号/折行/选项还原与原书同源）；
  * - 每道题按其所在栏的原宽缩放进**组卷槽宽**：`scale = min(1, 槽宽 / 原栏宽)`。
@@ -299,6 +303,10 @@ export function sortByColumnKind(items, kindOf) {
  * - 槽宽常量（pt，PDF 点）：双栏题 260pt、单栏/跨栏题 540pt。
  *   依据：现存 44 册 596pt 页左栏中位约 275pt、右栏约 256pt（2026-12-10 实测），
  *   260pt 落在多数书双栏宽带内、偏小侧，绝大多数题 `scale ∈ [0.76, 1]`；
+ * - **90% 下限（2026-12-14 用户补正）**：260pt 槽对最宽的 287pt 左栏给出
+ *   260/287≈0.906，恰好 ≥90%；右栏 198pt 等窄栏 scale=1 不放大。
+ *   只有新高考版左栏 341pt（×0.76）与 2093pt 实验册越界，须在出处/卡上显式标明，
+ *   不静默缩小。`scale<0.9` 视为「明显缩小」，由调用方标 ⚠ 并报清单（见 picked.js）。
  * - 对齐：右对齐到槽右缘，右留白 `RIGHT_INSET_PT` = **0.5cm ≈ 14.17pt**
  *   （1cm = 28.3465pt），左留白为剩余空间——不同题大小不一，右缘齐平便于扫读。
  *
@@ -312,19 +320,74 @@ export const RIGHT_INSET_PT = 14.17; // 0.5cm
  * @param {number} srcColWidthPt 该题所在栏的原宽（pt；single/跨栏传整页可用宽）
  * @returns {{ scale: number; slotPt: number; rightInsetPt: number; displayWidthPt: number }}
  */
-export function scaleContract(kind, srcColWidthPt) {
-  const slotPt = kind === 'double' ? SLOT_WIDTH_PT.double : SLOT_WIDTH_PT.single;
+/**
+ * @param {"single" | "double"} kind
+ * @param {number} srcColWidthPt 该题所在栏的原宽（pt；single/跨栏传整页可用宽）
+ * @param {number} [doubleSlotPt] 当前双栏槽宽（pt，用户可调；缺省用默认 260）
+ * @returns {{ scale: number; slotPt: number; rightInsetPt: number; displayWidthPt: number }}
+ */
+export function scaleContract(kind, srcColWidthPt, doubleSlotPt) {
+  const slotPt = kind === 'double'
+    ? (typeof doubleSlotPt === 'number' && Number.isFinite(doubleSlotPt) && doubleSlotPt > 0 ? doubleSlotPt : SLOT_WIDTH_PT.double)
+    : SLOT_WIDTH_PT.single;
   const src = Number.isFinite(srcColWidthPt) && srcColWidthPt > 0 ? srcColWidthPt : slotPt;
   const scale = Math.min(1, slotPt / src);
   return { scale, slotPt, rightInsetPt: RIGHT_INSET_PT, displayWidthPt: src * scale };
 }
 
+/** 当前槽宽合法区间（pt）：与服务端 preferences 守卫 SLOT_MIN/MAX 同口径，前后两端锁同一数值。 */
+export const SLOT_MIN = 180;
+export const SLOT_MAX = 320;
+export const SLOT_DEFAULT = 260;
+export const SLOT_STEP = 5;
+
+/**
+ * 槽宽调节：点一次按步长增减并限幅；明显过小时点「+」自动放大一点（步长已是
+ * 自适应：每点 +5pt，直到回到舒适位）。纯函数，给定当前值返回下一步值。
+ * @param {number} cur
+ * @param {1 | -1} dir
+ * @returns {number}
+ */
+export function stepSlotWidth(cur, dir) {
+  const base = typeof cur === 'number' && Number.isFinite(cur) ? cur : SLOT_DEFAULT;
+  const next = base + dir * SLOT_STEP;
+  return Math.min(SLOT_MAX, Math.max(SLOT_MIN, next));
+}
+
+/** 上下页边距（pt）：默认 42、步长 2、范围 20–80，与服务端 preferences 守卫同口径。 */
+export const MARGIN_MIN = 20;
+export const MARGIN_MAX = 80;
+export const MARGIN_DEFAULT = 42;
+export const MARGIN_STEP = 2;
+
+/** @param {unknown} v @returns {number} */
+export function clampMarginYPt(v) {
+  return typeof v === 'number' && Number.isFinite(v)
+    ? Math.min(MARGIN_MAX, Math.max(MARGIN_MIN, v))
+    : MARGIN_DEFAULT;
+}
+
+/**
+ * 页边距调节：点一次按 2pt 增减并限幅。纯函数。
+ * @param {number} cur
+ * @param {1 | -1} dir
+ * @returns {number}
+ */
+export function stepMarginY(cur, dir) {
+  const base = typeof cur === 'number' && Number.isFinite(cur) ? cur : MARGIN_DEFAULT;
+  return Math.min(MARGIN_MAX, Math.max(MARGIN_MIN, base + dir * MARGIN_STEP));
+}
+
+/** 明显缩小下限：低于此值（<90%）视为异常缩放，调用方须显式标明（2026-12-14）。 */
+export const SCALE_FLOOR = 0.9;
+
 /**
  * 双栏版式分栏（用户 2026-12-10 纠正）：所有题从左栏开始往下摆，左栏摆满（约占
  * 总高一半）再进右栏；阅读顺序 = 左栏自上而下 → 右栏自上而下。
  * 左栏题右缘对齐中线、右栏题左缘对齐中线（落地时左右栏内边距各 0.5cm，见 CSS）。
- * 按**累计高度**切分而不是题数：题高差异大时按题数会让一栏显著更高。
- * 单题（或首题已过半高）永远归左栏，不会出现空左栏。
+ * 按**累计高度**切分而不是题数：取「累计高度最接近总高一半」的切点——
+ * 两题（矮+高）时切在首题后（一左一右），而不是首个过半就全进左栏。
+ * 单题永远归左栏；多题时尽量两栏都有（只剩一题超半高时它独占左栏，其余进右栏）。
  * @template T
  * @param {T[]} items 已按组卷序（双栏在前、单栏在后）排好
  * @param {(item: T) => number} heightOf 估算高度（pt；坏值按 0 计）
@@ -342,21 +405,30 @@ export function splitSheetColumns(items, heightOf) {
     return [items.slice(0, mid), items.slice(mid)];
   }
   const half = total / 2;
+  // 最接近半高的切点：题数≥2 时优先两栏都有（切点限 [1, n-1]），
+  // 否则纯按「最接近 half」在 [1..n] 取，可得单栏独大。
   let acc = 0;
-  let cut = items.length;
+  let bestCut = items.length;
+  let bestDiff = Number.POSITIVE_INFINITY;
+  const lo = items.length >= 2 ? 1 : 1;
+  const hi = items.length >= 2 ? items.length - 1 : items.length;
   for (let i = 0; i < items.length; i++) {
     acc += hs[i] ?? 0;
-    if (acc >= half) {
-      cut = i + 1;
-      break;
+    const cut = i + 1;
+    if (cut < lo || cut > hi) continue;
+    const diff = Math.abs(acc - half);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestCut = cut;
     }
   }
-  return [items.slice(0, cut), items.slice(cut)];
+  // 全部高度为 0（total>0 已排除）或单题：走最接近逻辑（单题 cut=1）
+  return [items.slice(0, bestCut), items.slice(bestCut)];
 }
 
 /** @returns {PickedState} */
 export function defaultState() {
-  return { order: [], removed: [], filters: { doc: '', topicId: '', categoryId: '' }, groupBy: 'topic' };
+  return { order: [], removed: [], filters: { doc: '', topicId: '', categoryId: '' }, groupBy: 'topic', slotWidthPt: 260, marginYPt: MARGIN_DEFAULT };
 }
 
 /**
@@ -396,5 +468,9 @@ export function parseState(raw) {
     removed: strArr(parsed.removed),
     filters,
     groupBy: parsed.groupBy === 'doc' ? 'doc' : 'topic',
+    slotWidthPt: typeof parsed.slotWidthPt === 'number' && Number.isFinite(parsed.slotWidthPt)
+      ? Math.min(320, Math.max(180, parsed.slotWidthPt))
+      : 260,
+    marginYPt: clampMarginYPt(parsed.marginYPt),
   };
 }

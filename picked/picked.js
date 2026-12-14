@@ -9,33 +9,47 @@
  * 等来源信息搬到纸外的「出处清单」。单栏装不下时在块边界续到下一栏并标「（续）」。
  *
  * 数据：`topics/index.json` + 按 doc 懒加载 `stages.json`。
- * 渲染：`paper-flow.js` 纯逻辑做块序列与 A4 分页，本文件用统一字号/行距生成 DOM；
- *       **不再用 renderPaper 的绝对定位**（那是成品页/对比页的保真纸面，职责不同）。
+ * 渲染（内部保真）：每题整体用 renderPaper 按原页绝对坐标画成一个不可拆图幅
+ *       （图甲/乙并排、图注在图下、上下关系不重排，2026-12-14 拍板内部保真拼版）；
+ *       A4 双栏纸面只是「放图幅的位置」，整题按估高排进左→右→下一页，绝不拆题。
+ *       分页纯逻辑在 paper-flow.js（paginateQuestions）。
  * 状态：组卷序/筛选/分组存 localStorage，不影响 teach 归属。
  *
  * 解耦红线：只消费快照 JSON + picked/* 纯逻辑 + stages/latex-display.js，不 import src/。
  */
 
-import { el, enc } from "../stages/reconstruct.js";
-import { prettifyLatex } from "../stages/latex-display.js";
-import { parseTableHtml } from "../stages/table-html.js";
+import { CANVAS_W, el, enc, renderPaper } from "../stages/reconstruct.js";
+import {
+  CANVAS_W as _unusedCanvasW,
+} from "../stages/reconstruct.js";
 import {
   addToOrder,
   applyFilters,
+  clampMarginYPt,
+  columnInfoOf,
   groupPool,
   orderItems,
   parseState,
   poolFromIndex,
   removeFromOrder,
   reorder,
+  scaleContract,
+  segmentsOf,
   serializeState,
+  stepMarginY,
+  stepSlotWidth,
+  SLOT_MAX,
+  SLOT_MIN,
+  MARGIN_MAX,
+  MARGIN_MIN,
 } from "./picked-store.js";
-import { A4, flowBlocks, paginate } from "./paper-flow.js";
+import { paginateQuestions } from "./paper-flow.js";
 
 const LS_KEY = "qseg.picked.v1";
 const LONG_PRESS_MS = 380;
 
-/** @typedef {{ pages: { index: number, questions: { id: string, blocks: number[] }[], blocks: any[] }[] }} Snap */
+/** @typedef {{ pages: { index: number, questions: { id: string, blocks: number[], startsHere?: boolean, number?: string }[], blocks: any[], width: number, height: number, columns?: number }[] }} Snap */
+/** @typedef {Snap["pages"][number]} SnapPage */
 
 /** @param {string} id */
 const $ = (id) => document.getElementById(id);
@@ -53,6 +67,14 @@ const els = {
   fCat: /** @type {HTMLSelectElement} */ ($("f-cat")),
   gTopic: /** @type {HTMLButtonElement} */ ($("g-topic")),
   gDoc: /** @type {HTMLButtonElement} */ ($("g-doc")),
+  slotMinus: /** @type {HTMLButtonElement} */ ($("slot-minus")),
+  slotPlus: /** @type {HTMLButtonElement} */ ($("slot-plus")),
+  slotVal: /** @type {HTMLElement} */ ($("slot-val")),
+  marginMinus: /** @type {HTMLButtonElement} */ ($("margin-minus")),
+  marginPlus: /** @type {HTMLButtonElement} */ ($("margin-plus")),
+  marginVal: /** @type {HTMLElement} */ ($("margin-val")),
+  printBtn: /** @type {HTMLButtonElement} */ ($("pk-print")),
+  pdfBtn: /** @type {HTMLButtonElement} */ ($("pk-pdf")),
 };
 
 /** @type {import("./picked-store.js").Pool | null} */
@@ -109,97 +131,267 @@ async function loadSnap(doc) {
 }
 
 /**
- * 块 → DOM（统一字号/行距；公式走 prettifyLatex 的 HTML 片段）。
- * @param {import("./paper-flow.js").FlowBlock} b
- * @param {string} doc
- * @returns {HTMLElement}
+ * 一题在原书里的版式：双栏题在左栏还是右栏、单栏整宽。
+ * 判据用整页栏几何（`columnInfoOf`）+ 本题块中心 x；跨栏题（少数）按起始块算，
+ * 并在卡上标「跨栏」——绝不把跨栏题的块劈成两半各画一栏（内容会断）。
+ * @param {SnapPage} page
+ * @param {number[]} blockIdx
+ * @returns {{ kind: "single" | "double"; side: "left" | "right" | "full"; spansBoth: boolean; info: import("./picked-store.js").ColInfo }}
  */
-function blockNode(b, doc) {
-  if (b.kind === "image") {
-    const wrap = el("div", "pf-fig");
-    if (b.img) {
-      const img = el("img", "pf-img");
-      const safe = String(b.img).split("/").map(encodeURIComponent).join("/");
-      img.src = `/data/out/${enc(doc)}/images/${safe}`;
-      img.alt = "题目插图";
-      img.loading = "lazy";
-      wrap.append(img);
-    } else {
-      wrap.append(el("span", "pf-missing", "（原图缺失）"));
-    }
-    return wrap;
+function layoutOf(page, blockIdx) {
+  const info = columnInfoOf(page);
+  const keep = new Set(blockIdx);
+  const mine = page.blocks.filter((b) => keep.has(b.i) && Array.isArray(b.bbox) && b.bbox.length >= 4);
+  if (info.kind !== "double" || !mine.length) return { kind: "single", side: "full", spansBoth: false, info };
+  const mid = info.midPt;
+  let left = 0;
+  let right = 0;
+  for (const b of mine) {
+    const cx = (/** @type {number[]} */ (b.bbox)[0] + /** @type {number[]} */ (b.bbox)[2]) / 2;
+    if (cx < mid) left++;
+    else right++;
   }
-  if (b.kind === "table") {
-    const wrap = el("div", "pf-fig");
-    // 与 reconstruct.js tableNode 同口径：crop 优先（整表裁图）；crop 是相对 doc
-    // 目录的路径（table-crops/…），不是 images/ 下的裸文件名。
-    if (b.crop) {
-      const img = el("img", "pf-img");
-      const rel = String(b.crop).replace(/^\/+/, "");
-      img.src = `/data/out/${enc(doc)}/${rel.split("/").map(enc).join("/")}`;
-      img.alt = "题目表格";
-      img.loading = "lazy";
-      wrap.append(img);
-    } else if (b.html) {
-      // 不直接 innerHTML：parseTableHtml 只取 rowspan/colspan/单元格文本重建网格，
-      // 单元格里的图单独按 doc 根拼路径（与 reconstruct.js tableNode 同源）。
-      const parsed = parseTableHtml(b.html);
-      const table = document.createElement("table");
-      for (const row of parsed.rows) {
-        const tr = document.createElement("tr");
-        for (const cell of row.cells) {
-          const td = document.createElement("td");
-          // 与 reconstruct.js tableNode 同口径：单元格文本里的 $...$ 走 prettifyLatex
-          // （cellText 已把 <eq> 转成 $...$，直接 textContent 会显示裸源码）
-          td.innerHTML = prettifyLatex(cell.text);
-          if (cell.rowspan > 1) td.rowSpan = cell.rowspan;
-          if (cell.colspan > 1) td.colSpan = cell.colspan;
-          for (const src of cell.images ?? []) {
-            const img = el("img", "pf-img");
-            // cell.images 是 images/ 下的裸文件名（与整表 crop 的 table-crops/… 不同）
-            img.src = `/data/out/${enc(doc)}/images/${String(src).split("/").map(enc).join("/")}`;
-            img.alt = "表格插图";
-            img.loading = "lazy";
-            td.append(img);
-          }
-          tr.append(td);
-        }
-        table.append(tr);
-      }
-      const t = el("div", "pf-table");
-      t.append(table);
-      wrap.append(t);
-    } else {
-      wrap.append(el("span", "pf-missing", "（表格缺失）"));
-    }
-    return wrap;
-  }
-  const p = el("p", "pf-line");
-  p.innerHTML = prettifyLatex(b.text ?? "");
-  return p;
+  const spansBoth = left > 0 && right > 0;
+  const first = mine[0];
+  const fc = first ? (/** @type {number[]} */ (first.bbox)[0] + /** @type {number[]} */ (first.bbox)[2]) / 2 : mid;
+  return { kind: "double", side: fc < mid ? "left" : "right", spansBoth, info };
 }
 
 /**
- * 段 → 题节点。题号由层外给；续段标「（续）」。
- * 移出/原页按钮做 hover 浮层，不进打印区（@media print 隐藏）。
- * @param {import("./paper-flow.js").FlowSegment} seg
+ * 单题渲染：页对象浅拷贝 + 只保留本片段的块（重编号 i），`questions` 只留该题一条。
+ * 这样 renderPaper 的去重/绕排/选项列逻辑在子集页上照常生效，且与成品页同源。
+ * 双栏题只画它所在的那一栏：画布逻辑宽收紧到原栏宽、块 x 平移归零（仍用
+ * renderPaper 的百分比坐标系，只是换了原点与栏宽）——不同书栏宽不同，各按原书画。
+ * @param {SnapPage} page
+ * @param {number[]} blockIdx 页内下标（快照 questions[].blocks）
+ * @param {string} doc
+ * @param {number} slotPt 当前双栏槽宽（pt，用户可调）
+ */
+function paperForSegment(page, blockIdx, doc, slotPt) {
+  const lay = layoutOf(page, blockIdx);
+  const keep = new Set(blockIdx);
+  const remap = new Map();
+  const blocks = [];
+  for (const b of page.blocks) {
+    if (!keep.has(b.i)) continue;
+    remap.set(b.i, blocks.length);
+    blocks.push({ ...b, i: blocks.length });
+  }
+  const q = page.questions.find((x) => x.blocks.some((bi) => keep.has(bi)));
+  // 子集页保持整页逻辑宽/paneW：renderPaper 的字号按 (bboxH/pageW)×canvasW 算，
+  // 改小 width 会把字号按 pageW/新宽倍数放大（实测左栏收窗 ×2.2，折行点全错位）。
+  // 双栏收窗只做事后 CSS 窗口裁剪（见 return 前），不碰坐标系与字号口径。
+  const sub = {
+    ...page,
+    blocks,
+    questions: q
+      ? [
+          {
+            ...q,
+            blocks: q.blocks.filter((bi) => keep.has(bi)).map((bi) => /** @type {number} */ (remap.get(bi))),
+          },
+        ]
+      : [],
+    uncovered: [],
+    discarded: [],
+    ocrFill: [],
+  };
+  // 收窗只做渲染后的窗口裁剪（见下方）：逻辑宽与 paneW 保持整页口径，
+  // 字号/折行/选项还原全部按原书算，不同书栏宽不同也能按同一 pt 尺度对比。
+  const paneW = CANVAS_W;
+  const paper = renderPaper(/** @type {any} */ (sub), {
+    doc,
+    paneW,
+    diagnostics: false,
+    optionLayout: true,
+    candidateStyle: true,
+    ocrFill: false,
+  });
+  // 裁掉整页空白：按本片段块的 bbox 并集收紧画布高度（仍用 renderPaper 的坐标系，
+  // 只是把画布裁到内容区；块定位的百分比不变）。否则一题一张「整页」卡，卷面全是空页。
+  // 双栏收窗（横向）：本题只落一侧时，把画布逻辑宽收紧到该侧原栏宽并平移块 x。
+  // 块是百分比定位，改 aspectRatio 不改相对位置；x 平移用同样的 calc 把百分比
+  // 换算到新逻辑宽坐标系。字号是固定 px，不随窗口变——与原书一致。
+  const wrap = paper.wrap;
+  const canvas = /** @type {HTMLElement} */ (wrap.querySelector(".canvas"));
+  // 收窗窗口 = 本题块实际横向并集（不是整栏）：原书里题块只占栏的一部分
+  // （帆船题块宽 244pt vs 左栏 257pt，看似差不多；但选项/图块更窄时按并集收，
+  // 否则窗口比题宽、卡面右侧空白看起来像「占了一半栏」是误读——根因是
+  // .pk-colpaper 把 canvas 拉满卡宽。改为按块并集定窗，窗口外不拉伸。
+  const blockX = (() => {
+    let x0 = Number.POSITIVE_INFINITY;
+    let x1 = 0;
+    for (const b of blocks) {
+      const bb = /** @type {number[]} */ (b.bbox);
+      if (Array.isArray(bb) && bb.length >= 4) {
+        x0 = Math.min(x0, /** @type {number} */ (bb[0]));
+        x1 = Math.max(x1, /** @type {number} */ (bb[2]));
+      }
+    }
+    return Number.isFinite(x0) && x1 > x0 ? { x0, x1 } : null;
+  })();
+  // 缩放契约（picked-store scaleContract）：窗 = 块并集；scale=min(1,槽宽/原栏宽)，
+  // 只缩小不放大。下面把画布像素宽与逻辑宽同步乘 scale，块百分比不变（等比）。
+  const srcColW = lay.kind === "double" && !lay.spansBoth
+    ? (lay.side === "left" ? lay.info.midPt - lay.info.leftPt : lay.info.rightPt - lay.info.midPt)
+    : lay.info.widthPt;
+  const contract = scaleContract(lay.kind === "double" && lay.spansBoth ? "single" : lay.kind, srcColW, slotPt);
+  const colWin = lay.kind === "double" && !lay.spansBoth && blockX
+    ? { x0: Math.max(0, blockX.x0 - 4), x1: Math.min(page.width, blockX.x1 + 4) }
+    : null;
+  if (canvas && colWin) {
+    const w = Math.max(40, colWin.x1 - colWin.x0);
+    canvas.style.aspectRatio = `${w} / ${page.height}`;
+    // 像素宽同步收紧：renderPaper 按整页 paneW 写了内联 px 宽，逻辑宽收紧后
+    // 若不改像素宽，组卷卡里右半全是空纸（截图实测）。等比：新像素宽 = 原像素宽 × w/整页宽。
+    const curPx = parseFloat(canvas.style.width || "");
+    if (Number.isFinite(curPx) && curPx > 0) canvas.style.width = `${Math.round((curPx * w) / page.width)}px`;
+    // 号牌留白同步：wrap 的 marginLeft 是整页口径（22px 号牌列）；收窗后画布已按
+    // 窗口宽等比缩小，留白原样保留会让「双栏左栏」标签被挤出卡外（截图实测）。
+    // 按同一比例同步缩放留白；号牌本身不缩（可点性优先）。
+    const ml = parseFloat(wrap.style.marginLeft || "");
+    if (Number.isFinite(ml) && ml > 0) wrap.style.marginLeft = `${Math.max(0, Math.round(ml * (w / page.width)))}px`;
+    const mr = parseFloat(wrap.style.marginRight || "");
+    if (Number.isFinite(mr) && mr > 0) wrap.style.marginRight = `${Math.max(0, Math.round(mr * (w / page.width)))}px`;
+    /** @param {NodeListOf<HTMLElement>} sel */
+    const shiftNodes = (sel) => {
+      for (const node of sel) {
+        const l = parseFloat(node.style.left || "");
+        if (Number.isFinite(l)) node.style.left = `calc(${l}% * ${page.width} / ${w} - ${(colWin.x0 / w) * 100}%)`;
+        const wd = parseFloat(node.style.width || "");
+        if (Number.isFinite(wd)) node.style.width = `calc(${wd}% * ${page.width} / ${w})`;
+      }
+    };
+    shiftNodes(/** @type {NodeListOf<HTMLElement>} */ (canvas.querySelectorAll(".blk, [style*='left:']")));
+  }
+  // 缩放契约落地（picked-store scaleContract）：canvas 像素宽与字号同步乘 scale
+  // （只缩小不放大）。窗口裁剪已把像素宽按 w/pageW 收过，这里再乘 scale；
+  // 字号只乘 scale——窗口换算已由块百分比承担，双乘会把字缩两次（推导见 store 注释）。
+  if (canvas && contract.scale !== 1) {
+    const curPx0 = parseFloat(canvas.style.width || "");
+    if (Number.isFinite(curPx0) && curPx0 > 0) canvas.style.width = `${Math.round(curPx0 * contract.scale)}px`;
+    for (const node of /** @type {NodeListOf<HTMLElement>} */ (wrap.querySelectorAll("[style*='font-size']"))) {
+      const fs0 = parseFloat(node.style.fontSize || "");
+      if (Number.isFinite(fs0) && fs0 > 0) node.style.fontSize = `${(fs0 * contract.scale).toFixed(2)}px`;
+    }
+  }
+  if (canvas && blocks.length) {
+    let y0 = Number.POSITIVE_INFINITY;
+    let y1 = 0;
+    for (const b of blocks) {
+      const bb = /** @type {number[]} */ (b.bbox);
+      if (Array.isArray(bb) && bb.length >= 4) {
+        y0 = Math.min(y0, /** @type {number} */ (bb[1]));
+        y1 = Math.max(y1, /** @type {number} */ (bb[3]));
+      }
+    }
+    if (Number.isFinite(y0) && y1 > y0) {
+      const pad = 6;
+      const top = Math.max(0, y0 - pad);
+      const h = Math.min(page.height, y1 + pad) - top;
+      if (h > 0 && h < page.height) {
+        // 块是按整页百分比定位的：把画布逻辑高度改为裁剪窗口高度并上移内容
+        const logicalW = colWin ? Math.max(40, colWin.x1 - colWin.x0) : page.width;
+        canvas.style.aspectRatio = `${logicalW} / ${h}`;
+        for (const node of /** @type {NodeListOf<HTMLElement>} */ (canvas.querySelectorAll(".blk, .q-chip-wrap, [style*='top:']"))) {
+          const t = parseFloat(node.style.top || "");
+          if (Number.isFinite(t)) node.style.top = `calc(${t}% * ${page.height} / ${h} - ${(top / h) * 100}%)`;
+        }
+        // 题号牌不在 canvas 内（挂在 wrap 留白里），top 需同步平移
+        for (const node of /** @type {NodeListOf<HTMLElement>} */ (wrap.querySelectorAll("[style*='top:']"))) {
+          if (canvas.contains(node)) continue;
+          const t = parseFloat(node.style.top || "");
+          if (Number.isFinite(t)) node.style.top = `calc(${t}% * ${page.height} / ${h} - ${(top / h) * 100}%)`;
+        }
+      }
+    }
+  }
+  return wrap;
+}
+
+/**
+ * 一题的估高（pt）：快照块 bbox 并集高 × scaleContract 倍数（slotPt）。
+ * 只用于分页决策（整题进哪一栏）；跨页题按片段分别估、顺序衔接。
+ * @param {string} doc
+ * @param {string} questionId
+ * @param {number} slotPt
+ * @returns {number}
+ */
+function estHeightPt(doc, questionId, slotPt) {
+  const snap = snaps.get(doc);
+  if (snap) {
+    const segs = segmentsOf(snap, questionId);
+    let h = 0;
+    for (const sg of segs) {
+      const pg = snap.pages[sg.pageIndex];
+      if (!pg) continue;
+      const keep = new Set(sg.blocks);
+      let y0 = Number.POSITIVE_INFINITY;
+      let y1 = 0;
+      let x0 = Number.POSITIVE_INFINITY;
+      let x1 = 0;
+      for (const b of pg.blocks) {
+        if (!keep.has(b.i) || !Array.isArray(b.bbox) || b.bbox.length < 4) continue;
+        y0 = Math.min(y0, b.bbox[1]); y1 = Math.max(y1, b.bbox[3]);
+        x0 = Math.min(x0, b.bbox[0]); x1 = Math.max(x1, b.bbox[2]);
+      }
+      if (Number.isFinite(y0) && y1 > y0) {
+        const lay = layoutOf(pg, sg.blocks);
+        const srcColW = lay.kind === "double" && !lay.spansBoth
+          ? (lay.side === "left" ? lay.info.midPt - lay.info.leftPt : lay.info.rightPt - lay.info.midPt)
+          : lay.info.widthPt;
+        const scale = scaleContract(lay.kind === "double" && lay.spansBoth ? "single" : lay.kind, srcColW, slotPt).scale;
+        h += (y1 - y0 + 12) * scale;
+      }
+    }
+    if (h > 0) return h;
+  }
+  return 120;
+}
+
+/**
+ * 一道题 → 不可拆保真图幅节点（题号在画幅外左上，来源不进纸；续段不重复题号只标「（续）」）。
  * @param {import("./picked-store.js").PoolItem} item
- * @param {number} ordinal
+ * @param {number} ordinal 全局组卷序号
+ * @param {number} slotPt 当前槽宽（pt）
  * @returns {HTMLElement}
  */
-function questionNode(seg, item, ordinal) {
+function fidelityQuestionNode(item, ordinal, slotPt) {
   const box = el("article", "pf-q");
-  box.dataset.questionId = seg.questionId;
-  if (seg.continuedFrom) box.classList.add("pf-cont");
-  box.append(el("span", "pf-num", seg.continuedFrom ? "（续）" : `${ordinal}.`));
-  for (const b of seg.blocks) box.append(blockNode(b, item.doc));
+  box.dataset.questionId = item.questionId;
+  const snap = snaps.get(item.doc);
+  const segs = snap ? segmentsOf(snap, item.questionId) : [];
+  if (!snap || !segs.length) {
+    // 快照未就绪兜底：只给题干文本，绝不含册名/原题号（那是纸外出处清单的内容）。
+    box.append(el("span", "pf-num", `${ordinal}.`));
+    box.append(el("p", "pf-fallback", "【快照未就绪，题干文本兜底】"));
+    if (item.stem) box.append(el("p", "pf-fallback", item.stem));
+  } else {
+    segs.forEach((sg, i) => {
+      const page = snap.pages[sg.pageIndex];
+      if (!page) return;
+      const wrapBox = el("div", "pf-seg");
+      const num = el("span", "pf-num", i === 0 ? `${ordinal}.` : "（续）");
+      wrapBox.append(num);
+      const wrap = paperForSegment(page, sg.blocks, item.doc, slotPt);
+      // 题面首行内嵌的原题号（如「1. [广东…]」）是来源信息：只剥本片段首块行首号，卷面题号已在画幅外。
+      const firstBlk = wrap.querySelector(".blk .txt");
+      if (firstBlk && i === 0 && firstBlk.textContent) {
+        firstBlk.textContent = firstBlk.textContent.replace(/^\s*\d+\s*[.．、]\s*/, "");
+      }
+      // renderPaper 自带原题号牌（q-chip）会把来源题号画进纸面——必须剥掉，纸面只用全局题号。
+      for (const chip of wrap.querySelectorAll(".q-chip, .q-chip-wrap, [class*='q-chip']")) chip.remove();
+      wrapBox.append(wrap);
+      box.append(wrapBox);
+    });
+  }
   const acts = el("span", "pf-acts");
   const rm = el("button", "pf-act", "移出");
   rm.type = "button";
   rm.title = "仅移出组卷，不影响成品页归类（纸外操作）";
   rm.addEventListener("click", () => {
-    state.order = removeFromOrder(state.order, seg.questionId);
-    if (!state.removed.includes(seg.questionId)) state.removed.push(seg.questionId);
+    state.order = removeFromOrder(state.order, item.questionId);
+    if (!state.removed.includes(item.questionId)) state.removed.push(item.questionId);
     save();
     showToast(`已移出组卷：${item.doc} 第${item.number}题`);
     render();
@@ -216,45 +408,41 @@ function questionNode(seg, item, ordinal) {
 }
 
 /**
- * 一组题 → 一叠 A4 纸（纸面源完全来自快照块，来源信息不进纸）。
+ * 一组题 → 一叠 A4 纸（整题保真图幅按估高排进双栏；页码全局连续）。
  * @param {import("./picked-store.js").PoolItem[]} items
  * @param {Map<string, number>} ordinals
- * @param {number} pageStart 本组首页的全局页码（多组连续）
+ * @param {number} pageStart 本组首页的全局页码（多专题组接续）
+ * @param {number} slotPt 当前槽宽（pt）
+ * @param {number} marginYPt 当前上下页边距（pt）
  */
-function renderPaperStack(items, ordinals, pageStart) {
+function renderPaperStack(items, ordinals, pageStart, slotPt, marginYPt) {
   const stack = el("div", "pf-stack");
-  /** @type {{questionId: string, blocks: import("./paper-flow.js").FlowBlock[]}[]} */
-  const flows = [];
-  for (const item of items) {
-    const snap = snaps.get(item.doc);
-    let blocks = snap ? flowBlocks(snap, item.questionId) : [];
-    if (!blocks.length) {
-      // 快照未到/定位失败：明示并给题干文本兜底，绝不画邻题（零静默丢失）。
-      // 来源（册名/原题号）不进纸面——首屏快照未到时也不能泄进卷面。
-      blocks = [
-        { kind: "text", text: "【快照未就绪，题干文本兜底】", heightPt: A4.bodyPt * A4.lineHeight },
-        { kind: "text", text: item.stem || "", heightPt: A4.bodyPt * A4.lineHeight },
-      ];
-    }
-    flows.push({ questionId: item.questionId, blocks });
-  }
-  const result = paginate(flows);
-  for (const page of result.pages) {
+  const cap = 842 - 2 * marginYPt - 24; // A4 高 842 − 上下边距 − 页脚预留
+  stack.style.setProperty("--pf-margin-y", `${marginYPt}pt`);
+  const paged = paginateQuestions(
+    items.map((item) => ({ questionId: item.questionId, heightPt: estHeightPt(item.doc, item.questionId, slotPt) })),
+    cap,
+  );
+  const byQ = new Map(items.map((x) => [x.questionId, x]));
+  paged.pages.forEach((page, pi) => {
     const sheet = el("section", "pf-sheet");
+    sheet.style.setProperty("--pf-margin-y", `${marginYPt}pt`);
     const cols = el("div", "pf-cols");
     for (const side of /** @type {const} */ (["left", "right"])) {
       const col = el("div", `pf-col pf-col-${side}`);
-      for (const seg of page[side]) {
-        const item = byId.get(seg.questionId);
+      for (const qid of page[side]) {
+        const item = byQ.get(qid);
         if (!item) continue;
-        col.append(questionNode(seg, item, ordinals.get(seg.questionId) ?? 0));
+        const node = fidelityQuestionNode(item, ordinals.get(qid) ?? 0, slotPt);
+        node.style.setProperty("--pf-scale", "1");
+        col.append(node);
       }
       cols.append(col);
     }
     sheet.append(cols);
-    sheet.append(el("div", "pf-foot", `— ${pageStart + page.pageNo - 1} —`));
+    sheet.append(el("div", "pf-foot", `— ${pageStart + pi} —`));
     stack.append(sheet);
-  }
+  });
   return stack;
 }
 
@@ -400,7 +588,7 @@ function render() {
       seen.add(item.questionId);
       groupItems.push(item);
     }
-    const stack = renderPaperStack(groupItems, ordinals, pageCursor);
+    const stack = renderPaperStack(groupItems, ordinals, pageCursor, state.slotWidthPt, state.marginYPt);
     els.groups.append(stack);
     pageCursor += stack.querySelectorAll(".pf-sheet").length;
   }
@@ -472,8 +660,84 @@ async function load() {
   fillSelect(els.fDoc, [{ value: "", label: "全部书" }, ...pool.docs.map((d) => ({ value: d, label: d }))], state.filters.doc);
   fillSelect(els.fTopic, [{ value: "", label: "全部专题" }, ...pool.topics.map((t) => ({ value: t.id, label: t.name }))], state.filters.topicId);
   fillSelect(els.fCat, [{ value: "", label: "全部类别" }, ...[...catNames.entries()].map(([id, name]) => ({ value: id, label: name }))], state.filters.categoryId);
+  await loadCloudPrefs();
+  refreshPrefControls();
   render();
 }
+
+
+/** 云端偏好同步：350ms 防抖 POST preferences；失败明说，不假装成功。 */
+let prefTimer = 0;
+function schedulePrefSync() {
+  window.clearTimeout(prefTimer);
+  prefTimer = window.setTimeout(() => {
+    const body = { version: 1, slotWidthPt: state.slotWidthPt, marginYPt: state.marginYPt, updatedAt: new Date().toISOString() };
+    fetch("/api/teach?scope=preferences", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then(async (res) => {
+      const j = await res.json().catch(() => null);
+      if (!res.ok || !j || j.ok !== true) throw new Error(`HTTP ${res.status}`);
+    }).catch(() => {
+      showToast("同步失败，本地已生效");
+    });
+  }, 350);
+}
+
+/** 槽宽/边距工具条状态刷新（数值 + 到限禁用）。 */
+function refreshPrefControls() {
+  els.slotVal.textContent = `${state.slotWidthPt}pt`;
+  els.slotMinus.disabled = state.slotWidthPt <= SLOT_MIN;
+  els.slotPlus.disabled = state.slotWidthPt >= SLOT_MAX;
+  els.marginVal.textContent = `${state.marginYPt}pt`;
+  els.marginMinus.disabled = state.marginYPt <= MARGIN_MIN;
+  els.marginPlus.disabled = state.marginYPt >= MARGIN_MAX;
+}
+
+/**
+ * 加载云端 preferences 覆盖本地旧值；云端不可达沿用本地并提示一次。
+ * @returns {Promise<boolean>} true=已读到云端值
+ */
+async function loadCloudPrefs() {
+  try {
+    const res = await fetch("/data/out/teach/preferences.json", { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const j = /** @type {any} */ (await res.json());
+    if (!j || typeof j !== "object") throw new Error("bad");
+    if (typeof j.slotWidthPt === "number" && Number.isFinite(j.slotWidthPt))
+      state.slotWidthPt = Math.min(SLOT_MAX, Math.max(SLOT_MIN, j.slotWidthPt));
+    if (typeof j.marginYPt === "number" && Number.isFinite(j.marginYPt))
+      state.marginYPt = clampMarginYPt(j.marginYPt);
+    save();
+    return true;
+  } catch {
+    showToast("云端偏好不可达，已沿用本地设置");
+    return false;
+  }
+}
+
+els.slotMinus.addEventListener("click", () => {
+  state.slotWidthPt = stepSlotWidth(state.slotWidthPt, -1);
+  save(); refreshPrefControls(); schedulePrefSync(); render();
+});
+els.slotPlus.addEventListener("click", () => {
+  state.slotWidthPt = stepSlotWidth(state.slotWidthPt, 1);
+  save(); refreshPrefControls(); schedulePrefSync(); render();
+});
+els.marginMinus.addEventListener("click", () => {
+  state.marginYPt = stepMarginY(state.marginYPt, -1);
+  save(); refreshPrefControls(); schedulePrefSync(); render();
+});
+els.marginPlus.addEventListener("click", () => {
+  state.marginYPt = stepMarginY(state.marginYPt, 1);
+  save(); refreshPrefControls(); schedulePrefSync(); render();
+});
+els.printBtn.addEventListener("click", () => window.print());
+els.pdfBtn.addEventListener("click", () => {
+  showToast("在打印对话框选择「另存为 PDF」即可得到可下载文件");
+  window.print();
+});
 
 els.fDoc.addEventListener("change", () => { state.filters.doc = els.fDoc.value; save(); render(); });
 els.fTopic.addEventListener("change", () => { state.filters.topicId = els.fTopic.value; save(); render(); });

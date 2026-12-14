@@ -24,6 +24,13 @@ import {
   sortByColumnKind,
   scaleContract,
   SLOT_WIDTH_PT,
+  SLOT_MIN,
+  SLOT_MAX,
+  stepSlotWidth,
+  stepMarginY,
+  clampMarginYPt,
+  MARGIN_MIN,
+  MARGIN_MAX,
   RIGHT_INSET_PT,
   splitSheetColumns,
 } from "../picked/picked-store.js";
@@ -292,6 +299,8 @@ test("状态序列化往返：坏数据回缺省不崩，隐藏成员不丢", ()
     removed: ["书A:p4:q2"],
     filters: { doc: "书A", topicId: "tp1", categoryId: "" },
     groupBy: "doc" as const,
+    slotWidthPt: 260,
+    marginYPt: 42,
   };
   const round = parseState(serializeState(state));
   assert.deepEqual(round, state);
@@ -300,7 +309,31 @@ test("状态序列化往返：坏数据回缺省不崩，隐藏成员不丢", ()
     removed: [],
     filters: { doc: "", topicId: "", categoryId: "" },
     groupBy: "topic",
+    slotWidthPt: 260,
+    marginYPt: 42,
   });
+  // 槽宽坏值回缺省、越界钳制（与服务端 preferences 守卫同口径）
+  assert.equal(parseState(JSON.stringify({ slotWidthPt: "bad" })).slotWidthPt, 260);
+  assert.equal(parseState(JSON.stringify({ slotWidthPt: 9999 })).slotWidthPt, 320);
+  assert.equal(parseState(JSON.stringify({ slotWidthPt: 10 })).slotWidthPt, 180);
+  // marginYPt 往返 + 坏值回缺省 42、越界钳制（与服务端 preferences 守卫同口径）
+  assert.equal(parseState(JSON.stringify({ marginYPt: 60 })).marginYPt, 60);
+  assert.equal(parseState(JSON.stringify({ marginYPt: "bad" })).marginYPt, 42);
+  assert.equal(parseState(JSON.stringify({ marginYPt: 9999 })).marginYPt, 80);
+  assert.equal(parseState(JSON.stringify({ marginYPt: 1 })).marginYPt, 20);
   assert.deepEqual(parseState("{}").order, []);
   assert.equal(parseState("{}").groupBy, "topic");
+});
+
+test("槽宽/边距步进限幅：每点 5pt/2pt，到限停住（工具按钮 disabled 同口径）", () => {
+  assert.equal(stepSlotWidth(260, 1), 265);
+  assert.equal(stepSlotWidth(260, -1), 255);
+  assert.equal(stepSlotWidth(SLOT_MAX, 1), SLOT_MAX);
+  assert.equal(stepSlotWidth(SLOT_MIN, -1), SLOT_MIN);
+  assert.equal(stepSlotWidth(318, 1), SLOT_MAX);
+  assert.equal(stepMarginY(42, 1), 44);
+  assert.equal(stepMarginY(42, -1), 40);
+  assert.equal(stepMarginY(MARGIN_MAX, 1), MARGIN_MAX);
+  assert.equal(stepMarginY(MARGIN_MIN, -1), MARGIN_MIN);
+  assert.equal(clampMarginYPt(undefined as unknown as number), 42);
 });

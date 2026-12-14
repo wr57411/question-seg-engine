@@ -27,6 +27,19 @@ function fixtureRoot() {
   return root;
 }
 
+test("preferences scope：合法槽宽/边距放行、越界拒绝、旧载荷无 marginYPt 不报错", () => {
+  assert.ok(isTeachScope("preferences"));
+  assert.equal(validateTeachPayload("preferences", { version: 1, slotWidthPt: 260, updatedAt: "t" }), null);
+  assert.equal(validateTeachPayload("preferences", { version: 1, slotWidthPt: 260, marginYPt: 42, updatedAt: "t" }), null);
+  assert.ok(validateTeachPayload("preferences", { version: 1, slotWidthPt: 9999 }) !== null, "槽宽 9999 必拒");
+  assert.ok(validateTeachPayload("preferences", { version: 1, slotWidthPt: 10 }) !== null, "槽宽过小必拒");
+  assert.ok(validateTeachPayload("preferences", { version: 1, slotWidthPt: 260, marginYPt: 999 }) !== null, "marginYPt 越界必拒");
+  assert.ok(validateTeachPayload("preferences", { version: 1, slotWidthPt: 260, marginYPt: 1 }) !== null, "marginYPt 过小必拒");
+  assert.ok(validateTeachPayload("preferences", { version: 1, slotWidthPt: 260, marginYPt: "x" }) !== null);
+  const root = fixtureRoot();
+  assert.ok(teachFilePath(root, "preferences", "")?.endsWith(join("teach", "preferences.json")));
+});
+
 test("scope 只认 topics / categories / bindings / combos", () => {
   for (const s of ["topics", "categories", "bindings", "combos"]) assert.equal(isTeachScope(s), true);
   for (const s of ["library", "tags", "", "bindings ", null, 1]) assert.equal(isTeachScope(s), false);

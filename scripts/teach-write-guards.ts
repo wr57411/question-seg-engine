@@ -21,7 +21,7 @@ const ID_MAX_LEN = 80;
 const NAME_MAX_LEN = 60;
 const BAD_DOC_CHARS = /[/\\]|\.\.|[\0-\u001f\u007f]/;
 
-export const TEACH_SCOPES = ["topics", "categories", "bindings", "combos"] as const;
+export const TEACH_SCOPES = ["topics", "categories", "bindings", "combos", "preferences"] as const;
 export type TeachScope = (typeof TEACH_SCOPES)[number];
 
 const isStr = (v: unknown): v is string => typeof v === "string";
@@ -51,6 +51,7 @@ export function teachFilePath(root: string, scope: TeachScope, doc: string): str
   if (scope === "topics") file = join(base, "topics.json");
   else if (scope === "categories") file = join(base, "categories.json");
   else if (scope === "combos") file = join(base, "combos.json");
+  else if (scope === "preferences") file = join(base, "preferences.json");
   else {
     if (!safeDocName(doc)) return null;
     file = join(base, "bindings", `${doc}.json`);
@@ -153,6 +154,27 @@ function validateCombos(list: unknown): string | null {
   return null;
 }
 
+/** 槽宽（pt）的合理区间：下限保证字还能读，上限保证 A4 双栏下单栏槽超宽自动变整宽。 */
+export const SLOT_MIN_PT = 180;
+export const SLOT_MAX_PT = 320;
+export const MARGIN_MIN_PT = 20;
+export const MARGIN_MAX_PT = 80;
+
+/** 组卷页偏好（槽宽调节）：只存已批准的槽宽数值，不存其它状态。 */
+function validatePreferences(body: Record<string, unknown>): string | null {
+  const w = body.slotWidthPt;
+  if (typeof w !== "number" || !Number.isFinite(w)) return "slotWidthPt 必须是数字";
+  if (w < SLOT_MIN_PT || w > SLOT_MAX_PT) return `slotWidthPt 必须在 ${SLOT_MIN_PT}–${SLOT_MAX_PT}pt 之间`;
+  // marginYPt 可选（旧载荷没有它不报错）；一旦出现必须是 20–80 的数字
+  if (body.marginYPt !== undefined) {
+    const m = body.marginYPt;
+    if (typeof m !== "number" || !Number.isFinite(m)) return "marginYPt 必须是数字";
+    if (m < MARGIN_MIN_PT || m > MARGIN_MAX_PT) return `marginYPt 必须在 ${MARGIN_MIN_PT}–${MARGIN_MAX_PT}pt 之间`;
+  }
+  if (body.updatedAt !== undefined && !isStr(body.updatedAt)) return "updatedAt 必须是字符串";
+  return null;
+}
+
 /** 只校验「能不能安全落盘」的最小结构；语义正确性由导出/审计负责。 */
 export function validateTeachPayload(scope: TeachScope, body: unknown): string | null {
   if (!isRec(body)) return "载荷必须是 JSON 对象";
@@ -160,5 +182,6 @@ export function validateTeachPayload(scope: TeachScope, body: unknown): string |
   if (scope === "topics") return validateList("topics", body.topics);
   if (scope === "categories") return validateList("categories", body.categories);
   if (scope === "combos") return validateCombos(body.combos);
+  if (scope === "preferences") return validatePreferences(body);
   return validateBindings(body);
 }

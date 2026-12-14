@@ -1,5 +1,6 @@
 /* picked/picked.css — 组卷预览页外壳 + A4 练习册纸面样式。
-   纸面（.pf-*）用统一字号/行距流式排版，不复用 renderPaper 的绝对定位画布。 */
+   纸面（.pf-*）：白纸/双栏/中线/页脚页码；题内走 renderPaper 绝对定位保真图幅
+   （.pf-q .paper-wrap/.canvas），整题不可拆。上下边距由 --pf-margin-y(pt）实时驱动。 */
 
 .pk-bar {
   position: sticky; top: 0; z-index: 40;
@@ -42,20 +43,26 @@
   color: #1a1a18;
   border: 1px solid rgba(0,0,0,.18);
   box-shadow: 0 3px 14px rgba(0,0,0,.10);
-  /* 垂直 padding 的百分比按**宽度**算（CSS 规范），不能用 5% 表示 42pt。
-     改用固定 px：1pt=1.333px ⇒ 42pt=56px、45pt=60px。 */
-  padding: 56px 60px;
+  /* 上下边距实时可调（pt→px ×4/3）；左右固定 45pt=60px。--pf-margin-y 由 JS 按调节值写入每张纸。 */
+  padding: calc(var(--pf-margin-y, 42pt) * 1.3333) 60px;
   box-sizing: border-box;
   display: flex; flex-direction: column;
   font-family: "Songti SC", "SimSun", "Noto Serif CJK SC", serif;
 }
 /* grid gap 百分比同样按容器宽度算；固定 21.3px = 16pt，题距 13.3px = 10pt。 */
 .pf-cols { flex: 1 1 auto; display: grid; grid-template-columns: 1fr 1fr; gap: 21.3px; min-height: 0; }
-.pf-col { min-width: 0; display: flex; flex-direction: column; gap: 13.3px; }
+.pf-col { min-width: 0; display: flex; flex-direction: column; gap: 13.3px; overflow: hidden; }
 .pf-col-right { border-left: .5px dashed rgba(0,0,0,.16); padding-left: 21.3px; }
 
-.pf-q { position: relative; font-size: 14px; line-height: 1.4; }
-.pf-num { font-weight: 700; margin-right: .35em; }
+.pf-q { position: relative; break-inside: avoid; }
+.pf-seg { position: relative; margin-bottom: 6px; }
+.pf-seg:last-child { margin-bottom: 0; }
+.pf-num { font-weight: 700; margin-right: .35em; font-size: 14px; }
+.pf-fallback { margin: 0 0 .45em; font-size: 14px; line-height: 1.4; text-align: justify; word-break: break-word; }
+/* 保真图幅必须缩进栏宽内：renderPaper 写定 px 宽，超出栏会被 .pf-col overflow 藏字；
+   max-width:100% 让浏览器按比例回收（高度由 aspect-ratio 保持），字号不变形。 */
+.pf-q .paper-wrap { max-width: 100%; }
+.pf-q .canvas { max-width: 100%; height: auto; }
 .pf-q.pf-cont .pf-num { font-weight: 400; opacity: .75; font-size: 12px; }
 .pf-line { margin: 0 0 .45em; text-align: justify; word-break: break-word; }
 .pf-line:last-child { margin-bottom: 0; }
@@ -120,9 +127,30 @@
   .pk-fbox select { max-width: 132px; }
 }
 
+.pk-tools {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px;
+  padding: 8px 12px; background: var(--card, #fffdf8);
+  border-bottom: 1px solid rgba(0,0,0,.12);
+}
+.pk-tool { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
+.pk-tool-label { opacity: .75; }
+.pk-tool button {
+  min-height: 44px; min-width: 44px; padding: 0 12px;
+  font-size: 15px; border-radius: 6px; cursor: pointer;
+}
+.pk-tool button:disabled { opacity: .4; cursor: default; }
+.pk-tool .pk-tool-actions button { font-size: 14px; }
+#slot-val, #margin-val { min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; font-weight: 700; }
+
+@page { size: A4 portrait; margin: 12mm; }
 @media print {
-  .pk-bar, .pk-hint, .pk-sources, .pk-pool, .notice, .toast, .pf-acts { display: none !important; }
+  .pk-bar, .pk-tools, .pk-hint, .pk-sources, .pk-pool, .notice, .toast, .pf-acts, .pk-group-title { display: none !important; }
   #pk-groups { padding: 0; }
   .pf-stack { gap: 0; }
-  .pf-sheet { box-shadow: none; border: none; width: 100%; page-break-after: always; }
+  .pf-sheet {
+    box-shadow: none; border: none; width: 100%; height: auto; aspect-ratio: auto;
+    break-after: page; page-break-after: always;
+  }
+  .pf-sheet:last-child { break-after: auto; page-break-after: auto; }
+  .pf-q, .pf-seg { break-inside: avoid; page-break-inside: avoid; }
 }

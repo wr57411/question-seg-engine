@@ -47,9 +47,29 @@
     </div>
   </header>
 
+
+  <div class="pk-tools" role="group" aria-label="卷面调节与输出">
+    <span class="pk-tool">
+      <span class="pk-tool-label">槽宽</span>
+      <button type="button" id="slot-minus" aria-label="减小槽宽">−</button>
+      <span id="slot-val" aria-live="polite">260pt</span>
+      <button type="button" id="slot-plus" aria-label="增大槽宽">+</button>
+    </span>
+    <span class="pk-tool">
+      <span class="pk-tool-label">上下页边距</span>
+      <button type="button" id="margin-minus" aria-label="减小上下页边距">−</button>
+      <span id="margin-val" aria-live="polite">42pt</span>
+      <button type="button" id="margin-plus" aria-label="增大上下页边距">+</button>
+    </span>
+    <span class="pk-tool pk-tool-actions">
+      <button type="button" id="pk-print">打印卷面</button>
+      <button type="button" id="pk-pdf">导出 PDF</button>
+    </span>
+  </div>
+
   <div class="notice" id="notice" hidden></div>
   <div class="pk-hint" id="pk-hint">
-    卷面按 A4 双栏排版，题号连续；来源在下方「出处清单」长按拖动改组卷顺序。「移出」只退出当前组卷、不改成品页归类。
+    卷面是 A4 双栏练习册纸，题内按原书保真、整题不拆；题号连续；来源在下方「出处清单」长按拖动改组卷顺序。「移出」只退出当前组卷、不改成品页归类。
   </div>
 
   <main id="pk-main" aria-label="组卷卷面">
