@@ -38,6 +38,12 @@ export interface ColumnDetectorParams {
   minClusterRatio: number;
   /** 两栏判定：列中心最小间距（相对页宽） */
   minGapRatio: number;
+  /**
+   * 多簇消歧：簇内块宽度中位数 < 页宽 × 该比例 ⇒ 判为「窄碎片簇」，不当栏起点。
+   * 栏起点是一整栏文字行的左缘（行宽接近栏宽）；右对齐碎片（`____`、`()` 等窄块）
+   * 也能在页右缘凑出稠密桶，但它只是栏内碎片。见 `detectColumnCenters` 的实测注释。
+   */
+  minColumnWidthRatio: number;
 }
 
 export const DEFAULT_COLUMN_PARAMS: ColumnDetectorParams = {
@@ -45,6 +51,7 @@ export const DEFAULT_COLUMN_PARAMS: ColumnDetectorParams = {
   minClusterBlocks: 5,
   minClusterRatio: 0.1,
   minGapRatio: 0.25,
+  minColumnWidthRatio: 0.25,
 };
 
 /**
@@ -96,14 +103,31 @@ export function detectColumnCenters(
   }
   if (cur) clusters.push(cur);
 
-  return clusters
+  const stats = clusters
     .map((c) => {
       const lo = c.from * bucketWidth;
       const hi = (c.to + 1) * bucketWidth;
-      const inCluster = xs.filter((x) => x >= lo && x < hi);
-      return inCluster.reduce((a, b) => a + b, 0) / Math.max(1, inCluster.length);
+      const inCluster = entries.filter(
+        (e) => e.block.kind !== "image" && e.block.bbox[0] >= lo && e.block.bbox[0] < hi,
+      );
+      const center =
+        inCluster.reduce((a, e) => a + e.block.bbox[0], 0) / Math.max(1, inCluster.length);
+      const widths = inCluster
+        .map((e) => e.block.bbox[2] - e.block.bbox[0])
+        .sort((a, b) => a - b);
+      return { center, medianWidth: widths[Math.floor(widths.length / 2)] ?? 0 };
     })
-    .sort((a, b) => a - b);
+    .sort((a, b) => a.center - b.center);
+
+  // 多簇消歧（2026-12-14 实测，题册 p196）：x0 直方图除了左右栏起点，还会把**窄碎片**
+  // 聚成稠密簇 —— 该页 6 个右对齐块（4×`____` + 2×`()`，x0=502、宽 23~36pt）凑够阈值，
+  // 于是 centers = [49, 305, 502]。下游 `estimateGutter` 拿首尾簇当两栏中心，栏距被撑成
+  // 49→502=452（真实 49→305=256），栏间估成 [285, 501]，右栏首行（x1 476/473 < 501）
+  // 判成「两侧都不重叠」→ 退回中线口径 → 误挂左栏，阅读顺序 8→6→9→7，配对保序校验红。
+  // 判据：栏起点是「整栏文字行」的左缘，行宽接近栏宽；窄碎片簇的块宽中位数远小于页宽。
+  // 仅当存在 ≥2 个宽簇时才剔除窄簇（否则可能把窄栏页误降为单栏）；宽簇不足 2 个 ⇒ 原样返回。
+  const wide = stats.filter((s) => s.medianWidth >= width * params.minColumnWidthRatio);
+  return (wide.length >= 2 ? wide : stats).map((s) => s.center);
 }
 
 export function detectColumns(

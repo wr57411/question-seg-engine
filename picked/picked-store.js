@@ -41,7 +41,7 @@
  */
 /** @typedef {{ items: PoolItem[]; topics: TopicRef[]; docs: string[] }} Pool */
 /** @typedef {{ doc: string; topicId: string; categoryId: string }} Filters */
-/** @typedef {{ order: string[]; removed: string[]; filters: Filters; groupBy: "topic" | "doc"; slotWidthPt: number; marginTopPt: number; marginBottomPt: number; marginLeftPt: number; marginRightPt: number }} PickedState */
+/** @typedef {{ order: string[]; removed: string[]; filters: Filters; groupBy: "topic" | "doc"; slotWidthPt: number; marginTopPt: number; marginBottomPt: number; marginLeftPt: number; marginRightPt: number; showAnswers: boolean }} PickedState */
 /** @typedef {{ pageIndex: number; startsHere: boolean; blocks: number[] }} Segment */
 /** @typedef {{ kind: "single" | "double"; widthPt: number; leftPt: number; midPt: number; rightPt: number }} ColInfo */
 /** @typedef {{ key: string; label: string; items: PoolItem[] }} PoolGroup */
@@ -621,7 +621,7 @@ export function splitSheetColumns(items, heightOf) {
 
 /** @returns {PickedState} */
 export function defaultState() {
-  return { order: [], removed: [], filters: { doc: '', topicId: '', categoryId: '' }, groupBy: 'topic', slotWidthPt: SLOT_DEFAULT, marginTopPt: MARGIN_DEFAULT, marginBottomPt: MARGIN_DEFAULT, marginLeftPt: MARGIN_DEFAULT, marginRightPt: MARGIN_DEFAULT };
+  return { order: [], removed: [], filters: { doc: '', topicId: '', categoryId: '' }, groupBy: 'topic', slotWidthPt: SLOT_DEFAULT, marginTopPt: MARGIN_DEFAULT, marginBottomPt: MARGIN_DEFAULT, marginLeftPt: MARGIN_DEFAULT, marginRightPt: MARGIN_DEFAULT, showAnswers: false };
 }
 
 /**
@@ -669,5 +669,7 @@ export function parseState(raw) {
     marginBottomPt: clampMarginYPt(typeof parsed.marginBottomPt === 'number' ? parsed.marginBottomPt : parsed.marginYPt),
     marginLeftPt: clampMarginYPt(parsed.marginLeftPt),
     marginRightPt: clampMarginYPt(parsed.marginRightPt),
+    // B-105 grill 定案：组卷页答案开关默认关（只有严格 true 才开）
+    showAnswers: parsed.showAnswers === true,
   };
 }

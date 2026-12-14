@@ -27,6 +27,8 @@
   font-size: 14px; border-radius: 6px; cursor: pointer;
 }
 .pk-group button[aria-pressed="true"] { font-weight: 700; text-decoration: underline; }
+/* 答案开关 pressed 态（B-105）：与分组按钮同口径 */
+.pk-tool button[aria-pressed="true"] { font-weight: 700; text-decoration: underline; }
 .pk-right { display: flex; align-items: center; gap: 10px; margin-left: auto; }
 .pk-stats { font-size: 13px; white-space: nowrap; }
 .pk-hint { padding: 6px 12px; font-size: 13px; opacity: .75; }
@@ -101,7 +103,13 @@
    让内容整体移 1px 破坏逐块等值）；去阴影/白底，融入纸面。 */
 .pf-win .pf-scale > div { max-width: none; border-color: transparent; box-shadow: none; background: transparent; }
 
-/* 答案区（B-105 打印带答案）：每道题窗口下方附答案，打印弹框可关（body.no-answers 时藏） */
+/* 答案区（B-105）：屏幕每题后附答案（工具栏开关控制）；卷末集中答案屏幕不显示、仅打印显示。
+   .pf-answer-key 屏幕隐藏（打印时由 beforeprint 插入卷末、afterprint 移除）。 */
+.pf-answer-key { display: none; }
+.pf-answer-key-title { font-size: 18px; font-weight: 700; text-align: center; margin: 18px 0 12px; letter-spacing: .1em; }
+.pf-answer-row { display: flex; gap: 8px; margin: 0 0 12px; break-inside: avoid; }
+.pf-answer-num { font-weight: 700; flex: none; }
+.pf-answer-row .pf-answer-body { flex: 1 1 auto; min-width: 0; }
 .pf-answer {
   margin-top: 6px; padding: 6px 8px;
   border-top: 1px dashed rgba(0,0,0,.18);
@@ -193,8 +201,9 @@
   .fbk-fab, .fbk-panel, #fbk-panel, [id*="feedback" i], [class*="feedback" i] { display: none !important; }
   /* 测量壳打印时无意义，隐藏；缩小标记保持可见（缩放须显式标明） */
   .pk-measure { display: none; }
-  /* 不连答案打印时藏答案区（弹框取消勾选后 beforeprint 加 .no-answers，默认带答案） */
-  body.no-answers .pf-answer { display: none !important; }
+  /* 打印：每题后答案不打（卷末集中答案代替）；卷末节点由 beforeprint 插入、afterprint 移除 */
+  .pf-answer { display: none !important; }
+  .pf-answer-key { display: block; }
   .pf-paper-title {
     display: block; text-align: center; font-size: 18px; font-weight: 500;
     margin: 0 0 10px; letter-spacing: .02em;

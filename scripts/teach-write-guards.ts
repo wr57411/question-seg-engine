@@ -178,6 +178,8 @@ function validatePreferences(body: Record<string, unknown>): string | null {
     if (typeof m !== "number" || !Number.isFinite(m)) return `${key} 必须是数字`;
     if (m < MARGIN_MIN_PT || m > MARGIN_MAX_PT) return `${key} 必须在 ${MARGIN_MIN_PT}–${MARGIN_MAX_PT}pt 之间`;
   }
+  // showAnswers（B-105 组卷页答案开关）：可选，出现就必须是布尔
+  if (body.showAnswers !== undefined && typeof body.showAnswers !== "boolean") return "showAnswers 必须是布尔";
   if (body.updatedAt !== undefined && !isStr(body.updatedAt)) return "updatedAt 必须是字符串";
   return null;
 }

@@ -137,6 +137,7 @@ const els = {
   mrMinus: /** @type {HTMLButtonElement} */ ($("mr-minus")),
   mrPlus: /** @type {HTMLButtonElement} */ ($("mr-plus")),
   mrVal: /** @type {HTMLElement} */ ($("mr-val")),
+  ansToggle: /** @type {HTMLButtonElement} */ ($("pk-answers")),
   printBtn: /** @type {HTMLButtonElement} */ ($("pk-print")),
   pdfBtn: /** @type {HTMLButtonElement} */ ($("pk-pdf")),
 };
@@ -180,6 +181,19 @@ let renderGen = 0;
 let renderQueued = false;
 let dragBusy = false;
 let renderDirty = false;
+/**
+ * 段實測高快取（px→pt）：`paneW|questionId#band` → pt。分頁估高與實際渲染高偏差
+ * 可達 90pt（答案文本折行/分式行高估不准），只靠估算會溢出叠印；
+ * 渲染後實測校正一輪（見 calibrateHeights），後續 render 直接用實測值。
+ * @type {Map<string, number>}
+ */
+const measuredHeights = new Map();
+let heightsCalibrated = false;
+/** 最近一次 render 的全局組卷序與題號（卷末答案節點用）。 */
+/** @type {import("./picked-store.js").PoolItem[]} */
+let lastAllMembers = [];
+/** @type {Map<string, number>} */
+let lastOrdinals = new Map();
 
 function save() {
   try {
@@ -784,6 +798,17 @@ function answerNode(item) {
   if (!hasAnswerOfItem(item)) return null;
   const box = el("div", "pf-answer");
   box.append(el("span", "pf-answer-label", "答案"));
+  box.append(answerBodyOf(item));
+  return box;
+}
+
+/**
+ * 答案正文（解析文本 + 答案图），屏幕每题后与卷末集中答案共用同一实现。
+ * @param {import("./picked-store.js").PoolItem} item
+ * @returns {HTMLElement}
+ */
+function answerBodyOf(item) {
+  const box = el("div", "pf-answer-body");
   if (item.answerText) {
     const p = el("p", "pf-answer-text");
     p.innerHTML = prettifyLatex(item.answerText);
@@ -799,6 +824,25 @@ function answerNode(item) {
     box.append(img);
   }
   return box;
+}
+
+/**
+ * 卷末集中答案节点（B-105 grill 定案）：打印带答案时追加在所有题目之后，
+ * 按全局组卷序逐题（完整版：字母+解析+图）。beforeprint 插入、afterprint 移除。
+ * @returns {HTMLElement}
+ */
+function buildAnswerKeyNode() {
+  const sec = el("section", "pf-answer-key");
+  sec.setAttribute("aria-label", "参考答案");
+  sec.append(el("h2", "pf-answer-key-title", "参考答案"));
+  for (const item of lastAllMembers) {
+    if (!hasAnswerOfItem(item)) continue;
+    const row = el("div", "pf-answer-row");
+    row.append(el("span", "pf-answer-num", `${lastOrdinals.get(item.questionId) ?? ""}.`));
+    row.append(answerBodyOf(item));
+    sec.append(row);
+  }
+  return sec;
 }
 
 /**
@@ -846,7 +890,7 @@ function segmentArticle(d) {
     box.append(win);
     // B-105 打印带答案：每题窗口下方附答案区（高度已计入 d.heightPt 分页估高）；
     // 只渲染在首段，续段不重复整段答案。
-    const ans = d.bandGlobal === 0 ? answerNode(d.item) : null;
+    const ans = state.showAnswers && d.bandGlobal === 0 ? answerNode(d.item) : null;
     if (ans) box.append(ans);
   } else if (d.kind === "pending") {
     box.classList.add("pf-pending");
@@ -939,7 +983,7 @@ function renderPaperStack(items, ordinals, pageStart, slotPt, margins, geomHost)
           // B-105 打印带答案：段高含答案区估高（按落位栏宽的 pt），避免答案溢出栏底被裁。
           // 答案只渲染在该题首段（续段不重复整段答案）。
           const ansColPt = (sc.wide ? geom.wideW : geom.colW) * (3 / 4);
-          d.heightPt = sc.heightPt + (d.bandGlobal === 0 ? estimateAnswerHeightPt(d.item, ansColPt) : 0);
+          d.heightPt = sc.heightPt + (state.showAnswers && d.bandGlobal === 0 ? estimateAnswerHeightPt(d.item, ansColPt) : 0);
           noteMeta(d.item.questionId, { k: sc.k, orphan: b.orphan, borrowed: b.borrowedCount > 0, borrowedTable: !!b.borrowedTable, wide: sc.wide });
         }
       }
@@ -1170,6 +1214,8 @@ function render(geomHost) {
   const allMembers = orderItems(members, effectiveOrder);
   /** @type {Map<string, number>} */
   const ordinals = new Map(allMembers.map((x, i) => [x.questionId, i + 1]));
+  lastAllMembers = allMembers;
+  lastOrdinals = ordinals;
 
   qMeta.clear();
   els.groups.replaceChildren();
@@ -1295,6 +1341,7 @@ function schedulePrefSync() {
       version: 1, slotWidthPt: state.slotWidthPt,
       marginTopPt: state.marginTopPt, marginBottomPt: state.marginBottomPt,
       marginLeftPt: state.marginLeftPt, marginRightPt: state.marginRightPt,
+      showAnswers: !!state.showAnswers,
       updatedAt: new Date().toISOString(),
     };
     fetch("/api/teach?scope=preferences", {
@@ -1312,6 +1359,7 @@ function schedulePrefSync() {
 
 /** 槽宽/边距工具条状态刷新（数值 + 到限禁用）。 */
 function refreshPrefControls() {
+  els.ansToggle?.setAttribute("aria-pressed", String(!!state.showAnswers));
   els.slotVal.textContent = `${state.slotWidthPt}pt`;
   els.slotMinus.disabled = state.slotWidthPt <= SLOT_MIN;
   els.slotPlus.disabled = state.slotWidthPt >= SLOT_MAX;
@@ -1349,6 +1397,7 @@ async function loadCloudPrefs() {
     else if (migY !== null) state.marginBottomPt = migY;
     if (typeof j.marginLeftPt === "number" && Number.isFinite(j.marginLeftPt)) state.marginLeftPt = clampMarginYPt(j.marginLeftPt);
     if (typeof j.marginRightPt === "number" && Number.isFinite(j.marginRightPt)) state.marginRightPt = clampMarginYPt(j.marginRightPt);
+    if (typeof j.showAnswers === "boolean") state.showAnswers = j.showAnswers;
     save();
     return true;
   } catch {
@@ -1441,6 +1490,11 @@ function askPaperName() {
     }
   });
 }
+// 答案开关（B-105 grill 定案）：只管屏幕显示，默认关；打印由弹框勾选定（卷末集中）。
+els.ansToggle?.addEventListener("click", () => {
+  state.showAnswers = !state.showAnswers;
+  save(); refreshPrefControls(); schedulePrefSync(); scheduleRender();
+});
 els.printBtn.addEventListener("click", async () => {
   if (!(await askPaperName())) return;
   window.print();
@@ -1483,8 +1537,9 @@ window.addEventListener("resize", () => {
 });
 
 window.addEventListener("beforeprint", () => {
-  // B-105：不连答案打印时藏答案区（默认带答案；CSS `@media print body.no-answers .pf-answer{display:none}`）。
-  document.body.classList.toggle("no-answers", !printWithAnswers);
+  // B-105 grill 定案：打印带答案时在全部题目后追加卷末集中答案（每题后答案由 CSS 打印规则隐藏）。
+  document.querySelector(".pf-answer-key")?.remove();
+  if (printWithAnswers) els.groups.append(buildAnswerKeyNode());
   // 屏幕纸宽与打印纸宽（A4 210mm @96dpi）相差 > 1px 时，用打印几何同步重排一次
   // （只改 k/窗口尺寸/分页——母版与 paneW 无关，不重建）。
   // 打印媒体下 #pk-measure（fixed）会被打印布局排除 ⇒ 骨架挂 body 流内量测。
@@ -1495,7 +1550,7 @@ window.addEventListener("beforeprint", () => {
   }
 });
 window.addEventListener("afterprint", () => {
-  document.body.classList.remove("no-answers");
+  document.querySelector(".pf-answer-key")?.remove();
   // Chrome 在 afterprint 时媒体查询仍是 print（切回 screen 是异步的），此时立即
   // 重排会再次量到打印几何 ⇒ 等 print 媒体退出（rAF 轮询，上限 2s）再排回屏幕几何。
   paperWidthOverride = 0;

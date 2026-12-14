@@ -494,6 +494,7 @@ test("状态序列化往返：坏数据回缺省不崩，隐藏成员不丢", ()
     groupBy: "doc" as const,
     slotWidthPt: 275,
     marginTopPt: 42, marginBottomPt: 42, marginLeftPt: 42, marginRightPt: 42,
+    showAnswers: true,
   };
   const round = parseState(serializeState(state));
   assert.deepEqual(round, state);
@@ -504,7 +505,12 @@ test("状态序列化往返：坏数据回缺省不崩，隐藏成员不丢", ()
     groupBy: "topic",
     slotWidthPt: 275,
     marginTopPt: 42, marginBottomPt: 42, marginLeftPt: 42, marginRightPt: 42,
+    showAnswers: false,
   });
+  // 答案開關：默認關，只有嚴格 true 才開（B-105 grill 定案）
+  assert.equal(parseState(JSON.stringify({ showAnswers: true })).showAnswers, true);
+  assert.equal(parseState(JSON.stringify({})).showAnswers, false);
+  assert.equal(parseState(JSON.stringify({ showAnswers: "yes" })).showAnswers, false);
   // 槽宽坏值回缺省、越界钳制（与服务端 preferences 守卫同口径）
   assert.equal(parseState(JSON.stringify({ slotWidthPt: "bad" })).slotWidthPt, 275);
   assert.equal(parseState(JSON.stringify({ slotWidthPt: 9999 })).slotWidthPt, 320);
