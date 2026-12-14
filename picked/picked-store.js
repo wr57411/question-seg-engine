@@ -34,6 +34,9 @@
  *   stem: string;
  *   status: string;
  *   reviewFlags: string[];
+ *   answerKey: string;
+ *   answerText: string;
+ *   answerImages: { doc: string; path: string; bbox?: number[] }[];
  * }} PoolItem
  */
 /** @typedef {{ items: PoolItem[]; topics: TopicRef[]; docs: string[] }} Pool */
@@ -95,11 +98,34 @@ export function poolFromIndex(raw) {
         stem: str(it.stem),
         status: str(it.status) || 'ok',
         reviewFlags: Array.isArray(it.reviewFlags) ? it.reviewFlags.filter((x) => typeof x === 'string') : [],
+        // 答案字段（B-105）：导出不连答案时为空 → 无答案题禁止加入组卷（见 hasAnswerOfItem）。
+        answerKey: str(it.answerKey),
+        answerText: str(it.answerText),
+        answerImages: Array.isArray(it.answerImages)
+          ? it.answerImages.filter((x) => isRec(x) && str(x.path)).map((x) => ({ doc: str(x.doc), path: str(x.path), bbox: Array.isArray(x.bbox) ? x.bbox.filter((/** @type {unknown} */ n) => typeof n === 'number') : undefined }))
+          : [],
       });
     }
   }
   topics.sort((a, b) => a.name.localeCompare(b.name, 'zh'));
   return { items: [...byId.values()], topics, docs: [...docSet].sort((a, b) => a.localeCompare(b, 'zh')) };
+}
+
+/**
+ * 题池条目有没有答案（B-105，2026-12-15 用户定案）：口径与成品页 hasAnswerFor /
+ * 导出缺答案判定三字段一致（answerKey || answerText || answerImages.length）。
+ * 无答案的题**不能加入组卷**（组卷页池行禁用 + render 排除）。
+ * @param {{ answerKey?: unknown, answerText?: unknown, answerImages?: unknown } | null | undefined} item
+ * @returns {boolean}
+ */
+export function hasAnswerOfItem(item) {
+  if (!item) return false;
+  const imgs = item.answerImages;
+  return !!(
+    (typeof item.answerKey === 'string' && item.answerKey) ||
+    (typeof item.answerText === 'string' && item.answerText) ||
+    (Array.isArray(imgs) && imgs.length > 0)
+  );
 }
 
 /**

@@ -33,6 +33,7 @@ import {
   applyFilters,
   clampMarginYPt,
   groupPool,
+  hasAnswerOfItem,
   orderItems,
   parseState,
   poolFromIndex,
@@ -1107,7 +1108,9 @@ function render(geomHost) {
   for (const id of memberIds) if (!effectiveOrder.includes(id)) effectiveOrder.push(id);
   state.order = effectiveOrder;
 
-  const members = pool.items.filter((x) => !removedSet.has(x.questionId));
+  // 无答案题不进组卷（B-105，用户定案）：即使旧 index 已把它放进 order，
+  // render 也排除——它会出现在下方题池并标「⚠ 无答案」（不静默消失）。
+  const members = pool.items.filter((x) => !removedSet.has(x.questionId) && hasAnswerOfItem(x));
   const visible = applyFilters(members, filters);
   const grouped = groupPool(visible, effectiveOrder, state.groupBy);
   byId.clear();
@@ -1165,16 +1168,23 @@ function render(geomHost) {
   renderSources(allMembers, ordinals);
 
   // 题池：被移出或被筛选藏住的题（不静默丢，逐条列出可加回）
-  const inPool = pool.items.filter((x) => removedSet.has(x.questionId) || !visiblePool.includes(x));
+  // B-105：无答案题始终留在题池并标「⚠ 无答案」（不能加入组卷），不静默消失。
+  const inPool = pool.items.filter((x) => removedSet.has(x.questionId) || !visiblePool.includes(x) || !hasAnswerOfItem(x));
   els.poolCount.textContent = inPool.length ? `（${inPool.length} 道）` : "";
   els.poolList.replaceChildren();
   for (const item of inPool) {
     const row = el("div", "pk-pool-item");
     row.append(el("span", "pk-src", `${item.doc} · p${item.page || "?"} · 第${item.number || "?"}题`));
     if (item.status === "needs_review") row.append(el("span", "pk-badge badge-review", "待复核"));
+    const noAns = !hasAnswerOfItem(item);
+    if (noAns) row.append(el("span", "pk-badge badge-review", "⚠ 无答案"));
     row.append(el("span", "", item.stem.split("\n")[0]?.slice(0, 60) || ""));
     const add = el("button", "", "加入组卷");
     add.type = "button";
+    if (noAns) {
+      add.disabled = true;
+      add.title = "无答案的题不能加入组卷（导出时未连答案或答案册未配对）";
+    }
     add.addEventListener("click", () => {
       state.order = addToOrder(state.order, item.questionId);
       state.removed = state.removed.filter((x) => x !== item.questionId);

@@ -40,6 +40,10 @@
 borrowed 3 块 = 借入豁免，均不计违规）。
 机械门 `picked-layout-parity`（T2）锁「不得回退改数补丁」。
 
+**B-105 增补（2026-12-15）**：成品页导出题池先弹框问是否连答案（默认勾选）；无答案题在
+组卷页禁止加入（池行禁用 + `⚠无答案` + render 排除出卷面）；挑题模式显性提示本册答案
+匹配（三态横幅 `#pick-answer-status`）。规格 `docs/issues/B-105-...md`，决策 `DECISIONS §130`。
+
 **未闭合**：① `B-104` 成品页块越线（根在 `stages/reconstruct.js` 选项统一字号绕过
 `clampByWidth`，不在 B-103 范围）；② p102 噪声表与真图重叠（上游 MinerU 误识别，已标
 `needs_review`）；③ 云端偏好 `data/out/teach/preferences.json` 为 槽 275/上26/下20/左53/右35

@@ -75,6 +75,8 @@
       <button class="pick-same" id="pick-same" type="button" disabled>同上题</button>
       <button class="pick-close" id="pick-close" type="button">收起</button>
     </div>
+    <!-- 本册答案匹配状态（B-105）：挑题模式打开时显性提示，无需点题 -->
+    <p class="pick-answer-status" id="pick-answer-status" hidden></p>
 
     <div class="manage-pop" id="manage-pop" hidden aria-label="管理">
       <div class="manage-head">
@@ -133,6 +135,24 @@
   </section>
 
   <aside class="fb-detail" id="detail" hidden aria-label="题目详情"></aside>
+
+  <!-- 导出题池弹框（B-105）：是否连答案一起导出，默认勾选连答案 -->
+  <dialog class="export-dialog" id="export-dialog" aria-labelledby="export-title">
+    <h2 id="export-title">导出题池</h2>
+    <p class="export-hint">把刚才挑的题刷进组卷预览题池（点「刷新数据」即可看）。</p>
+    <label class="export-check">
+      <input type="checkbox" id="export-include-answers" checked />
+      <span>连同答案一起导出</span>
+    </label>
+    <p class="export-hint">
+      不勾选时导出的题池不含答案：无答案的题在组卷页不能加入组卷。
+      勾选时任一题缺答案会整单拒绝并列明缺哪几题（不会悄悄丢题）。
+    </p>
+    <div class="export-actions">
+      <button type="button" id="export-ok">导出</button>
+      <button type="button" id="export-cancel">取消</button>
+    </div>
+  </dialog>
 
   <script type="module" src="./final.js"></script>
   <script type="module" src="./feedback.js"></script>

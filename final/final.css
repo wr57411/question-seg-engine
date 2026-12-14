@@ -309,6 +309,30 @@
 }
 .pick-create-ok { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 .pick-hint { margin: 2px 0 0; color: var(--ink-soft); font-size: 12.5px; }
+/* 本册答案匹配横幅（B-105）：挑题模式打开即显性提示，三态配色 */
+.pick-answer-status {
+  margin: 4px 0 0; padding: 6px 10px; border-radius: 6px;
+  border: 1px solid var(--line); background: var(--paper);
+  font-family: var(--sans); font-size: 12.5px; font-weight: 700;
+}
+.pick-answer-status.st-ok { color: #1e6b1e; border-color: #9bc79b; background: #eef7ee; }
+.pick-answer-status.st-partial { color: #8a5a00; border-color: #e3c878; background: #fdf6e3; }
+.pick-answer-status.st-none { color: #8b1010; border-color: #e0a5a5; background: #fdf0f0; }
+.pick-answer-status.st-unknown { color: var(--ink-soft); font-weight: 400; }
+/* 导出题池弹框（B-105）：仿组卷页命名弹框 */
+.export-dialog {
+  border: 1px solid var(--border, rgba(0,0,0,.25)); border-radius: 10px;
+  padding: 18px 20px; width: min(92vw, 420px);
+  background: var(--card, #fff); color: var(--foreground, #222);
+}
+.export-dialog::backdrop { background: rgba(0,0,0,.35); }
+.export-dialog h2 { font-size: 16px; margin: 0 0 6px; }
+.export-dialog .export-hint { font-size: 13px; opacity: .7; margin: 0 0 10px; }
+.export-dialog .export-check { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; min-height: 44px; cursor: pointer; }
+.export-dialog .export-check input { width: 20px; height: 20px; }
+.export-dialog .export-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+.export-dialog .export-actions button { min-height: 44px; min-width: 88px; padding: 0 14px; font-size: 14px; border-radius: 6px; cursor: pointer; }
+.export-dialog #export-ok { background: #b3541e; color: #fff; border: 1px solid #b3541e; }
 .pick-manage-row {
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
   margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line);

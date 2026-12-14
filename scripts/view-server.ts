@@ -880,13 +880,24 @@ async function handleAuditScopePut(req: IncomingMessage, res: ServerResponse): P
  * 失败零副作用：沿用 CLI 口径——不覆盖旧 index，只刷 export-status，
  * 页面据此提示「显示的是旧数据」。只读模式下与 teach 同级拦截（见 POST 分发）。
  */
-async function handleTopicExport(res: ServerResponse): Promise<void> {
+async function handleTopicExport(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (READ_ONLY) {
     jsonOut(res, 403, { ok: false, error: "导出通道已关闭（TAGS_WRITE=0 只读模式）" });
     return;
   }
+  // B-105：body 可选 { includeAnswers }（非 boolean 一律默认连答案，老客户端无 body 兼容）。
+  let includeAnswers = true;
   try {
-    const r = await Promise.resolve().then(() => runTopicExport(ROOT));
+    const raw = (await readBody(req, 64 * 1024)).toString("utf8").trim();
+    if (raw) {
+      const body = JSON.parse(raw) as Record<string, unknown>;
+      if (body.includeAnswers === false) includeAnswers = false;
+    }
+  } catch {
+    /* body 解析失败按默认连答案（不因格式问题放行无答案导出） */
+  }
+  try {
+    const r = await Promise.resolve().then(() => runTopicExport(ROOT, { includeAnswers }));
     jsonOut(res, r.ok ? 200 : 422, r);
   } catch (e) {
     jsonOut(res, 500, { ok: false, error: String(e instanceof Error ? e.message : e) });
@@ -934,7 +945,7 @@ const server = createServer(async (req, res) => {
       else if (url.pathname === "/api/feedback") await handleFeedbackWrite(req, res);
       else if (url.pathname === "/api/ratio-review") await handleReviewVerdictsPut(req, res);
       else if (url.pathname === "/api/audit-scope") await handleAuditScopePut(req, res);
-      else if (url.pathname === "/api/topic-export") await handleTopicExport(res);
+      else if (url.pathname === "/api/topic-export") await handleTopicExport(req, res);
       else res.writeHead(405).end("method not allowed");
       return;
     }

@@ -576,6 +576,51 @@ function hasAnswerFor(questionId) {
 const NO_ANSWER_MSG = "这道题在答案池里没有答案，不能加入组卷（导出会整单拒绝）。已归类可照常移出；要组这本册的题，先把它的答案册配对登记。";
 
 /**
+ * 本册答案匹配横幅（B-105，2026-12-15 用户定案）：挑题模式打开即显性告诉用户
+ * 这本册是否已配答案，不必点中某题才知道。口径与 hasAnswerFor 同源
+ * （answerKey || answerText || answerImages.length）。
+ * bank 未加载（null）时回「无法判断」（不假装齐全，也不误报缺失）。
+ */
+function updateAnswerStatus() {
+  const node = $("pick-answer-status");
+  if (!node) return;
+  if (!state.data) {
+    node.hidden = true;
+    return;
+  }
+  node.hidden = false;
+  if (!state.bank) {
+    node.className = "pick-answer-status st-unknown";
+    node.textContent = "答案池未加载（bank.json 不存在），无法判断本册是否配答案";
+    return;
+  }
+  const seen = new Set();
+  let total = 0;
+  let withAns = 0;
+  for (const p of state.data.pages ?? []) {
+    for (const q of p.questions ?? []) {
+      if (!q.id || seen.has(q.id)) continue;
+      seen.add(q.id);
+      total++;
+      if (hasAnswerFor(q.id)) withAns++;
+    }
+  }
+  if (total === 0) {
+    node.className = "pick-answer-status st-unknown";
+    node.textContent = "本册没有可挑的题目";
+  } else if (withAns === 0) {
+    node.className = "pick-answer-status st-none";
+    node.textContent = "✗ 本册未配对答案（答案池里没有本册的题）";
+  } else if (withAns === total) {
+    node.className = "pick-answer-status st-ok";
+    node.textContent = `✓ 本册答案齐全（${total}/${total} 题有答案）`;
+  } else {
+    node.className = "pick-answer-status st-partial";
+    node.textContent = `⚠ 本册答案不全：${withAns}/${total} 题有答案，${total - withAns} 题无答案（无答案题不能加入组卷）`;
+  }
+}
+
+/**
  * 本册已加入组卷的题清单（可删）：此前已加入的无答案题只能靠逐题翻页找题号牌摘 chip，
  * 现在托盘里一处列全、点「移出」即删整条归类（走 replaceBinding(null) 同口径，
  * 失败回滚由 commitTeach 串行链处理）。只列当前册的 bindings（服务端按 doc 存）。
@@ -626,6 +671,7 @@ function updatePickTray() {
   renderPickRows();
   renderComboStrip();
   renderBoundList();
+  updateAnswerStatus();
   if (!state.picked) {
     title.textContent = state.pickMode ? "先点一道题" : "未选题";
     updateSameButton();
@@ -2597,18 +2643,46 @@ function initBar() {
 
   $("t-pick").addEventListener("click", () => setPickMode(!state.pickMode));
   $("pick-close").addEventListener("click", () => setPickMode(false));
-  // 一键导出题池：挑完立刻点这里，组卷预览页点「刷新数据」即可看（不再要求先去组卷页、再敲终端）。
-  $("pick-export")?.addEventListener("click", async () => {
+  // 一键导出题池：先弹框问是否连答案（B-105，默认勾选连答案）；挑完立刻点这里，
+  // 组卷预览页点「刷新数据」即可看（不再要求先去组卷页、再敲终端）。
+  $("pick-export")?.addEventListener("click", () => {
+    const dlg = /** @type {HTMLDialogElement | null} */ ($("export-dialog"));
+    const chk = /** @type {HTMLInputElement | null} */ ($("export-include-answers"));
+    if (!dlg || !chk) return; // 弹框缺失时不盲导（宁可不动，也不导错口径）
+    if (chk.checked === false) chk.checked = true; // 每次打开都恢复默认勾选连答案（用户定案）
+    try {
+      dlg.showModal();
+    } catch {
+      /* 已打开时重复点击不处理 */
+    }
+  });
+  $("export-cancel")?.addEventListener("click", () => {
+    const dlg = /** @type {HTMLDialogElement | null} */ ($("export-dialog"));
+    if (dlg && dlg.open) dlg.close("cancel");
+  });
+  $("export-ok")?.addEventListener("click", async () => {
+    const dlg = /** @type {HTMLDialogElement | null} */ ($("export-dialog"));
+    const chk = /** @type {HTMLInputElement | null} */ ($("export-include-answers"));
+    const includeAnswers = !!(chk && chk.checked);
+    if (dlg && dlg.open) dlg.close("ok");
     const btn = /** @type {HTMLButtonElement} */ ($("pick-export"));
     const old = btn.textContent;
     btn.disabled = true;
     btn.textContent = "导出中…";
     try {
-      const res = await fetch("/api/topic-export", { method: "POST" });
+      const res = await fetch("/api/topic-export", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ includeAnswers }),
+      });
       const body = await res.json().catch(() => null);
       if (res.ok && body && body.ok) {
         const s = body.stats || { topics: 0, items: 0, needsReview: 0 };
-        flash(`题池已刷新：${s.topics} 个专题 / ${s.items} 道题（去组卷预览点刷新即可看）`);
+        flash(
+          includeAnswers
+            ? `题池已刷新：${s.topics} 个专题 / ${s.items} 道题（去组卷预览点刷新即可看）`
+            : `题池已刷新（本次不连答案）：${s.topics} 个专题 / ${s.items} 道题（无答案题在组卷页不能加入）`,
+        );
       } else {
         const errs = (body && Array.isArray(body.errors) ? body.errors : [`HTTP ${res.status}`]).join("；");
         flash(`导出失败，未覆盖旧题池：${errs}`);

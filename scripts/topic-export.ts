@@ -119,10 +119,20 @@ export interface TopicExportResult {
   warnings: string[];
 }
 
+/**
+ * 导出选项（B-105，2026-12-15）：`includeAnswers` 决定 items 是否带答案字段。
+ * 网页一键导出弹框让用户选（默认连答案）；CLI 无弹框、默认连答案。
+ */
+export interface TopicExportOptions {
+  includeAnswers?: boolean;
+}
+
 /** 导出状态：成功/失败都写，页面用它判断「看到的是不是上次的旧数据」。 */
 export interface TopicExportStatus {
   ok: boolean;
   at: string;
+  /** 本次导出是否带答案（B-105）：false 时组卷页会拒绝把无答案题加入组卷，可据此对账 */
+  includeAnswers?: boolean;
   errors: string[];
   /** 不阻断导出、但必须让人看见的问题（弱 anchor、条目消失、库缺失、下架项仍有引用） */
   warnings: string[];
@@ -377,8 +387,11 @@ function imagesOf(raw: unknown, label: string, errors: string[]): { path: string
 
 /**
  * 构建专题索引（不落盘）。`root` 下应有 `data/out/...` 结构；单测直接指向临时夹具。
+ * `opts.includeAnswers`（默认 true）：false 时 items 答案字段全部写空、不因缺答案整单拒绝
+ * （题干/题图缺失仍报错；组卷页据空字段拒绝无答案题入卷）。
  */
-export function buildTopicIndex(root: string): TopicExportResult {
+export function buildTopicIndex(root: string, opts?: TopicExportOptions): TopicExportResult {
+  const includeAnswers = opts?.includeAnswers !== false;
   const outRoot = join(root, "data", "out");
   const errors: string[] = [];
   const warnings: string[] = [];
@@ -809,21 +822,28 @@ export function buildTopicIndex(root: string): TopicExportResult {
         continue;
       }
       const bank = bankByQuizId.get(questionId);
-      if (!bank) {
-        errors.push(`缺答案：${docId} · ${topic.name} · ${questionId}（bank.json 里没有该题）`);
-        continue;
-      }
-      const answerKey = asStr(bank.answerKey);
-      const answerText = asStr(bank.answerText);
-      const answerDoc = asStr(bank.answerDoc);
-      const answerImages = imagesOf(bank.answerImages, `答案图 ${questionId}`, errors);
-      if (!answerKey && !answerText && answerImages.length === 0) {
-        errors.push(`缺答案：${docId} · ${topic.name} · ${questionId}（bank 条目没有 answerKey / answerText / answerImages）`);
-        continue;
-      }
-      if (answerImages.length && !answerDoc) {
-        errors.push(`缺答案：${docId} · ${topic.name} · ${questionId}（答案图存在但 bank 条目缺 answerDoc，无法定位文件）`);
-        continue;
+      // 不连答案导出（B-105）：答案字段全部写空、不因缺答案拒绝；题干/题图校验照常。
+      let answerKey = "";
+      let answerText = "";
+      let answerDoc = "";
+      let answerImages: { path: string; bbox?: number[] }[] = [];
+      if (includeAnswers) {
+        if (!bank) {
+          errors.push(`缺答案：${docId} · ${topic.name} · ${questionId}（bank.json 里没有该题）`);
+          continue;
+        }
+        answerKey = asStr(bank.answerKey);
+        answerText = asStr(bank.answerText);
+        answerDoc = asStr(bank.answerDoc);
+        answerImages = imagesOf(bank.answerImages, `答案图 ${questionId}`, errors);
+        if (!answerKey && !answerText && answerImages.length === 0) {
+          errors.push(`缺答案：${docId} · ${topic.name} · ${questionId}（bank 条目没有 answerKey / answerText / answerImages）`);
+          continue;
+        }
+        if (answerImages.length && !answerDoc) {
+          errors.push(`缺答案：${docId} · ${topic.name} · ${questionId}（答案图存在但 bank 条目缺 answerDoc，无法定位文件）`);
+          continue;
+        }
       }
       const images = imagesOf(q.images, `题图 ${questionId}`, errors);
       for (const im of images) {
@@ -1086,13 +1106,15 @@ function main(): void {
  * 但返回结构化结果而不是 process.exit，失败也写 status（页面提示「旧数据」）。
  * root 固定由服务端传入（仓库根），不接受客户端路径。
  */
-export function runTopicExport(root: string): {
+export function runTopicExport(root: string, opts?: TopicExportOptions): {
   ok: boolean;
   at: string;
+  includeAnswers: boolean;
   errors: string[];
   warnings: string[];
   stats: { topics: number; items: number; needsReview: number } | null;
 } {
+  const includeAnswers = opts?.includeAnswers !== false;
   const at = new Date().toISOString();
   const r = resolve(root);
   const fail = (errors: string[], warnings: string[]) => {
@@ -1100,6 +1122,7 @@ export function runTopicExport(root: string): {
       writeTopicExportStatus(r, {
         ok: false,
         at,
+        includeAnswers,
         errors,
         warnings,
         indexGeneratedAt: readIndexGeneratedAt(r),
@@ -1107,9 +1130,9 @@ export function runTopicExport(root: string): {
     } catch {
       /* 状态写不了也要在返回里说清，页面已处理双通道 */
     }
-    return { ok: false, at, errors, warnings, stats: null };
+    return { ok: false, at, includeAnswers, errors, warnings, stats: null };
   };
-  const { index, errors, warnings } = buildTopicIndex(r);
+  const { index, errors, warnings } = buildTopicIndex(r, { includeAnswers });
   if (!index) return fail(errors, warnings);
   const diff = disappearedCheck(r, index);
   if (diff.errors.length) return fail(diff.errors, [...warnings, ...diff.warnings]);
@@ -1120,13 +1143,14 @@ export function runTopicExport(root: string): {
     return fail([`index.json 写入失败：${String(e)}`], allWarnings);
   }
   try {
-    writeTopicExportStatus(r, { ok: true, at, errors: [], warnings: allWarnings, indexGeneratedAt: index.generatedAt });
+    writeTopicExportStatus(r, { ok: true, at, includeAnswers, errors: [], warnings: allWarnings, indexGeneratedAt: index.generatedAt });
   } catch (e) {
     allWarnings.push(`导出状态写入失败：${String(e)}`);
   }
   return {
     ok: true,
     at,
+    includeAnswers,
     errors: [],
     warnings: allWarnings,
     stats: { topics: index.stats.topics, items: index.stats.items, needsReview: index.stats.needsReview },
