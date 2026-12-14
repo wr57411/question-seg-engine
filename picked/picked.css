@@ -1,6 +1,9 @@
-/* picked/picked.css — 组卷预览页外壳 + A4 练习册纸面样式。
-   纸面（.pf-*）：白纸/双栏/中线/页脚页码；题内走 renderPaper 绝对定位保真图幅
-   （.pf-q .paper-wrap/.canvas），整题不可拆。上下边距由 --pf-margin-y(pt）实时驱动。 */
+/* picked/picked.css — 组卷预览页外壳 + A4 练习册纸面样式（B-103 渲染链路）。
+   纸面（.pf-*）：白纸 + 行式双栏（.pf-rows > .pf-row > .pf-col ×2）+ 中线虚线 +
+   页脚页码。题内容走「母版裁窗 + 整体等比缩放」：article.pf-q > .pf-win（裁剪窗口）
+   > .pf-scale（transform:scale(k)）> .canvas 整页克隆的按块组装，块的字号/落位
+   与成品页逐块同源，一律不改写（B-103）。四向边距由 --pf-margin-*(pt) 实时驱动，
+   单位直接写 pt 由浏览器换算（×1.3333 的旧写法会把 pt 再放大 1/3，是 bug）。 */
 
 /* 顶栏+工具栏整体吸顶（问题 D）：pk-bar 与 pk-tools 同包在 .pk-top 内统一 sticky，
    pk-bar 不再单独 sticky，避免嵌套 sticky 冲突；工具栏滚动时不离开顶部。 */
@@ -37,9 +40,19 @@
 .pk-count { font-weight: 400; font-size: 13px; opacity: .7; }
 .pk-empty { padding: 18px 12px; font-size: 14px; opacity: .75; }
 
+/* ── 母版测量壳（规格一）────────────────────────────────────
+   position:fixed + 0 尺寸 + overflow:hidden：不用 visibility:hidden（会撑出横向
+   滚动），也不用 display:none（clientHeight=0 会让引擎挂载后逻辑永不执行）。
+   打印时隐藏。 */
+.pk-measure {
+  position: fixed; left: 0; top: 0;
+  width: 0; height: 0; overflow: hidden;
+  pointer-events: none;
+}
+
 /* ── A4 纸面 ────────────────────────────────────────────────
    页宽 596pt、高 842pt；1pt = 1.333 CSS px ⇒ 794.7 × 1122.7px。
-   用 aspect-ratio 保形，内部按 pt 比例换算成百分比/rem。 */
+   用 aspect-ratio 保形。四向边距变量单位就是 pt，浏览器自己换算。 */
 .pf-stack { display: flex; flex-direction: column; gap: 22px; align-items: center; }
 .pf-sheet {
   width: min(100%, 794.7px);
@@ -48,43 +61,53 @@
   color: #1a1a18;
   border: 1px solid rgba(0,0,0,.18);
   box-shadow: 0 3px 14px rgba(0,0,0,.10);
-  /* 四向边距实时可调（pt→px ×4/3）；变量由 JS 按调节值写入每组纸堆。 */
   padding:
-    calc(var(--pf-margin-top, 42pt) * 1.3333)
-    calc(var(--pf-margin-right, 42pt) * 1.3333)
-    calc(var(--pf-margin-bottom, 42pt) * 1.3333)
-    calc(var(--pf-margin-left, 42pt) * 1.3333);
+    var(--pf-margin-top, 42pt)
+    var(--pf-margin-right, 42pt)
+    var(--pf-margin-bottom, 42pt)
+    var(--pf-margin-left, 42pt);
   box-sizing: border-box;
   display: flex; flex-direction: column;
   font-family: "Songti SC", "SimSun", "Noto Serif CJK SC", serif;
 }
-/* grid gap 百分比同样按容器宽度算；固定 21.3px = 16pt，题距 13.3px = 10pt。 */
-.pf-cols { flex: 1 1 auto; display: grid; grid-template-columns: 1fr 1fr; gap: 21.3px; min-height: 0; }
-.pf-col { min-width: 0; display: flex; flex-direction: column; gap: 13.3px; overflow: hidden; }
-.pf-col-right { border-left: .5px dashed rgba(0,0,0,.16); padding-left: 21.3px; }
 
+/* 行式双栏（规格三）：左右两栏等宽；栏间距 16pt = 21.33px；段间/行间距 10pt。
+   中线虚线画在行的栏缝正中（右栏不再有 border/padding 偏移）。 */
+.pf-rows { flex: 1 1 auto; display: flex; flex-direction: column; gap: 10pt; min-height: 0; }
+.pf-row {
+  display: grid; grid-template-columns: 1fr 1fr; column-gap: 21.33px;
+  position: relative; min-height: 0;
+}
+.pf-row:not(.pf-row-wide)::after {
+  content: ""; position: absolute; left: 50%; top: 0; bottom: 0;
+  border-left: .5px dashed rgba(0,0,0,.16);
+}
+.pf-row-wide { display: block; }
+.pf-row-fill { flex: 1 1 auto; min-height: 0; }
+/* 不加 overflow:hidden 兜底裁题：放不下靠分页翻页（规格三）。 */
+.pf-col { min-width: 0; display: flex; flex-direction: column; gap: 10pt; }
+
+/* ── 段节点（规格二 DOM 契约，探针按此量测）────────────────── */
 .pf-q { position: relative; break-inside: avoid; }
-.pf-seg { position: relative; margin-bottom: 6px; }
-.pf-seg:last-child { margin-bottom: 0; }
-.pf-num { font-weight: 700; margin-right: .35em; font-size: 14px; }
+.pf-head { height: 20px; display: flex; align-items: baseline; gap: .35em; }
+.pf-num { font-weight: 700; font-size: 14px; }
+.pf-num.pf-cont { font-weight: 400; opacity: .75; font-size: 12px; }
+/* 缩小标记：k<90% 才由 JS 渲染；打印可见（缩放必须显式标明，用户口径 2026-12-14） */
+.pf-shrink { font-size: 10px; color: #8a8578; }
+.pf-win { position: relative; overflow: hidden; }
+.pf-scale { position: absolute; transform-origin: 0 0; }
+/* 母版克隆壳的还原（前缀限定，不裸写画布类名）：
+   max-width:none 打掉 stages.css 的 max-width:100% 暗压（窗口容器比画布窄是常态，
+   压窄画布而字号不缩正是 B-103 根因 2）；border 1px 占位保留、颜色透明（去掉会
+   让内容整体移 1px 破坏逐块等值）；去阴影/白底，融入纸面。 */
+.pf-win .pf-scale > div { max-width: none; border-color: transparent; box-shadow: none; background: transparent; }
+
 .pf-fallback { margin: 0 0 .45em; font-size: 14px; line-height: 1.4; text-align: justify; word-break: break-word; }
-/* 保真图幅必须缩进栏宽内：renderPaper 写定 px 宽，超出栏会被 .pf-col overflow 藏字；
-   max-width:100% 让浏览器按比例回收（高度由 aspect-ratio 保持），字号不变形。 */
-.pf-q .paper-wrap { max-width: 100%; }
-.pf-q .canvas { max-width: 100%; height: auto; }
-.pf-q.pf-cont .pf-num { font-weight: 400; opacity: .75; font-size: 12px; }
-.pf-line { margin: 0 0 .45em; text-align: justify; word-break: break-word; }
-.pf-line:last-child { margin-bottom: 0; }
-.pf-fig { margin: .5em 0 .7em; text-align: center; }
-.pf-img { max-width: 100%; height: auto; vertical-align: middle; }
-.pf-table { max-width: 100%; overflow-x: auto; font-size: 12px; }
-.pf-table table { width: 100%; border-collapse: collapse; }
-.pf-table td, .pf-table th { border: .5px solid #444; padding: 2px 4px; }
-.pf-missing { font-size: 12px; color: #8b0000; border: 1px dashed #c00; padding: 2px 6px; }
+.pf-q.pf-pending .pf-fallback { opacity: .6; }
 .pf-foot { text-align: center; font-size: 12px; margin-top: 10px; letter-spacing: .1em; opacity: .75; }
 
 /* 纸外操作：hover 才显，打印隐藏（不污染卷面） */
-.pf-acts { position: absolute; right: 0; top: -2px; display: none; gap: 4px; }
+.pf-acts { position: absolute; right: 0; top: 0; display: none; gap: 4px; }
 .pf-q:hover .pf-acts, .pf-q:focus-within .pf-acts { display: flex; }
 .pf-act {
   min-height: 28px; min-width: 44px; padding: 0 6px; font-size: 12px;
@@ -113,6 +136,8 @@
   min-width: 26px; height: 26px; border-radius: 13px;
   background: var(--secondary, #eee); font-size: 12px; font-weight: 700;
 }
+/* 规格五标记：⚠（缩放）/ Needs review（孤儿块）/ 兜底原因，屏幕可见即可 */
+.pf-src-flag { font-size: 12px; color: #8b0000; white-space: nowrap; }
 .pf-src-text { flex: 1 1 auto; min-width: 0; }
 .pf-src-rm { min-height: 44px; min-width: 44px; padding: 0 10px; font-size: 13px; border-radius: 6px; cursor: pointer; }
 
@@ -129,9 +154,6 @@
 .badge-review { border-color: #c00; color: #c00; }
 
 @media (max-width: 700px) {
-  .pf-sheet { padding: 34px 28px; }
-  .pf-cols { gap: 14px; }
-  .pf-col-right { padding-left: 14px; }
   .pf-q { font-size: 13px; }
   .pk-fbox select { max-width: 132px; }
 }
@@ -160,6 +182,8 @@
   /* 反馈小钮等页面浮层（用户截图中「反馈」误入页面的源头）：打印一律隐藏。
      真实类名是 .fbk-fab / .fbk-panel（final/feedback.js），不是 .fb-fab。 */
   .fbk-fab, .fbk-panel, #fbk-panel, [id*="feedback" i], [class*="feedback" i] { display: none !important; }
+  /* 测量壳打印时无意义，隐藏；缩小标记保持可见（缩放须显式标明） */
+  .pk-measure { display: none; }
   .pf-paper-title {
     display: block; text-align: center; font-size: 18px; font-weight: 500;
     margin: 0 0 10px; letter-spacing: .02em;
@@ -171,16 +195,18 @@
        只在 print 里做，不动屏幕 aspect-ratio 高度）。 */
     box-shadow: none; border: none; width: 100%; height: 297mm; aspect-ratio: auto;
     break-after: page; page-break-after: always;
-    /* 打印四向边距优先本次调节值（pt→mm ×0.3528）；@page 12mm 兜底 */
+    /* 四向边距与屏幕同一表达式（变量单位 pt，浏览器换算）。旧写法
+       calc(var(--pf-margin-top,42pt) * 0.3528mm) 是长度×长度的非法算式，
+       实测打印时四边 padding 归零（B-103 修）。 */
     padding:
-      calc(var(--pf-margin-top, 42pt) * 0.3528mm)
-      calc(var(--pf-margin-right, 42pt) * 0.3528mm)
-      calc(var(--pf-margin-bottom, 42pt) * 0.3528mm)
-      calc(var(--pf-margin-left, 42pt) * 0.3528mm);
+      var(--pf-margin-top, 42pt)
+      var(--pf-margin-right, 42pt)
+      var(--pf-margin-bottom, 42pt)
+      var(--pf-margin-left, 42pt);
   }
   .pf-sheet:last-child { break-after: auto; page-break-after: auto; }
   .pf-foot { margin-top: auto; }
-  .pf-q, .pf-seg { break-inside: avoid; page-break-inside: avoid; }
+  .pf-q, .pf-row, .pf-win { break-inside: avoid; page-break-inside: avoid; }
   .paper-name-dialog { display: none !important; }
 }
 .paper-name-dialog {

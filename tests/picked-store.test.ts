@@ -1,7 +1,9 @@
 // tests/picked-store.test.ts
 /**
  * 组卷预览纯逻辑：题池构建、三维筛选叠加、双分组键、组卷序增删/拖排序、
- * 跨页片段定位、localStorage 形状序列化往返。
+ * 跨页片段定位、localStorage 形状序列化往返；B-103（2026-12-14）成品页对齐口径：
+ * paneWidthOf（与 final.js paperWidth 源码防漂移）、bandsOf（续排题拆段）、
+ * fitScale（单一倍数只缩不放）、needsWide（跨栏决策）、stripQuestionNumber（剥行首题号）。
  * 红先行（evidence-first-dev 路径 A）：本文件在实现前必须红，红因只能是
  * 「模块不存在」以外的断言失败或模块缺失 —— 夹具自证见 spec §5。
  */
@@ -13,18 +15,22 @@ import { test } from "node:test";
 import {
   addToOrder,
   applyFilters,
+  bandsOf,
   columnInfoOf,
+  fitScale,
   groupPool,
+  needsWide,
+  PANE_W,
+  paneWidthOf,
   poolFromIndex,
   removeFromOrder,
   reorder,
+  SCALE_FLOOR,
   segmentsOf,
   serializeState,
   parseState,
   sortByColumnKind,
-  scaleContract,
-  effectiveScaleForWindow,
-  SLOT_WIDTH_PT,
+  stripQuestionNumber,
   SLOT_MIN,
   SLOT_MAX,
   stepSlotWidth,
@@ -32,8 +38,8 @@ import {
   clampMarginYPt,
   MARGIN_MIN,
   MARGIN_MAX,
-  RIGHT_INSET_PT,
   splitSheetColumns,
+  WIDE_CROSS_PT,
 } from "../picked/picked-store.js";
 
 /** topics/index.json 的最小夹具：2 专题 × 2 书，含一跨页题（q3 同 id 两页各一段） */
@@ -234,41 +240,206 @@ test("双栏版式分栏：左栏先满、按高切分、单题不空左栏", ()
   assert.deepEqual(splitSheetColumns([{ id: 9, h: 10 }], (x) => x.h)[0].map((x) => x.id), [9]);
 });
 
-test("缩放契约：只缩小不放大、右留白0.5cm、数值与实测栏宽对齐", () => {
-  assert.equal(SLOT_WIDTH_PT.double, 275);
-  assert.equal(SLOT_WIDTH_PT.single, 540);
-  assert.ok(Math.abs(RIGHT_INSET_PT - 14.17) < 0.01, "右留白 0.5cm");
-  // 原栏比槽宽 → scale=1 原样；原栏宽于槽 → 按比缩小，永不 >1
-  assert.equal(scaleContract("double", 198).scale, 1, "新高考版右栏198pt 窄于槽，原样");
-  assert.ok(Math.abs(scaleContract("double", 341).scale - 275 / 341) < 1e-9, "新高考版左栏341pt 缩小");
-  assert.equal(scaleContract("double", 275).scale, 1);
-  assert.ok(scaleContract("double", 287).scale < 1);
-  assert.equal(scaleContract("single", 540).scale, 1);
-  assert.ok(scaleContract("single", 596).scale < 1);
-  // 坏输入不崩不放大
-  assert.equal(scaleContract("double", 0).scale, 1);
-  assert.equal(scaleContract("double", NaN).scale, 1);
+test("纸面宽度口径与成品页同式：paneWidthOf 夹取 + 读 final.js paperWidth 源码防漂移", () => {
+  assert.equal(PANE_W.min, 320);
+  assert.equal(PANE_W.max, 760);
+  assert.equal(PANE_W.viewportPad, 110);
+  assert.equal(paneWidthOf(2000), 760, "宽屏夹到 760");
+  assert.equal(paneWidthOf(830), 720, "窄屏 = innerWidth−110");
+  assert.equal(paneWidthOf(400), 320, "下限 320");
+  assert.equal(paneWidthOf(Number.NaN), 760, "坏值按宽屏处理 ⇒ 760");
+  assert.equal(paneWidthOf(undefined as unknown as number), 760, "缺值按宽屏处理 ⇒ 760");
+  // 防漂移（同「导出按钮在成品页挑题托盘」的源码扫描写法）：final/final.js 的
+  // paperWidth() 那一行的三个数字必须与 PANE_W 逐一相等，两页宽度口径不许再分叉。
+  const finalJs = readFileSync(join(import.meta.dirname, "..", "final", "final.js"), "utf8");
+  const line = finalJs.split("\n").find((l) => l.includes("function paperWidth()"));
+  assert.ok(line, "final/final.js 须有 paperWidth() 定义");
+  const m = line!.match(/Math\.max\((\d+),\s*Math\.min\(([A-Za-z_$][\w$]*),\s*window\.innerWidth\s*-\s*(\d+)\)/);
+  assert.ok(m, `paperWidth 形状变了，须同步 PANE_W：${line!.trim()}`);
+  assert.equal(Number(m[1]), PANE_W.min, "paperWidth 下限 == PANE_W.min");
+  const reconstruct = readFileSync(join(import.meta.dirname, "..", "stages", "reconstruct.js"), "utf8");
+  const canvasW = reconstruct.match(new RegExp(`export const ${m[2]!}\\s*=\\s*(\\d+)`));
+  assert.ok(canvasW, `stages/reconstruct.js 须定义 ${m[2]}（成品页画布宽上限）`);
+  assert.equal(Number(canvasW![1]), PANE_W.max, "画布宽常量 == PANE_W.max");
+  assert.equal(Number(m[3]), PANE_W.viewportPad, "paperWidth 视口减数 == PANE_W.viewportPad");
 });
 
-test("单一有效倍数：effective=min(1,槽/并集宽)，与成品页同源只缩一次（保真缩放回归）", () => {
-  // 有窗（并集宽 244 < 槽 275）⇒ effective=1，字号/画布倍数皆 1（与成品页逐字同 px，
-  // 不再是旧双口径的 (244/596)×contract ≈ 0.37）
-  assert.equal(effectiveScaleForWindow(244, 596, 0.9, 275), 1);
-  // 有窗并集宽于槽（341 > 275）⇒ effective=275/341 一次等比，不再叠加窗口比
-  const eff = effectiveScaleForWindow(341, 596, 0.81, 275);
+test("bandsOf 续排题拆段：单栏不拆、同侧不拆、真宽块不拆、交错不拆、续排拆两段首块段在前", () => {
+  // 双栏页夹具：columnInfoOf 口径 midPt = 右栏块起点最小 x（≥ 页宽/2 的 x0 最小值）。
+  // 垫块含两个右栏起点（305/310）⇒ mid = 305、页判成 double。
+  const page = (blks: unknown[]) => ({
+    width: 596,
+    columns: 2,
+    blocks: blks,
+    questions: [{ id: "q1", blocks: blks.map((_: unknown, i: number) => i) }],
+  });
+  const filler = [
+    { bbox: [37, 700, 280, 780] },
+    { bbox: [305, 700, 545, 780] },
+    { bbox: [310, 720, 540, 790] },
+  ];
+  // 规则 1：单栏页（columns=1）⇒ 一段全收；坏页兜底单栏 ⇒ 一段
+  const single = { width: 596, columns: 1, blocks: [{ bbox: [40, 10, 550, 30] }], questions: [] };
+  assert.deepEqual(bandsOf(single as never, [0]), [[0]]);
+  assert.deepEqual(bandsOf(null as never, [0, 1]), [[0, 1]]);
+  // 规则 4：全部块同侧 ⇒ 一段
+  assert.deepEqual(
+    bandsOf(page([{ bbox: [37, 10, 280, 30] }, { bbox: [40, 40, 275, 60] }, ...filler]) as never, [0, 1]),
+    [[0, 1]],
+    "全在左栏 ⇒ 一段",
+  );
+  // 规则 2+3：真宽块（x0 < mid−12 且 x1 > mid+12）⇒ 不拆一段收
+  assert.equal(WIDE_CROSS_PT, 12);
+  assert.deepEqual(
+    bandsOf(page([{ bbox: [37, 10, 545, 30] }, ...filler]) as never, [0]),
+    [[0]],
+    "单块横跨中线（37→545 越过 305±12）⇒ 真宽不拆（是否跨栏由窗口宽决定）",
+  );
+  // 真宽判定的余量边界：贴中线（越线 ≤12）不算真宽 ⇒ 按 L/R 普通判定拆两段
+  assert.deepEqual(
+    bandsOf(
+      page([
+        { bbox: [37, 10, 280, 30] },
+        { bbox: [290, 20, 314, 40] }, // x0=290 不小于 mid−12=293 ⇒ 非真宽；中心 302 < 305 ⇒ 归左
+        { bbox: [305, 30, 545, 50] },
+        ...filler,
+      ]) as never,
+      [0, 1, 2],
+    ),
+    [[0, 1], [2]],
+    "贴中线块非真宽：L,L,R 一次切换 ⇒ 拆两段",
+  );
+  assert.deepEqual(
+    bandsOf(
+      page([
+        { bbox: [37, 10, 280, 30] },
+        { bbox: [289, 20, 318, 40] }, // x0=289 < 293 且 x1=318 > 317 ⇒ 真宽
+        { bbox: [305, 30, 545, 50] },
+        ...filler,
+      ]) as never,
+      [0, 1, 2],
+    ),
+    [[0, 1, 2]],
+    "越过余量（289/318）才算真宽 ⇒ 一段不拆",
+  );
+  // 规则 5：图文交错（L,R,L）切换 ≥2 ⇒ 不拆
+  assert.deepEqual(
+    bandsOf(
+      page([{ bbox: [37, 10, 280, 30] }, { bbox: [305, 30, 545, 50] }, { bbox: [40, 60, 280, 80] }, ...filler]) as never,
+      [0, 1, 2],
+    ),
+    [[0, 1, 2]],
+    "左右交错切换 2 次 ⇒ 一段不拆",
+  );
+  // 规则 6：续排（左栏底 → 右栏顶）⇒ 拆两段，含 blocks[0] 的段在前
+  assert.deepEqual(
+    bandsOf(
+      page([
+        { bbox: [37, 500, 280, 780] }, { bbox: [40, 510, 270, 700] },
+        { bbox: [305, 10, 545, 200] }, { bbox: [310, 30, 540, 120] },
+        ...filler,
+      ]) as never,
+      [0, 1, 2, 3],
+    ),
+    [[0, 1], [2, 3]],
+    "左两块 + 右两块（续排）⇒ 两段，左段在前",
+  );
+  // blocks[0] 在右 ⇒ 右段在前
+  assert.deepEqual(
+    bandsOf(
+      page([{ bbox: [305, 10, 545, 200] }, { bbox: [37, 500, 280, 780] }, ...filler]) as never,
+      [0, 1],
+    ),
+    [[0], [1]],
+    "blocks[0] 在右栏 ⇒ 右段在前、左段在后",
+  );
+});
+
+test("bandsOf 无 bbox 块不丢：并入第一段；空输入 ⇒ []；越界下标保全", () => {
+  const page = {
+    width: 596,
+    columns: 2,
+    blocks: [
+      { bbox: [37, 500, 280, 780] },
+      { text: "无 bbox 块" },
+      { bbox: [305, 10, 545, 200] },
+      { bbox: [310, 30, 540, 120] },
+      { bbox: [40, 20, 270, 60] },
+    ],
+    questions: [{ id: "q1", blocks: [0, 1, 2, 3] }],
+  };
+  // 侧别 [L, null, R, R]：1 次切换 ⇒ 拆两段；无 bbox 的块 1 并入第一段
+  assert.deepEqual(bandsOf(page as never, [0, 1, 2, 3]), [[0, 1], [2, 3]]);
+  // 全无 bbox ⇒ 一段保全
+  const noBbox = { width: 596, columns: 2, blocks: [{ text: "a" }, { text: "b" }], questions: [] };
+  assert.deepEqual(bandsOf(noBbox as never, [0, 1]), [[0, 1]]);
+  // 下标越界/坏值：不丢、并一段
+  assert.deepEqual(bandsOf(page as never, [99]), [[99]]);
+  assert.deepEqual(bandsOf(page as never, []), []);
+});
+
+test("fitScale 保真缩放回归（V2 口径迁移）：只缩不放、单一倍数只缩一次、坏维度不约束", () => {
+  // 放得下 ⇒ 1（迁移自「并集宽 244 < 槽 275 ⇒ effective=1，与成品页逐字同 px」）
+  assert.equal(fitScale(300, 244, 400, 244), 1);
+  // 宽度约束：一次等比 275/341，禁止双口径（不再乘窗口比得 (341/596)×0.81 ≈ 0.46）
+  const eff = fitScale(275, 341, 9999, 100);
   assert.ok(Math.abs(eff - 275 / 341) < 1e-12);
   assert.ok(eff > (341 / 596) * 0.81, "禁止双口径：只缩一次、不乘窗口比");
-  // 默认槽 275 对最宽左栏 287 ⇒ 275/287≈0.958（≥90% 下限）
-  const eff287 = effectiveScaleForWindow(287, 596, 1, 275);
+  // 默认可用宽 275 对最宽左栏 287 ⇒ 275/287≈0.958（≥90% 下限）
+  const eff287 = fitScale(275, 287, 9999, 100);
   assert.ok(Math.abs(eff287 - 275 / 287) < 1e-12 && eff287 >= 0.9);
-  // 无窗退化：整页宽/null/坏窗 ⇒ effective == contract.scale（旧行为不变）
-  assert.ok(Math.abs(effectiveScaleForWindow(596, 596, 0.8, 275) - 0.8) < 1e-12);
-  assert.ok(Math.abs(effectiveScaleForWindow(null, 596, 0.8, 275) - 0.8) < 1e-12);
-  assert.ok(Math.abs(effectiveScaleForWindow(undefined, 596, 0.7) - 0.7) < 1e-12);
-  // 坏输入回 contract.scale（坏值回 1），不放大
-  assert.ok(Math.abs(effectiveScaleForWindow(0, 596, 0.7, 275) - 0.7) < 1e-12);
-  assert.ok(Math.abs(effectiveScaleForWindow(244, NaN, 0.7, 275) - Math.min(1, 275 / 244)) < 1e-12);
-  assert.equal(effectiveScaleForWindow(244, 596, 0, 275), 1, "坏契约倍数回 1 且有窗按槽/并集取min");
+  // 高度约束
+  assert.ok(Math.abs(fitScale(9999, 100, 275, 341) - 275 / 341) < 1e-12);
+  // 二维同时 ⇒ 取更紧的一维
+  assert.ok(Math.abs(fitScale(100, 200, 25, 100) - 0.25) < 1e-12);
+  // 坏维度（缺省/≤0/NaN）不约束（迁移自「窗口宽/高 ≤0 或 NaN ⇒ 该维度不约束」）
+  assert.equal(fitScale(Number.NaN, 100, Number.NaN, 100), 1, "全坏 ⇒ 1");
+  assert.equal(fitScale(0, 100, 500, 100), 1, "availW ≤ 0 ⇒ 宽维不约束");
+  assert.equal(fitScale(9999, 100, -3, 100), 1, "availH ≤ 0 ⇒ 高维不约束");
+  assert.ok(Math.abs(fitScale(122, 244, Number.NaN, 100) - 0.5) < 1e-12, "高维坏 ⇒ 只按宽缩");
+  // 恒 ≤ 1（只缩不放）
+  assert.ok(fitScale(9999, 1, 9999, 1) <= 1);
+  assert.ok(fitScale(0.5, 0.1, 9999, 1) <= 1);
+});
+
+test("needsWide 跨栏决策：跌破 0.9 下限且跨栏更大才跨（实现口径 a<0.9 && b>a）；坏值 false", () => {
+  assert.equal(SCALE_FLOOR, 0.9, "90% 下限（2026-12-14 用户补正）");
+  assert.equal(needsWide(0.95, 1), false, "单栏只缩一点（≥0.9）⇒ 不跨栏");
+  assert.equal(needsWide(0.85, 1), true, "单栏跌破下限且跨栏明显更大 ⇒ 跨");
+  // 实现语义 a < SCALE_FLOOR && b > a：0.86 > 0.85 即算「更大」——无「明显好处」阈值，
+  // 跨栏只要不更差就交给窗口宽自由放（2026-12-14 对抗性审查确认按实现锁语义）。
+  assert.equal(needsWide(0.85, 0.86), true, "跨栏倍数略大也算更大（b>a 无幅度阈值）");
+  assert.equal(needsWide(0.85, 0.85), false, "跨栏没更好 ⇒ 不跨");
+  assert.equal(needsWide(1, 1), false, "单栏放得下 ⇒ 不跨");
+  assert.equal(needsWide(Number.NaN, 1), false, "坏值 false");
+  assert.equal(needsWide(0.85, Number.NaN), false, "坏值 false");
+  assert.equal(needsWide(undefined as unknown as number, 1), false, "坏值 false");
+});
+
+test("stripQuestionNumber：剥行首原题号；小数/不符前缀不剥；正则特殊字符按字面；空文本不剥", () => {
+  assert.deepEqual(stripQuestionNumber("17. [山东] 如图", "17"), { text: "[山东] 如图", stripped: true });
+  assert.deepEqual(stripQuestionNumber("2022 年…", "17"), { text: "2022 年…", stripped: false }, "前缀不符不剥");
+  assert.deepEqual(
+    stripQuestionNumber("1.2 m/s", "1"),
+    { text: "1.2 m/s", stripped: false },
+    "「1」后是「.」但紧跟数字 2 ⇒ 小数不是题号",
+  );
+  assert.deepEqual(stripQuestionNumber("3、下列说法正确的是", "3"), { text: "下列说法正确的是", stripped: true });
+  assert.deepEqual(stripQuestionNumber("12．如图所示", "12"), { text: "如图所示", stripped: true }, "全角句点也剥");
+  assert.deepEqual(
+    stripQuestionNumber("实验10. 如图", "实验10"),
+    { text: "如图", stripped: true },
+    "number 含非 ASCII 字符按字面匹配",
+  );
+  assert.deepEqual(
+    stripQuestionNumber("11. 如图", "1+1"),
+    { text: "11. 如图", stripped: false },
+    "正则特殊字符转义后按字面匹配，不误伤",
+  );
+  assert.deepEqual(stripQuestionNumber("", "17"), { text: "", stripped: false }, "空文本不剥");
+  assert.deepEqual(stripQuestionNumber("17.", "17"), { text: "", stripped: true }, "标点在串尾也剥（尾后无数字）");
+  assert.deepEqual(stripQuestionNumber("17", "17"), { text: "17", stripped: false }, "只有号没有标点不剥");
+  assert.deepEqual(stripQuestionNumber("17.5 m", "17"), { text: "17.5 m", stripped: false }, "标点后是数字不剥");
 });
 
 test("一键导出入口真实存在且与页面按钮接线一致", () => {
@@ -366,3 +537,4 @@ test("槽宽/边距步进限幅：每点 5pt/2pt，到限停住（工具按钮 d
   assert.equal(stepMarginY(MARGIN_MIN, -1), MARGIN_MIN);
   assert.equal(clampMarginYPt(undefined as unknown as number), 42);
 });
+

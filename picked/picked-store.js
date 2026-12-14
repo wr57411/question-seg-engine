@@ -4,7 +4,14 @@
  *
  * 数据只消费 `data/out/topics/index.json`（`npm run topic:export` 的产物）
  * 与 `stages.json` 的页内归属（`pages[].questions[].blocks` 页内下标）。
- * 解耦红线：本文件不 import `src/`，不重建纸面（渲染在 picked.js 调 renderPaper）。
+ * 解耦红线：本文件不 import 任何模块（更不碰 src/、stages/、final/，
+ * 机械门 tests/picked-layout-parity.test.ts 锁）。
+ *
+ * B-103（2026-12-14）新口径：**不再把题抽成子集页重渲染**——子集页改变了渲染器的
+ * 整页统计输入（页基准字号/选项中位数/needsRight 内宽，78% 的块字号与成品页不等，
+ * 见 docs/issues/B-103 §2-1），改为**成品页整页渲染的母版上裁窗、整体等比缩放**。
+ * 本文件提供该口径的纯逻辑：paneWidthOf（纸宽与成品页同式）、bandsOf（续排题拆段）、
+ * fitScale（单一倍数只缩不放）、needsWide（跨栏决策）、stripQuestionNumber（剥行首题号）。
  *
  * 核心纪律（与项目红线一致）：
  * - 筛选只藏不删：`applyFilters` 返回可见子集，隐藏数由调用方「总数 - 可见」如实计数；
@@ -291,79 +298,147 @@ export function sortByColumnKind(items, kindOf) {
 }
 
 /**
- * 跨书缩放契约（用户 2026-12-10 拍板）：**只缩小不放大**，原比例不变，右对齐。
- * **内部空间关系必须保真**（2026-12-14 用户纠正，取代「A4 流式重排」试版）：
- * 每道题用 `renderPaper` 按原页坐标画成一个整体图幅，图甲/图乙并排、标注、
- * 选项的相对位置一个像素不动；A4 双栏只是「放图幅的位置」，不拆题、不重排块。
- * 字号随整块等比（canvas 与字号同倍数，根治行末裁字）。
- *
- * - 参照原页渲染（`renderPaper` 整页口径，字号/折行/选项还原与原书同源）；
- * - 每道题按其**块 bbox 并集宽**缩放进**组卷槽宽**：`effective = min(1, 槽宽 / 本题并集宽)`
- *   （2026-12-14 保真缩放修正：原口径先「窗裁 ×(w/整页宽)」再乘契约倍数，双重缩放把
- *   字压到成品页约四成。正确口径与成品页同源渲染**只缩一次**：收窗只换原点定画幅，
- *   字号倍数 == 画布倍数 == effective，块百分比不变。无窗（整宽单栏/跨栏/无 bbox）时
- *   effective = min(1, 槽宽 / 原栏宽) 退化为契约倍数，见 `effectiveScaleForWindow`）；
- *   并集宽窄于槽宽时 `effective=1` 原样放下（字号与成品页逐字同 px）；
- * - 槽宽常量（pt，PDF 点）：双栏题 275pt、单栏/跨栏题 540pt。
- *   依据：实测 88 个样本栏宽，槽 275 时约 78% 的栏 scale=1 免缩放（260pt 时仅 45%，
- *   2026-12-14）；左栏中位约 275pt、右栏约 256pt（2026-12-10 实测）亦在此带内；
- * - **90% 下限（2026-12-14 用户补正）**：275pt 槽对最宽的 287pt 左栏给出约 0.958，
- *   ≥90%；右栏 198pt 等窄栏 scale=1 不放大。
- *   只有新高考版左栏 341pt（×0.81）与 2093pt 实验册越界，须在出处/卡上显式标明，
- *   不静默缩小。`scale<0.9` 视为「明显缩小」，由调用方标 ⚠ 并报清单（见 picked.js）。
- * - 对齐：右对齐到槽右缘，右留白 `RIGHT_INSET_PT` = **0.5cm ≈ 14.17pt**
- *   （1cm = 28.3465pt），左留白为剩余空间——不同题大小不一，右缘齐平便于扫读。
- *
- * 本函数只算契约数值（纯逻辑、可测），像素落地在 picked.js 的窗口裁剪里执行。
+ * ══ B-103 成品页对齐口径（2026-12-14）══
+ * 旧的「跨书缩放契约」（SLOT_WIDTH_PT / RIGHT_INSET_PT / scaleContract /
+ * effectiveScaleForWindow）已删：那是「抽子集页重渲染 + 双重缩放」的旧架构，
+ * 是排版不一致的根因（docs/issues/B-103 §2）。新架构下槽宽不再是缩放参数——
+ * 组卷页直接在成品页整页母版上裁窗，倍数只有 fitScale 一个；SLOT_MIN/MAX/STEP
+ * 保留，仅作为用户排布密度的偏好输入（见 parseState / stepSlotWidth）。
  */
-export const SLOT_WIDTH_PT = { double: 275, single: 540 };
-export const RIGHT_INSET_PT = 14.17; // 0.5cm
+
+/** 明显缩小下限：低于此值（<90%）视为异常缩放，调用方须显式标明（2026-12-14 用户补正）。 */
+export const SCALE_FLOOR = 0.9;
 
 /**
- * @param {"single" | "double"} kind
- * @param {number} srcColWidthPt 该题所在栏的原宽（pt；single/跨栏传整页可用宽）
- * @returns {{ scale: number; slotPt: number; rightInsetPt: number; displayWidthPt: number }}
+ * 成品页纸面宽度口径（px，B-103 2026-12-14）：组卷页不再自定 760px 固定基准，
+ * 与 final/final.js 的 paperWidth() 同式 max(320, min(760, innerWidth−110))。
+ * 为什么必须同式：旧口径字号基准固定按 760px 画布算，成品页画布随窗口变——
+ * 窗口越窄，组卷页相对越「放大」（B-103 §2 末）。防漂移：tests/picked-store.test.ts
+ * 读 final/final.js 源码锁这三个数字。
  */
+export const PANE_W = Object.freeze({ min: 320, max: 760, viewportPad: 110 });
+
 /**
- * @param {"single" | "double"} kind
- * @param {number} srcColWidthPt 该题所在栏的原宽（pt；single/跨栏传整页可用宽）
- * @param {number} [doubleSlotPt] 当前双栏槽宽（pt，用户可调；缺省用默认 275）
- * @param {number} [maxSlotPt] 本页可用内容宽上限（pt，左右边距决定；缺省不限）；
- *        单栏路径也受此钳制——左右边距调到 80+80 时单栏题按 540 放必然溢出
- * @returns {{ scale: number; slotPt: number; rightInsetPt: number; displayWidthPt: number }}
+ * @param {number} innerWidth 浏览器视口宽（px）
+ * @returns {number} 纸面宽；坏值（非有限数）按「宽屏」处理 ⇒ PANE_W.max
  */
-export function scaleContract(kind, srcColWidthPt, doubleSlotPt, maxSlotPt) {
-  const base = kind === 'double'
-    ? (typeof doubleSlotPt === 'number' && Number.isFinite(doubleSlotPt) && doubleSlotPt > 0 ? doubleSlotPt : SLOT_WIDTH_PT.double)
-    : SLOT_WIDTH_PT.single;
-  const cap = typeof maxSlotPt === 'number' && Number.isFinite(maxSlotPt) && maxSlotPt > 0 ? maxSlotPt : Number.POSITIVE_INFINITY;
-  const slotPt = Math.min(base, cap);
-  const src = Number.isFinite(srcColWidthPt) && srcColWidthPt > 0 ? srcColWidthPt : slotPt;
-  const scale = Math.min(1, slotPt / src);
-  return { scale, slotPt, rightInsetPt: RIGHT_INSET_PT, displayWidthPt: src * scale };
+export function paneWidthOf(innerWidth) {
+  if (typeof innerWidth !== 'number' || !Number.isFinite(innerWidth)) return PANE_W.max;
+  return Math.max(PANE_W.min, Math.min(PANE_W.max, innerWidth - PANE_W.viewportPad));
 }
 
 /**
- * **单一有效倍数**（纯函数，2026-12-14 保真缩放修正）：与成品页同源渲染后整体等比
- * 只缩一次 —— 字号倍数 == 画布倍数 == effective。
- * - 有窗（本题块 bbox 并集窗，windowWidthPt = 并集宽+留白）：effective = min(1, slotPt / windowWidthPt)。
- *   窗裁只换原点定画幅（块百分比不变），**不再**先乘 (window/pageWidth) 再乘契约倍数
- *   （旧双口径把画布乘窗口比、字号却跟不上新画布宽，字被压到约四成且行末越框被裁）；
- * - 无窗（整宽单栏/跨栏/无 bbox，传 null/整页宽）：effective = contractScale
- *   = min(1, slotPt / srcColWidthPt)，纯契约口径退化等值。
- * @param {number | null | undefined} windowWidthPt 裁剪窗口逻辑宽（无窗传页宽或 null）
- * @param {number} pageWidthPt 整页逻辑宽（仅作无窗退化参照，不参与有窗计算）
- * @param {number} contractScale scaleContract 的倍数（无窗退化值）
- * @param {number} [slotPt] 当前槽宽（pt；有窗时 effective = min(1, slotPt / windowWidthPt)）
+ * 真宽块判定余量（pt）：单块左右两侧各越过栏中线超过该值才算「横跨两栏」。
+ * 为什么留余量：贴近中线的块（图注、栏间残留）不算跨栏，避免把窄题误判成整页宽
+ * （B-103 §3：真宽块只占片段 4%，误判会把 96% 的窄题塞进整行）。
+ */
+export const WIDE_CROSS_PT = 12;
+
+/**
+ * 把一道题在一页内的块拆成依序的「片段」，每段将来裁一个窗口、整体等比缩放进栏
+ * （B-103 2026-12-14）。为什么拆：全库 47 册统计里「块分居两侧」的 1246 例中
+ * 1129 例是续排题（左栏底→右栏顶、无单块横跨中线），拆成两段后各段都是普通窄题
+ * （宽中位 253pt）；不拆就会被当整页宽片段压到约四成。而真宽块（横跨中线的单块）
+ * 与图文交错（左右切换≥2）拆了会把视觉整体切成碎片 ⇒ 一段不拆，是否跨栏之后由
+ * 窗口宽决定（needsWide），不在这里判。
+ * @param {unknown} page 快照页（只读 width/columns/blocks[].bbox）
+ * @param {number[]} blocks 该题在本页的块下标（页内下标，按引擎题序）
+ * @returns {number[][]} 段数组（每段是块下标数组，保持相对顺序）；输入为空 ⇒ []
+ */
+export function bandsOf(page, blocks) {
+  if (!Array.isArray(blocks) || !blocks.length) return [];
+  const info = columnInfoOf(page);
+  if (info.kind !== 'double') return [blocks.slice()]; // 规则 1：单栏页不拆
+  const pageBlocks = isRec(page) && Array.isArray(page.blocks) ? page.blocks : [];
+  const mid = info.midPt;
+  /** @type {("L" | "R" | null)[]} */
+  const sides = [];
+  let hasWide = false;
+  for (const bi of blocks) {
+    const b = typeof bi === 'number' && Number.isInteger(bi) && bi >= 0 && bi < pageBlocks.length
+      ? pageBlocks[bi]
+      : undefined;
+    const bbox = isRec(b) && Array.isArray(b.bbox) && b.bbox.length >= 4 ? b.bbox : null;
+    const x0 = bbox ? bbox[0] : undefined;
+    const x1 = bbox ? bbox[2] : undefined;
+    if (typeof x0 !== 'number' || !Number.isFinite(x0) || typeof x1 !== 'number' || !Number.isFinite(x1)) {
+      sides.push(null); // 规则 7：无 bbox 的块侧别未知，收进第一段，不参与判宽
+      continue;
+    }
+    if (x0 < mid - WIDE_CROSS_PT && x1 > mid + WIDE_CROSS_PT) hasWide = true; // 规则 2：真宽块
+    sides.push((x0 + x1) / 2 < mid ? 'L' : 'R');
+  }
+  if (hasWide) return [blocks.slice()]; // 规则 3：有真宽块不拆
+  const compact = sides.filter((s) => s !== null);
+  if (!compact.length) return [blocks.slice()]; // 全无 bbox：无处判侧，一段保全
+  let switches = 0;
+  for (let i = 1; i < compact.length; i++) if (compact[i] !== compact[i - 1]) switches++;
+  if (switches !== 1) return [blocks.slice()]; // 规则 4（全同侧）与规则 5（交错≥2）都不拆
+  const first = compact[0];
+  /** @type {number[]} */
+  const bandA = [];
+  /** @type {number[]} */
+  const bandB = [];
+  blocks.forEach((bi, i) => {
+    const s = sides[i];
+    (s === null || s === first ? bandA : bandB).push(bi); // 规则 7：无 bbox 并入第一段
+  });
+  return [bandA, bandB]; // 规则 6：续排拆两段，含 blocks[0] 的段在前
+}
+
+/**
+ * 单一缩放倍数：只缩不放（B-103 V2「单一倍数」口径，2026-12-14）。
+ * 为什么只缩一次：旧双口径（窗口比 × 契约倍数）把字压到成品页约四成（B-103 §2）；
+ * 新口径母版裁窗后整体等比缩放，k 同时作用于画布与字号：
+ * k = min(1, availW/winW, availH/winH)。
+ * 不可用维度（缺省/≤0/非有限）不约束；坏输入 ⇒ 1；返回值恒在 (0,1]。
+ * @param {number} availW 可用宽（与窗口同单位）
+ * @param {number} winW 窗口内容宽
+ * @param {number} availH 可用高
+ * @param {number} winH 窗口内容高
  * @returns {number}
  */
-export function effectiveScaleForWindow(windowWidthPt, pageWidthPt, contractScale, slotPt) {
-  void pageWidthPt;
-  const scale = typeof contractScale === 'number' && Number.isFinite(contractScale) && contractScale > 0 ? contractScale : 1;
-  const w = typeof windowWidthPt === 'number' && Number.isFinite(windowWidthPt) && windowWidthPt > 0 ? windowWidthPt : null;
-  const slot = typeof slotPt === 'number' && Number.isFinite(slotPt) && slotPt > 0 ? slotPt : null;
-  if (w !== null && slot !== null && w < (pageWidthPt || Number.POSITIVE_INFINITY)) return Math.min(1, slot / w);
-  return scale;
+export function fitScale(availW, winW, availH, winH) {
+  /** @param {number} a @param {number} w */
+  const ratio = (a, w) =>
+    typeof a === 'number' && Number.isFinite(a) && a > 0 && typeof w === 'number' && Number.isFinite(w) && w > 0
+      ? a / w
+      : 1; // 不可用维度不约束（按 1 计入 min，不产生缩小）
+  return Math.min(1, ratio(availW, winW), ratio(availH, winH));
+}
+
+/**
+ * 跨栏决策（B-103 2026-12-14）：单栏里要缩到 SCALE_FLOOR 以下才放得下、而跨栏
+ * 能拿到更大倍数 ⇒ 该片段走整行（跨栏）。坏值 ⇒ false（按单栏缩放兜底，不猜）。
+ * @param {number} kNarrow 单栏可得的倍数（fitScale 结果）
+ * @param {number} kWide 跨栏可得的倍数
+ * @returns {boolean}
+ */
+export function needsWide(kNarrow, kWide) {
+  return (
+    typeof kNarrow === 'number' && Number.isFinite(kNarrow) &&
+    typeof kWide === 'number' && Number.isFinite(kWide) &&
+    kNarrow < SCALE_FLOOR && kWide > kNarrow
+  );
+}
+
+/**
+ * 剥题干行首的「本题原题号」（B-103 V4：内容齐全但题号有意剥离——组卷页已有独立
+ * 题号牌，行首再带一遍「17.」会双重标号）。仅当 text 以 number +（`.` `．` `、`
+ * 之一）开头且标点后不是数字时剥掉（`1.2 m/s` 这类小数不是题号）。
+ * number 按字面匹配（正则转义）；number 为空 ⇒ 不剥。返回 { text, stripped }。
+ * @param {unknown} text 题干文本
+ * @param {unknown} number 本题原题号（快照 number 字段）
+ * @returns {{ text: string, stripped: boolean }}
+ */
+export function stripQuestionNumber(text, number) {
+  const src = typeof text === 'string' ? text : '';
+  const num = typeof number === 'string' ? number : '';
+  if (!src || !num) return { text: src, stripped: false };
+  const esc = num.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const m = new RegExp(`^${esc}[.．、](?!\\d)`).exec(src);
+  if (!m || !m[0]) return { text: src, stripped: false };
+  return { text: src.slice(m[0].length).replace(/^\s+/, ''), stripped: true };
 }
 
 /** 当前槽宽合法区间（pt）：与服务端 preferences 守卫 SLOT_MIN/MAX 同口径，前后两端锁同一数值。 */
@@ -410,7 +485,8 @@ export function stepMargin(cur, dir) {
 }
 
 /**
- * 由四向边距算可用内容尺寸（pt）。左右边距影响双栏槽宽下限（见 scaleContract 的 effective）。
+ * 由四向边距算可用内容尺寸（pt）。内容高与 paper-flow 的页高兜底同式（842−2×42）；
+ * 内容宽/栏宽供 DOM 层估算可用窗口宽（新口径下不再钳制槽宽，槽宽只是排布偏好）。
  * @param {{ marginLeftPt: number, marginRightPt: number, marginTopPt: number, marginBottomPt: number }} m
  * @returns {{ contentWidthPt: number, contentHeightPt: number, columnWidthPt: number }}
  */
@@ -425,18 +501,6 @@ export function contentBoxPt(m) {
 }
 
 /**
- * 有效槽宽（pt）：请求槽宽被左右边距决定的可用栏宽钳制（只缩不放）。
- * 左右边距调大 → 可用栏变窄 → 有效槽宽自动减小，题目整幅等比缩放不溢出。
- * @param {number} requested
- * @param {{ marginLeftPt: number, marginRightPt: number, marginTopPt: number, marginBottomPt: number }} margins
- * @returns {number}
- */
-export function effectiveSlotPt(requested, margins) {
-  const req = typeof requested === 'number' && Number.isFinite(requested) ? requested : SLOT_DEFAULT;
-  return Math.min(req, contentBoxPt(margins).columnWidthPt);
-}
-
-/**
  * 页边距调节：点一次按 2pt 增减并限幅。纯函数。
  * @param {number} cur
  * @param {1 | -1} dir
@@ -446,9 +510,6 @@ export function stepMarginY(cur, dir) {
   const base = typeof cur === 'number' && Number.isFinite(cur) ? cur : MARGIN_DEFAULT;
   return Math.min(MARGIN_MAX, Math.max(MARGIN_MIN, base + dir * MARGIN_STEP));
 }
-
-/** 明显缩小下限：低于此值（<90%）视为异常缩放，调用方须显式标明（2026-12-14）。 */
-export const SCALE_FLOOR = 0.9;
 
 /**
  * 双栏版式分栏（用户 2026-12-10 纠正）：所有题从左栏开始往下摆，左栏摆满（约占

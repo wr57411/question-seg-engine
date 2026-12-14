@@ -67,6 +67,14 @@
       "test": "tests/dts-drift.test.ts"
     },
     {
+      "id": "picked-layout-parity",
+      "tier": "T2",
+      "rule": "组卷页排版与成品页对齐（B-103）：picked.js 不得回退改数补丁（fontSize/aspectRatio/whiteSpace/wordBreak）、renderPaper 调用点恰 1、picked.css 不得暗压 .canvas(max-width)/顺延(data-reflow-dy-pt)、picked-store/paper-flow 不得 import 展示层",
+      "enforcedBy": "tests/picked-layout-parity.test.ts",
+      "fast": true,
+      "test": "tests/picked-layout-parity.test.ts"
+    },
+    {
       "id": "typecheck",
       "tier": "T1",
       "rule": "主+viewer 两份 tsc strict",
