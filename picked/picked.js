@@ -772,7 +772,9 @@ function buildActs(item) {
 /**
  * 段描述 → article.pf-q（探针 DOM 契约，类名与 data 属性一字不能差）：
  * article.pf-q[data-question-id][data-doc][data-page][data-band][data-k]
- *   > .pf-head(.pf-num[.pf-cont] + .pf-shrink?) + .pf-win > .pf-scale > .canvas 克隆
+ *   > .pf-head(.pf-num + .pf-shrink?) + .pf-win > .pf-scale > .canvas 克隆
+ *   续段（band>0）在成品页原样续接、卷面不标「续」（用户定案 2026-12-14）：
+ *   不渲染题号段头（分页高度仍按含段头 20px 估算 ⇒ 实际更矮、不会溢出）
  * @param {any} d 段描述（segmentDescriptors 产物，renderPaperStack 里补全 kind/bundle/k）
  */
 function segmentArticle(d) {
@@ -782,10 +784,13 @@ function segmentArticle(d) {
   box.dataset.band = String(d.bandGlobal);
   if (d.pageIndex != null && d.pageIndex >= 0) box.dataset.page = String(d.pageIndex);
   const head = el("div", "pf-head");
-  head.append(
-    el("span", d.bandGlobal === 0 ? "pf-num" : "pf-num pf-cont", d.bandGlobal === 0 ? `${d.ordinal}.` : "（续）"),
-  );
-  box.append(head);
+  if (d.bandGlobal === 0) {
+    head.append(el("span", "pf-num", `${d.ordinal}.`));
+    box.append(head);
+  }
+  // 续段不显示题号也不显示「续」字（用户定案 2026-12-14：成品页原样续接，卷面不标续；
+  // 分页高度仍按含段头 20px 估算 ⇒ 实际更矮、不会溢出，只是估算偏保守）。
+  // 缩放标记（k<0.9）须显示，故续段在需要标记时仍渲染 head（只含 shrink）。
   if (d.kind === "ok" && d.bundle && d.bundle.win && d.bundle.canvas) {
     box.dataset.k = String(d.k);
     if (d.k < SCALE_FLOOR) {
@@ -793,6 +798,7 @@ function segmentArticle(d) {
       const shrink = el("span", "pf-shrink", `缩 ${Math.round(d.k * 100)}%`);
       shrink.title = `为放进栏宽已整体等比缩小：成品页排版 ×${d.k.toFixed(4)}`;
       head.append(shrink);
+      if (!box.contains(head)) box.append(head); // 续段未渲染题号段头时，只有缩放标记才挂段头（在 win 之前）
     }
     const win = el("div", "pf-win");
     win.style.width = `${(d.win.w * d.k).toFixed(2)}px`;

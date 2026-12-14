@@ -91,7 +91,6 @@
 .pf-q { position: relative; break-inside: avoid; }
 .pf-head { height: 20px; display: flex; align-items: baseline; gap: .35em; }
 .pf-num { font-weight: 700; font-size: 14px; }
-.pf-num.pf-cont { font-weight: 400; opacity: .75; font-size: 12px; }
 /* 缩小标记：k<90% 才由 JS 渲染；打印可见（缩放必须显式标明，用户口径 2026-12-14） */
 .pf-shrink { font-size: 10px; color: #8a8578; }
 .pf-win { position: relative; overflow: hidden; }
