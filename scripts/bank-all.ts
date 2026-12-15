@@ -31,7 +31,7 @@
  * 用法：`npm run bank:all`（有违规 → 退出码 1）
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { PAIR_QUALITY_MIN, pairQualityByDoc } from "./pair-quality.js";
@@ -82,6 +82,8 @@ function discover(): { quiz: DocMeta[]; answer: DocMeta[] } {
     // 跳过「同书的另一种解析」这类实验产物（如 OXR 实验的 `xxx-OXR`）：
     // 它们与正式册是同一本书，同时进配对会让同题出现两条记录、统计虚高
     // （2026-10-28 实测：混入后 419 → 476）。
+    // ⚠️ 例外（2026-12-14 用户定案）：**显式写进 `bindings` 的 `-OXR` 册照常收录** ——
+    // OXR 已是默认生产源，新书只会有 `-OXR` 产物；`main()` 里按绑定补载，未登记的仍跳过。
     if (/-OXR$/i.test(d.name)) continue;
     const meta = readJson<{ label?: string; kind?: string }>(join(OUT, d.name, "meta.json"));
     if (!meta || !existsSync(join(OUT, d.name, "questions.json"))) continue;
@@ -153,6 +155,18 @@ function main(): void {
 
   const quizById = new Map(quiz.map((q) => [q.id, q]));
   const answerById = new Map(answer.map((a) => [a.id, a]));
+  /**
+   * 显式绑定按需补载（2026-12-14）：`discover()` 默认跳过 `-OXR`/`-MinerU` 实验产物，
+   * 但用户把它写进 `bindings` 就是「明确要配这一册」—— 读 meta.json + questions.json 补进池子。
+   * 类型不符（把题册绑成答案册）返回 null ⇒ 仍走「绑定了不存在的册」响亮失败，不猜。
+   */
+  const loadExplicit = (id: string, want: "quiz" | "answer"): DocMeta | null => {
+    const meta = readJson<{ label?: string; kind?: string }>(join(OUT, id, "meta.json"));
+    if (!meta || !existsSync(join(OUT, id, "questions.json"))) return null;
+    const kind: "quiz" | "answer" = meta.kind === "answer" ? "answer" : "quiz";
+    if (kind !== want) return null;
+    return { id, label: meta.label ?? id, kind };
+  };
   const boundQuiz = new Set<string>();
 
   const tmp = mkdtempSync(join(tmpdir(), "bank-all-"));
@@ -161,8 +175,8 @@ function main(): void {
 
   // 1) 只配显式绑定的组合
   for (const b of bindings.bindings) {
-    const q = quizById.get(b.quiz);
-    const a = answerById.get(b.answer);
+    const q = quizById.get(b.quiz) ?? loadExplicit(b.quiz, "quiz");
+    const a = answerById.get(b.answer) ?? loadExplicit(b.answer, "answer");
     if (!q || !a) {
       // 绑定表指向了不存在的册 ⇒ 必须响亮失败，不能静默少配一本
       console.error(
@@ -174,6 +188,12 @@ function main(): void {
     const outJson = join(tmp, `${results.length}.json`);
     console.log(`\n=== ${q.label} × ${a.label}（显式绑定${b.verified ? "" : "，⚠️ 未核对"}） ===`);
     const r = runPair(q, a, outJson, b.quizChapter);
+    // 人工审核清单：build-bank 写在临时目录（--out 语义），这里按题册名落到 bank/
+    // ⇒ viewer 的「无答案」按钮有稳定可读的入口；缺清单不阻塞配对本身。
+    const unpairedSrc = outJson.replace(/\.json$/, ".unpaired.json");
+    if (existsSync(unpairedSrc)) {
+      copyFileSync(unpairedSrc, join(BANK_DIR, `${q.id}.unpaired.json`));
+    }
     for (const line of r.output.split("\n")) {
       if (/配对成功|未配对|✅|✗|违规/.test(line)) console.log(`  ${line.trim()}`);
     }

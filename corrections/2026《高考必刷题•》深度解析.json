@@ -1,0 +1,25 @@
+{
+  "docId": "2026《高考必刷题•》深度解析",
+  "generatedAt": "2026-12-15T13:30:00+08:00",
+  "basis": "回原卷页图核对（data/out/2026《高考必刷题•》深度解析/pages/page-051.png；DECISIONS §104 同口径）",
+  "counts": {
+    "replace": 0,
+    "replaceText": 0,
+    "split": 0,
+    "insert": 1,
+    "bodyHole": 1,
+    "total": 1
+  },
+  "items": [
+    {
+      "page": 51,
+      "kind": "insert",
+      "source": "body-hole",
+      "text": "第 6 章 机械能守恒定律",
+      "bbox": [215, 34, 355, 46],
+      "from": "OXR 整行漏识：第51页（原书页 306）顶部居中的章标题未进 blocks ⇒ 第6章（第1节 功和功率～专题7 功能关系，74 条答案）全部被归到章 5",
+      "verified": true,
+      "evidence": "回原卷页图 pages/page-051.png 核对：顶部居中印「第 6 章 机械能守恒定律」，其下「第1节 功和功率」；上一页 page-050.png 结尾仍是第5章专题6 的 #12。当前快照（2026-11-22 构建）已另行做同等章号数据修正，见 bank-bindings.json 注记"
+    }
+  ]
+}

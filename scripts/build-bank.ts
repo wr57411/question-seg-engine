@@ -1,6 +1,6 @@
 // scripts/build-bank.ts
 /**
- * 题目—答案仓库构建（**块级对齐 + 块内配对 + 守恒校验**）。
+ * 题目—答案仓库构建（**同章题级单调对齐 + 守恒校验**）。
  *
  * ## 数据来源
  * - **题册**（`23必刷题 2相互作用`）：题目（题干 + 选项），每节题号 1..N；
@@ -8,22 +8,25 @@
  *
  * ## 为什么不能用 `(chapter, sectionSeq, number)` 直接 join（旧实现的做法）
  * `sectionSeq` 是**每份文档内部**的编号组计数器（「题号回到 1 就开新组」），
- * 两册的分组个数天然不同 —— 答案册片段开头还有上一章的残留组（`?|0`），
- * 于是同一个 `sectionSeq` 在两册里指向**不同的节**：实测题册组 6（第5节）对上答案册组 6（第4节），
- * 一错到底（旧实现 83 题只配上 68 条，且报告里 30 行「顺序对齐不一致」全是这个错位造成的）。
- * ⇒ 键对齐的前提「两册的组序号一一对应」根本不成立，必须**先把块对齐**。
+ * 两册的分组个数天然不同 —— 实测题册组 6（第5节）对上答案册组 6（第4节），一错到底。
  *
- * ## 做法（三步，全部确定性）
- * 1. **块级对齐**：把两册各自切成「块」（同 chapter + 同 sectionSeq 的连续题），
- *    在**同一章内**做**单调动态规划**，最大化
- *    `配对得分 = min(两侧题数) − |两侧题数之差| + (节号相同 ? 2 : 0)`；跳过一个块得分 0。
- *    ⇒ 结构相似、顺序一致的块自然配上；结构差异大的宁可不配（得分 ≤ 0 时 DP 会选跳过）。
- * 2. **块内配对**：对齐好的块对内部，**按题号**一一配对。
- * 3. **守恒校验（本脚本的退出码）**：
- *    - **保序**：题册侧顺序递增 ⇒ 答案册侧配对位置必须递增（不允许交叉）；
- *    - **守恒**：题册题数 = 已配对 + 有记录的未配对；答案册（片段章内）同理；
- *    - **每条未配对都要有分类原因**（章节不在片段内 / 源文档缺该号 / 块未对齐），
- *      **不允许出现没有原因的缺口**（不静默失败）。
+ * ## 为什么从「块级对齐」改成「题级单调对齐」（2026-12-15）
+ * 块级对齐（旧实现，按 `(chapter, sectionSeq)` 切块后 DP 配块、块内按题号配）
+ * 要求两册块边界基本一致，实测 `2026《高考必刷题•》新高考版 × 深度解析` 未配 96/1049：
+ *  - 答案册第 6 章章标题被 OCR 整行漏识 ⇒ 整章（74 条）被归到第 5 章（数据缺陷，已在数据侧修，见 README/DECISIONS）；
+ *  - 两册小节标题各有漏读 ⇒ 一侧并块、另一侧拆块，块尺寸失配 ⇒ DP 宁可不配；
+ *  - 个别长题跨栏/跨页被上游拆成两段（碎片）⇒ 块内按题号配时整块错位。
+ * 第一性事实：**同章内两册题序一致**（同一套书的题册/答案册按同一顺序编排）。
+ * 对齐直接作用在**题序列**上：同章内对两册题序列做全局单调 DP（`scripts/lib/bank-align.ts`），
+ * 得分 = 内容重合×1（仅破平）+ 题号一致 2 + 节标题一致 2/包含 1 − 匹配成本 4.5；
+ * 跳过一条扣 2.0（匹配成本 > 两侧跳过的 4.0 ⇒ 零证据残余不会互相硬配）。
+ * 答案侧先按 `(页, 题号)` 归一组内微序（修上游页内颠倒 #13 在 #12 前）。
+ *
+ * ## 校验（本脚本的退出码）
+ *  - **保序**：题册侧顺序递增 ⇒ 答案册侧配对位置必须递增（不允许交叉）；
+ *  - **守恒**：题册题数 = 已配对 + 有记录的未配对；答案册（题册覆盖的章内）同理；
+ *  - **唯一键** 与 **图片守恒**（答案有图 ⇒ bank 条目一张不少）；
+ *  - **每条未配对都要有分类原因**（章节不在片段内 / 同章对齐跳过），**不允许没有原因的缺口**。
  *
  * 用法：`node --import tsx scripts/build-bank.ts`（有违规 → 退出码 1）
  *
@@ -32,6 +35,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { alignQuestionSequence, orderAnswerQuestions } from "./lib/bank-align.js";
 
 /**
  * 参数（都可省略，默认值 = 2026-10-14 定案的那一对，保持向后兼容）：
@@ -40,7 +44,7 @@ import { join } from "node:path";
  *   `--out <path>`     输出 json（默认 `data/out/bank/bank.json`）
  *
  * 为什么加这三个：`scripts/bank-all.ts` 要按「一章一对」逐次调用本脚本（配对逻辑只此一份），
- * 再把各次结果合并 —— 而不是在第二个脚本里重写一遍块级对齐。
+ * 再把各次结果合并 —— 而不是在第二个脚本里重写一遍对齐逻辑。
  */
 function argOf(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -78,7 +82,7 @@ function answerKeyOf(text: string): string {
   return [...new Set(m[1]!.split(""))].sort().join("");
 }
 
-// ---------- 块：同 (chapter, sectionSeq) 的连续题 ----------
+// ---------- 题册块（仅用于配对键与 T 行核验，不参与对齐） ----------
 
 interface Block {
   doc: string;
@@ -92,12 +96,19 @@ interface Block {
 
 function toBlocks(qs: Q[], doc: string): Block[] {
   const out: Block[] = [];
+  let prevNumber: number | null = null;
   for (const q of qs) {
     const chapter = q.chapter ?? "";
     const sectionSeq = q.sectionSeq ?? -1;
+    const n = Number.parseInt(String(q.number ?? ""), 10);
+    // 上游小节标题漏读时，两个小节会并进同一个 sectionSeq 块。
+    // 题号大幅回跳（≥5）是「新小节」的强结构信号；小回跳（错切碎片，如 6→3）不拆。
+    const restarted =
+      Number.isInteger(n) && prevNumber !== null && Math.abs(prevNumber - n) >= 5;
     const last = out[out.length - 1];
-    if (last && last.chapter === chapter && last.sectionSeq === sectionSeq) {
+    if (last && last.chapter === chapter && last.sectionSeq === sectionSeq && !restarted) {
       last.items.push(q);
+      prevNumber = Number.isInteger(n) ? n : null;
       continue;
     }
     out.push({
@@ -109,82 +120,9 @@ function toBlocks(qs: Q[], doc: string): Block[] {
       section: q.section ?? "",
       items: [q],
     });
+    prevNumber = Number.isInteger(n) ? n : null;
   }
   return out;
-}
-
-const label = (b: Block) =>
-  `章${b.chapter || "?"} 组${b.sectionSeq}（${b.section || b.sectionNo || "无标题"}，${b.items.length} 题）`;
-
-// ---------- 块级对齐：单调 DP ----------
-
-/** 块对得分：能对上的题数 − 尺寸失配惩罚 + 节号一致奖励（奖励很小，只用来破平局） */
-function pairScore(a: Block, b: Block): number {
-  const size = Math.min(a.items.length, b.items.length);
-  const mismatch = Math.abs(a.items.length - b.items.length);
-  const titleBonus = a.sectionNo && b.sectionNo && a.sectionNo === b.sectionNo ? 2 : 0;
-  return size - mismatch + titleBonus;
-}
-
-interface Alignment {
-  quiz: Block;
-  ans: Block | null;
-}
-
-/**
- * 同一章内做单调对齐（DP 最大化总分）；允许任一侧跳过某个块（得分 0）。
- *
- * ⚠️ **跳过的答案块必须回传**（2026-10-28 曲线运动实测）：原来 `left` 分支只做 `j--`，
- * 被跳过的答案块连同它的题目**直接消失** —— 既没配对也没进未配对记录，
- * 守恒校验（答案册章内 18 ≠ 配对 16 + 未配对 0）当场红。
- * 现在回传 `skippedAns`，由调用方逐条记入未配对（每条都要有原因）。
- */
-function alignChapter(
-  quizBlocks: Block[],
-  ansBlocks: Block[],
-): { rows: Alignment[]; skippedAns: Block[] } {
-  const n = quizBlocks.length;
-  const m = ansBlocks.length;
-  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
-  const from: ("up" | "left" | "diag")[][] = Array.from({ length: n + 1 }, () =>
-    new Array<"up" | "left" | "diag">(m + 1).fill("up"),
-  );
-  for (let i = 1; i <= n; i++) {
-    for (let j = 1; j <= m; j++) {
-      const up = dp[i - 1]![j]!;
-      const left = dp[i]![j - 1]!;
-      const diag = dp[i - 1]![j - 1]! + pairScore(quizBlocks[i - 1]!, ansBlocks[j - 1]!);
-      if (diag >= up && diag >= left) {
-        dp[i]![j] = diag;
-        from[i]![j] = "diag";
-      } else if (up >= left) {
-        dp[i]![j] = up;
-        from[i]![j] = "up";
-      } else {
-        dp[i]![j] = left;
-        from[i]![j] = "left";
-      }
-    }
-  }
-  const out: Alignment[] = [];
-  const skippedAns: Block[] = [];
-  let i = n;
-  let j = m;
-  while (i > 0 || j > 0) {
-    const dir = i === 0 ? "left" : j === 0 ? "up" : from[i]![j]!;
-    if (dir === "diag") {
-      out.push({ quiz: quizBlocks[i - 1]!, ans: ansBlocks[j - 1]! });
-      i--;
-      j--;
-    } else if (dir === "up") {
-      out.push({ quiz: quizBlocks[i - 1]!, ans: null });
-      i--;
-    } else {
-      skippedAns.push(ansBlocks[j - 1]!);
-      j--;
-    }
-  }
-  return { rows: out.reverse(), skippedAns };
 }
 
 // ---------- T 行交叉核验（独立证据，提示项） ----------
@@ -196,7 +134,7 @@ function alignChapter(
 //
 // ⚠️ 没有对照组的「100% 一致」没有意义：标签分布本身不均匀（一个块里多数题同为「必刷知识」），
 // 随机错位也能撞上不少。所以这里同时算「同块内答案错位一位」的一致率作为**判别力标定**。
-// 只作**提示项**（不进退出码）：覆盖受限于「块头 T 行是否被上游读到」（本卷 6/10 块）。
+// 只作**提示项**（不进退出码）：覆盖受限于「块头 T 行是否被上游读到」。
 
 interface TLineData {
   /** pageIndex → (题号 → 标签集合) */
@@ -260,21 +198,13 @@ const quiz = (() => {
 })();
 const ans = load(ANSWER_DOC);
 const quizBlocks = toBlocks(quiz, QUIZ_DOC);
-const ansBlocks = toBlocks(ans, ANSWER_DOC);
 const pageOfQuiz = new Map(quiz.map((q) => [q.id, q.source?.pageIndex ?? -1]));
-
-const chapters = [...new Set(quizBlocks.map((b) => b.chapter))].sort();
-const alignments: Alignment[] = [];
-/** 对齐时被跳过的答案块（DP 允许跳过）—— 它们的题目必须逐条记入未配对，否则守恒失败 */
-const skippedAnsBlocks: Block[] = [];
-for (const ch of chapters) {
-  const r = alignChapter(
-    quizBlocks.filter((b) => b.chapter === ch),
-    ansBlocks.filter((b) => b.chapter === ch),
-  );
-  alignments.push(...r.rows);
-  skippedAnsBlocks.push(...r.skippedAns);
-}
+/** 题册题 id → 所在块序号（1 起；仅作配对键与 T 行核验） */
+const blockOrdinal = new Map<string, number>();
+quizBlocks.forEach((b, bi) => {
+  for (const q of b.items) blockOrdinal.set(q.id, bi + 1);
+});
+const chapters = [...new Set(quiz.map((q) => q.chapter ?? ""))].sort();
 
 interface Entry {
   chapter: string;
@@ -282,7 +212,7 @@ interface Entry {
   sectionNo: string;
   section: string;
   sectionSeq: number;
-  /** 块级对齐后的**块序号**（两册一致）—— 比 sectionSeq 可靠的唯一键成分 */
+  /** 题册侧**块序号**（同 chapter+sectionSeq 连续题，1 起）—— 只作配对键与 T 行核验，不是对齐依据 */
   blockIndex: number;
   number: string;
   key: string;
@@ -298,47 +228,127 @@ interface Entry {
 }
 
 const bank: Entry[] = [];
-/** 未配对记录：每一条都必须有分类原因（否则校验失败） */
-const unmatchedQuiz: { at: string; reason: string }[] = [];
+/**
+ * 未配对记录：每一条都必须有分类原因（否则校验失败）。
+ * 2026-12-15 起额外带 quizId/页码/题号 —— 供 viewer 的「无答案」人工审核入口一键定位，
+ * 不再只躺在 Markdown 报告里（用户要求：难处理的边界情况自动进人工审核）。
+ */
+interface UnmatchedQuiz {
+  at: string;
+  reason: string;
+  quizId: string;
+  number: string;
+  page: number;
+  sectionSeq: number;
+  /** 题干摘录：人工核查面板不额外 fetch 2MB questions.json */
+  stem: string;
+  /** 跨书籍跳转：答案册 docId + 目标页（1-based）+ 同题号候选条目 id；无候选为 null */
+  answerDoc: string;
+  answerPage: number | null;
+  answerId: string | null;
+}
+const unmatchedQuiz: UnmatchedQuiz[] = [];
 const unmatchedAns: { at: string; reason: string }[] = [];
-const alignRows: string[] = [];
+
+/**
+ * 跨书籍人工核查的候选落点（不是配对结果）：同章 + 同节 + 同题号。
+ * 找不到同节同题号时，落到**同节上一题**的答案页（人工翻页一页即可对照）；
+ * 节内没有上一题（首题）或同节根本没有答案条目时才给 null，UI 显示「没有对应条目」。
+ */
+function crossBookCandidate(q: Q): { page: number | null; id: string | null } {
+  const norm = (s?: string) =>
+    String(s ?? "")
+      .replace(/\s+/g, "") // 题册写「第 3 节」，答案册写「第3节」——先去空格再去前缀
+      .replace(/^第\d+节/, "")
+      .replace(/[·．()（）\-—:：、]/g, "");
+  const sec = norm(q.section);
+  const sameSec = (x: Q) => x.chapter === q.chapter && norm(x.section) === sec;
+  const piOf = (x?: Q): number | null => {
+    const pi = x?.source?.pageIndex;
+    return typeof pi === "number" && pi >= 0 ? pi + 1 : null;
+  };
+  const exact = ans.find((x) => sameSec(x) && x.number === q.number);
+  const page = piOf(exact);
+  if (page !== null) return { page, id: exact!.id };
+  const n = Number.parseInt(String(q.number), 10);
+  if (Number.isInteger(n)) {
+    for (let k = n - 1; k >= 1; k--) {
+      const prev = ans.find((x) => sameSec(x) && x.number === String(k));
+      const pp = piOf(prev);
+      if (pp !== null) return { page: pp, id: prev!.id };
+    }
+  }
+  // 节标题缺失（如题册碎片落在无小节头的残块里）时，退到「同章 + 同题号」；
+  // 只作人工翻页的候选落点，不冒充配对（同题号可能已被相邻题用掉）。
+  const sameChapter = ans.find((x) => x.chapter === q.chapter && x.number === q.number);
+  return { page: piOf(sameChapter), id: sameChapter?.id ?? null };
+}
+const alignmentRows: string[] = [];
 const orderViolations: string[] = [];
 const pairOrder: { quizIdx: number; ansIdx: number; label: string }[] = [];
 
-const ansIndex = new Map<string, number>();
-ans.forEach((a, i) => ansIndex.set(a.id, i));
+/**
+ * 答案侧**顺序索引归一**（2026-12-15）。
+ *
+ * 原来直接拿 `questions.json` 的数组下标当「答案位置」做单调校验，但数组顺序
+ * 在**同一页内**可能被上游提取颠倒 —— 实测 `2026《高考必刷题•》深度解析` p119：
+ * #13 排在 #12 之前，于是保序校验报「#13 的答案位置 787 未超过上一对 788」，
+ * 而两题内容配对其实完全正确。
+ *
+ * 修法：**只归一页内微序** —— 在同一 (chapter, sectionSeq) 内按 `(页码, 题号)` 定序；
+ * 组与组的先后仍按它们在原数组里首次出现的次序。⇒ 宏序不变，全局「配对位置必须
+ * 严格递增」的判据**不放宽**，只是把测量尺子从「数组下标」换成「版面的真实阅读顺序」。
+ * 与 `scripts/lib/bank-align.ts#orderAnswerQuestions` 同口径（对齐输入也用它）。
+ */
+function normalizedAnsIndex(rows: Q[]): Map<string, number> {
+  const idx = new Map<string, number>();
+  orderAnswerQuestions(rows).forEach((q, i) => idx.set(q.id, i));
+  return idx;
+}
+
+const ansIndex = normalizedAnsIndex(ans);
 const quizIndex = new Map<string, number>();
 quiz.forEach((q, i) => quizIndex.set(q.id, i));
 
-let blockNo = 0;
-for (const al of alignments) {
-  const qb = al.quiz;
-  if (!al.ans) {
-    for (const q of qb.items) {
-      unmatchedQuiz.push({ at: `${QUIZ_DOC} 组${qb.sectionSeq} #${q.number}`, reason: "该块在答案册里没有对齐的块" });
-    }
-    alignRows.push(`| ${label(qb)} | — | 未对齐（答案册无对应块） |`);
+const pushUnmatchedQuiz = (q: Q, reason: string): void => {
+  const cand = crossBookCandidate(q);
+  unmatchedQuiz.push({
+    at: `${QUIZ_DOC} 章${q.chapter || "?"} 组${q.sectionSeq ?? -1} #${q.number}`,
+    reason,
+    quizId: q.id,
+    number: String(q.number),
+    page: q.source?.pageIndex ?? -1,
+    sectionSeq: q.sectionSeq ?? -1,
+    stem: String(q.stem ?? "").slice(0, 240),
+    answerDoc: ANSWER_DOC,
+    answerPage: cand.page,
+    answerId: cand.id,
+  });
+};
+
+/** 唯一键去重计数（同块内同题号重复时加 `~2` 后缀，保证 key 唯一） */
+const keyUse = new Map<string, number>();
+
+// 答案侧按阅读顺序（组内修页内颠倒）输入对齐
+const ansOrdered = orderAnswerQuestions(ans);
+
+for (const ch of chapters) {
+  const qs = quiz.filter((q) => (q.chapter ?? "") === ch);
+  const as = ansOrdered.filter((a) => (a.chapter ?? "") === ch);
+  if (!as.length) {
+    for (const q of qs) pushUnmatchedQuiz(q, `答案册里没有章 ${ch || "?"}（章标题漏识别或答案册缺该章）`);
+    alignmentRows.push(`| 章${ch || "?"} | ${qs.length} | 0 | 0 | ${qs.length}/0 | 答案册无该章，全部未配 |`);
     continue;
   }
-  const ab = al.ans;
-  blockNo++;
-  const ansByNumber = new Map<string, Q[]>();
-  for (const a of ab.items) ansByNumber.set(a.number, [...(ansByNumber.get(a.number) ?? []), a]);
-  const usedAns = new Set<string>();
-  let matched = 0;
+  const r = alignQuestionSequence(qs, as);
+  const ansNumbers = new Set(as.map((a) => String(a.number)));
 
-  for (const q of qb.items) {
-    const pool = ansByNumber.get(q.number) ?? [];
-    const a = pool.find((x) => !usedAns.has(x.id));
-    if (!a) {
-      unmatchedQuiz.push({
-        at: `${QUIZ_DOC} 组${qb.sectionSeq} #${q.number}`,
-        reason: `对齐块内有该块但缺 #${q.number}（源文档缺答案）`,
-      });
-      continue;
-    }
-    usedAns.add(a.id);
-    matched++;
+  for (const { quiz: q, ans: a } of r.pairs) {
+    const bi = blockOrdinal.get(q.id) ?? 0;
+    const base = `${q.chapter ?? ""}|${bi}|${q.number}`;
+    const used = keyUse.get(base) ?? 0;
+    keyUse.set(base, used + 1);
+    const key = used === 0 ? base : `${base}~${used + 1}`;
     pairOrder.push({
       quizIdx: quizIndex.get(q.id) ?? -1,
       ansIdx: ansIndex.get(a.id) ?? -1,
@@ -350,9 +360,9 @@ for (const al of alignments) {
       sectionNo: q.sectionNo ?? "",
       section: q.section ?? "",
       sectionSeq: q.sectionSeq ?? -1,
-      blockIndex: blockNo,
+      blockIndex: bi,
       number: q.number,
-      key: `${q.chapter ?? ""}|${blockNo}|${q.number}`,
+      key,
       stem: q.stem,
       options: q.options ?? [],
       subQuestions: q.subQuestions ?? [],
@@ -363,42 +373,31 @@ for (const al of alignments) {
       answerId: a.id,
     });
   }
-  for (const a of ab.items) {
-    if (!usedAns.has(a.id)) {
-      unmatchedAns.push({
-        at: `${ANSWER_DOC} 组${ab.sectionSeq} #${a.number}`,
-        reason: `对齐块内有该答案但题册缺 #${a.number}（源文档缺题）`,
-      });
-    }
+  for (const q of r.skippedQuiz) {
+    const reason = ansNumbers.has(String(q.number))
+      ? "同章内同题号答案已配给相邻题（疑似题册一题被拆成多段/重复编号）"
+      : "同章内按序对齐无对应答案（可能是答案册漏识别该题，或题册碎片）";
+    pushUnmatchedQuiz(q, reason);
   }
-  alignRows.push(
-    `| ${label(qb)} | ${label(ab)} | **${matched}**（题册 ${qb.items.map((x) => x.number).join(",")} / 答案册 ${ab.items
-      .map((x) => x.number)
-      .join(",")}） |`,
+  for (const a of r.skippedAns) {
+    unmatchedAns.push({
+      at: `${ANSWER_DOC} 章${ch} 组${a.sectionSeq ?? -1} #${a.number}`,
+      reason: "同章内按序对齐无对应题（可能是题册漏识别该题，或答案册多出碎片/重复编号）",
+    });
+  }
+  alignmentRows.push(
+    `| 章${ch || "?"} | ${qs.length} | ${as.length} | **${r.pairs.length}** | ${r.skippedQuiz.length}/${r.skippedAns.length} | — |`,
   );
 }
 
-// 对齐时被跳过的答案块：逐条记录原因（**不静默**，守恒校验靠它）
-for (const b of skippedAnsBlocks) {
-  for (const a of b.items) {
+// 只出现在答案册的章（含无章号的卷首答案速查表）：逐条记录原因，不算违规
+for (const ch of [...new Set(ans.map((a) => a.chapter ?? ""))]) {
+  if (chapters.includes(ch)) continue;
+  for (const a of ans.filter((x) => (x.chapter ?? "") === ch)) {
     unmatchedAns.push({
-      at: `${ANSWER_DOC} 章${b.chapter || "?"} 组${b.sectionSeq} #${a.number}`,
-      reason: "该答案块没有对齐的题册块（结构差异过大，DP 跳过）",
+      at: `${ANSWER_DOC} 章${ch || "?"} 组${a.sectionSeq ?? -1} #${a.number}`,
+      reason: `题册片段不含该章（${a.chapterTitle || ch || "无章号"}）`,
     });
-  }
-}
-
-// 章节只出现在答案册（题册片段不含）：逐条记录原因，不算违规
-const alignedAnsIds = new Set(bank.map((b) => b.answerId));
-for (const b of ansBlocks) {
-  if (chapters.includes(b.chapter)) continue;
-  for (const a of b.items) {
-    if (!alignedAnsIds.has(a.id)) {
-      unmatchedAns.push({
-        at: `${ANSWER_DOC} 章${b.chapter || "?"} 组${b.sectionSeq} #${a.number}`,
-        reason: `题册片段不含该章（${b.chapterTitle || b.chapter || "无章号"}）`,
-      });
-    }
   }
 }
 
@@ -506,17 +505,18 @@ writeFileSync(OUT_JSON, JSON.stringify(bank, null, 1));
 const report = [
   "# 题目—答案仓库构建报告",
   "",
-  `- 题册：${quiz.length} 题（${quizBlocks.length} 块）；答案册：${ans.length} 条（${ansBlocks.length} 块）`,
+  `- 题册：${quiz.length} 题（${quizBlocks.length} 块）；答案册：${ans.length} 条`,
   `- **配对成功：${bank.length} 条**；题册未配对 ${unmatchedQuiz.length} 题；答案册未配对 ${unmatchedAns.length} 条`,
-  "- 配对键：`(chapter, blockIndex, number)` —— blockIndex 是**块级对齐后**的块序号，两册一致；",
-  "  旧实现的 `(chapter, sectionSeq, number)` **不可用**：sectionSeq 是各册内部计数器，两册分组数不同（见脚本头注释）",
+  "- 对齐方法：**同章内题级单调动态规划**（按两册题序对齐；题号一致 +2、节标题一致 +2/包含 +1；",
+  "  内容二元组重合 ×1 只作平局破平；匹配 −4.5、跳过一条 −2.0 ⇒ 零证据残余必跳过不硬配）；答案侧先归一组内页内微序",
+  "- 配对键：`(chapter, blockIndex, number)` —— blockIndex 是**题册侧块序号**（只作键与 T 行核验，不是对齐依据）",
   `- 唯一性：重复键 ${dupKeys.length} 个`,
   "",
-  "## 块级对齐表（证据）",
+  "## 章级对齐表（证据）",
   "",
-  "| 题册块 | 答案册块 | 块内配对 |",
-  "|---|---|---|",
-  ...alignRows,
+  "| 章 | 题册题数 | 答案册条数 | 配对 | 未配（题/答） | 备注 |",
+  "|---|---:|---:|---:|---:|---|",
+  ...alignmentRows,
   "",
   "## 题册里没配上答案的题（每条都带原因）",
   "",
@@ -535,13 +535,42 @@ const report = [
   `- ${tlineLine}`,
   "- 为什么这条有意义：题册的块头 T 行与答案册的答案标签**分别印在两本书上**，相互独立；",
   "  配对一旦错位，一致率会掉向对照组水平。对照组本身说明「标签分布不均匀」⇒ 不看对照组的一致率不可信。",
-  "- 覆盖缺口：本卷 10 个块里只有 6 个块的块头 T 行被上游读到，故只能核验 55/83 条。",
+  `- 覆盖缺口：只有块头 T 行被上游读到、且答案带标签的条目可核验（本次 ${tTotal} 条）。`,
   "",
 ].join("\n");
 // 默认路径写 bank/report.md；`--out` 指定时写同名 .report.md（多册合并时互不覆盖）
 writeFileSync(
   OUT_JSON === join(outDir, "bank.json") ? join(outDir, "report.md") : OUT_JSON.replace(/\.json$/, ".report.md"),
   report,
+);
+
+// 人工审核清单（机器可读）：viewer 的「无答案」按钮直接读它，逐条定位 + 显示原因。
+// 与 report.md 同源（同一份 unmatchedQuiz），不做第二套判据。
+const unpairedPath = OUT_JSON.replace(/\.json$/, ".unpaired.json");
+writeFileSync(
+  unpairedPath,
+  JSON.stringify(
+    {
+      generatedAt: new Date().toISOString(),
+      quiz: QUIZ_DOC,
+      answer: ANSWER_DOC,
+      total: quiz.length,
+      matched: bank.length,
+      unmatched: unmatchedQuiz.map((x) => ({
+        quizId: x.quizId,
+        number: x.number,
+        page: x.page,
+        sectionSeq: x.sectionSeq,
+        reason: x.reason,
+        stem: x.stem,
+        answerDoc: x.answerDoc,
+        answerPage: x.answerPage,
+        answerId: x.answerId,
+      })),
+    },
+    null,
+    1,
+  ),
 );
 
 console.log(`题册 ${quiz.length} 题 / 答案册 ${ans.length} 条`);
@@ -554,4 +583,4 @@ if (violations.length) {
 }
 console.log(`  答案侧图片：源里有图 ${imgInSource} 条 ⇒ bank 带图 ${imgOnQuizSide} 条（逐条数量相等才算过）`);
 console.log("  ✅ 保序 + 守恒 + 唯一键 + 图片守恒 全部通过");
-console.log(`落盘 ${join(outDir, "bank.json")} 与 report.md`);
+console.log(`落盘 ${OUT_JSON} 与同名 .report.md / .unpaired.json`);
