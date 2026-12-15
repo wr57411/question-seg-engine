@@ -1413,7 +1413,7 @@ export function attachMarkdownLeakCrops(
  * 3. 补进去的块带 `fromOcr: true`，展示层以**候选**样式呈现（不静默替换，G1）。
  */
 export function injectOcrQuestionLines(doc: ParsedDocument, outDir: string): { injected: number; errors: string[] } {
-  const items: { page: number; bbox: BBox; text: string }[] = [];
+  const items: { page: number; bbox: BBox; text: string; raw?: string }[] = [];
   const errors: string[] = [];
   for (const name of ["ocr-fill.json", "ocr-page-fill.json"]) {
     const r = readOcrJsonFile(join(outDir, name));
@@ -1424,11 +1424,11 @@ export function injectOcrQuestionLines(doc: ParsedDocument, outDir: string): { i
     if (!r.json) continue;
     try {
       const j = r.json as {
-        pages?: { page: number; items?: { bbox: number[]; text?: string }[] }[];
+        pages?: { page: number; items?: { bbox: number[]; text?: string; raw?: string }[] }[];
       };
       for (const pg of j.pages ?? []) {
         for (const it of pg.items ?? []) {
-          if (it.text) items.push({ page: pg.page, bbox: it.bbox as BBox, text: it.text });
+          if (it.text) items.push({ page: pg.page, bbox: it.bbox as BBox, text: it.text, raw: typeof it.raw === "string" ? it.raw : undefined });
         }
       }
     } catch (e) {
@@ -1440,9 +1440,22 @@ export function injectOcrQuestionLines(doc: ParsedDocument, outDir: string): { i
     const page = doc.pages.find((pg) => pg.index === it.page);
     if (!page) continue;
     const first = (it.text.split("\n")[0] ?? "").trim();
+    /**
+     * **行首碎片守卫**（2026-12-15）：`ocr-page-fill.json` 的 item 是按「洞」切出的
+     * **片段**（`raw` 才是 OCR 读到的完整行）——`text` 可能从行中某处起头却形似题号：
+     * 实测题册 p99 `1) $ 碰撞过程中损失`（raw `(i \leq n-1) $ …`）、
+     * p107 `1. $ \mathrm{EW} $ [河北20`（raw `11. $ \mathrm{EW} $ …`，`11.` 被截成 `1.`）、
+     * p148 `1) a 运动到最高点…`（raw `(1) a 运动到最高点…`，丢开括号）。
+     * 片段不是行首 ⇒ 不可能是题号行；有 `raw` 时要求 `text` 首行是 `raw` 的行首前缀。
+     * （OCR 读歪题号但完整从行首起的行不受影响，仍走下方同页同题干去重与同号判重。）
+     */
+    const rawLine = (it.raw ?? "").trim();
+    if (rawLine && !rawLine.startsWith(first)) continue;
     const m = matchFirstLine(first);
     if (m.kind !== "question_no") continue; // ① 只补题号行
     const num = m.captured;
+    // 同页同题干去重：OCR 误读题号（如把 #13 读成 #15）时，主体已在原生页文本里，禁止再补。
+    if (hasNativeStemDuplicate(page, first)) continue;
     // 同页同号即视为已存在。**不再用绝对 y 判重**：OCR 候选的 bbox 是生成时的坐标系
     // （常见 596×852.5），融合作品用 MinerU 坐标系（宽高都放大约 3 倍），绝对 y 差必然 >24
     // ⇒ 旧判据在融合页上失效，同一题会被补成两道（2026-10-28 电路 p1/p4 实测）。
@@ -1468,6 +1481,30 @@ export function injectOcrQuestionLines(doc: ParsedDocument, outDir: string): { i
 
 /** 归一化用于「OCR 行 ↔ 块」匹配：去空白/数学记号/标点，只留字面 */
 const normForMatch = (s: string) => s.replace(/[\s$\\{}_^，,。.、;；:：]/g, "");
+
+/**
+ * OCR 行/题干主体归一化（去题号与分值括注），用于「同页同题干」去重。
+ * 2026-12-15 用户核查 p130：整页 OCR 把原卷 #13 误读为 #15；若只比单个块，
+ * 题干跨多块时漏判，会注入一道假 #15。这里改为与**整页原生文本**拼接后比对。
+ */
+const stemOfOcrLine = (t: string) =>
+  normForMatch(t.replace(/^\d{1,3}\s*[.．、)）]\s*/, "").replace(/^（\d+分）/, "").replace(/^\(\d+分\)/, ""));
+
+/** 页内原生（非 OCR 注入）文本拼接，按块序；用于同页同题干去重 */
+const nativePageText = (page: ParsedDocument["pages"][number]): string =>
+  page.blocks
+    .filter((b): b is Extract<ParsedBlock, { text: string }> => (b.kind === "text" || b.kind === "table") && !b.fromOcr)
+    .map((b) => b.text)
+    .join("");
+
+/**
+ * OCR 行是否与页内某道原生题同题干（题号被误读也照样去重）。
+ * 判据：去题号/分值后的主体前 60 字能在整页原生文本里找到；长度门槛防短行误判。
+ */
+const hasNativeStemDuplicate = (page: ParsedDocument["pages"][number], line: string): boolean => {
+  const key = stemOfOcrLine(line).slice(0, 60);
+  return key.length >= 16 && normForMatch(nativePageText(page)).includes(key);
+};
 
 /** 在页内找「包含某 OCR 行开头」的**文本块**（用于给补入行定位） */
 function findBlockByLine(
@@ -1527,6 +1564,12 @@ export function injectOcrFullTextLines(doc: ParsedDocument, outDir: string): { i
        */
       const bareNumber = /^\d{1,2}\s*[.．、)）]\s*$/.test(line);
       if (!looksLikeAnswerEntry(line) && !bareNumber) continue;
+      // 同页同题干去重（2026-12-15 用户核查 p130 #15）：整页 OCR 把原卷 #13 误读为
+      // #15 时，题干主体跨多个原生块，单块比对会漏判；改为与整页原生文本拼接后比对。
+      if (hasNativeStemDuplicate(page, line)) {
+        skipped++;
+        continue;
+      }
       const num = m.captured;
       // 题号可能已被并进上一行/选项，或与年份粘连（`42024…`）：在**整块文本**里查行首题号，
       // 不只查 firstLine。否则同一题会被 OCR 全文再补一道（新书 p1/p4 实测）。

@@ -299,6 +299,44 @@ function isObjectEnumeration(marker: string, rest: string): boolean {
  */
 const ANSWER_ENTRY = /^([1-9]\d{0,2})\s*\.(?!\s*\d)\s*(\S.*)$|^([1-9]\d{0,2})\s*[．、)）]\s*(\S.*)$/;
 
+/**
+ * 「题号后紧跟数字答案」的歧义形态：`6.2 0.55` / `7.4 加强 向下` / `6. 600 K`。
+ * 2026-12-15 实测（合订本答案册）：上游把题号与以数字开头的答案之间的空格吞掉，
+ * `ARABIC_QUESTION` 的小数守卫 `(?!\s*\d)` 为防小数误判把它们全拒 ⇒ 6 条答案被并入上一题。
+ * 消歧只靠结构信号：题号恰好等于调用方传入的期望下一题（同节 prev+1）。
+ * 无上下文 / 期望不符 ⇒ 仍按小数拒，绝不因形状放行。
+ */
+const QUESTION_NUMBER_DIGIT = /^([1-9]\d{0,2})\s*\.\s*(\d.*)$/;
+
+/**
+ * **数字答案条目的「新组首题」识别**（2026-12-15 用户核查答案册 p175）：
+ * 答案行形如 `1. 0.43 0.32`（题号后空格 + 数字答案），被小数守卫拒掉后整题并入上一题。
+ * 消歧不用任何计数阈值（「满 9 题」是拟合，不可靠），只用块流结构信号，三条缺一不可：
+ *   ① 本行是「题号 + 分隔符 + 空格 + 数字」形（`DIGIT_RESTART_SHAPE`），且题号为 1
+ *      （新组必从 1 开始；非 1 的数字答案行走 QUESTION_NUMBER_DIGIT 的期望续接路径）；
+ *   ② 下一个文本块首行以 `【解析】` 开头（答案条目的解析紧随其后）；
+ *   ③ 后方第一个强信号题号恰为 2（本组序列起始 1→2 连续，排除小数续行把
+ *      「1.5 …」之类正文数字误认成新组）。
+ * 任一不满足返回 null，调用方退回原行为（并入当前题，不猜）。
+ */
+const DIGIT_RESTART_SHAPE = /^([1-9]\d{0,2})\s*[.．、]\s+\d/;
+
+export function matchDigitRestartQuestionNumber(
+  line: string,
+  nextLine: string | null | undefined,
+  followingStrongNumber: number | null | undefined,
+): string | null {
+  const s = line.trimStart();
+  const m = DIGIT_RESTART_SHAPE.exec(s);
+  if (!m) return null;
+  const num = Number(m[1]);
+  if (num !== 1) return null;
+  if (nextLine === null || nextLine === undefined) return null;
+  if (!/^\s*【解析】/.test(nextLine)) return null;
+  return followingStrongNumber === num + 1 ? (m[1] ?? null) : null;
+}
+
+
 function matchKind(ok: boolean, kind: TextMatch["kind"]): LineMatch {
   return ok ? ({ ok: true, kind, captured: "" } as TextMatch) : { ok: false, kind: "other" };
 }
@@ -334,6 +372,19 @@ export function isPageNoiseLine(text: string): boolean {
 }
 
 /**
+ * **广告申领编号行守卫**（2026-12-15 用户核查 p282）：封底广告页的奖金申领说明
+ * `1. 班主任的任教学校、班级、地址。` / `2. 你的姓名、联系电话…` 被当成题号 1/2 切题。
+ * 窄口径：仅匹配这两行确切形态（编号 + 申领字段词），与物理设问零交集，不动真题号。
+ */
+export function isPromotionClaimLine(line: string): boolean {
+  const s = line.trim();
+  return (
+    /^[1-9]\d{0,2}\s*[.．、]\s*班主任的任教学校/.test(s) ||
+    /^[1-9]\d{0,2}\s*[.．、]\s*你的姓名、联系电话/.test(s)
+  );
+}
+
+/**
  * 块首行 → 语言层标签。
  *
  * @param line 块首行
@@ -341,8 +392,16 @@ export function isPageNoiseLine(text: string): boolean {
  *   序号佐证**（`DECISIONS §97`）。未知（首题 / 刚过节标题）时传 `null` 或省略，
  *   此时不施加该守卫，行为与加守卫前一致。
  */
-export function matchFirstLine(line: string, expectedNext: number | null = null): LineMatch {
+/**
+ * @param {string} line
+ * @param {number|null} expectedNext
+ * @param {{ nextLine?: string | null; followingStrongNumber?: number | null }} [ctx]
+ * @returns {LineMatch}
+ */
+export function matchFirstLine(line: string, expectedNext: number | null = null, ctx?: { nextLine?: string | null; followingStrongNumber?: number | null }): LineMatch {
   const s = line.trimStart();
+
+  if (isPromotionClaimLine(s)) return { ok: false, kind: "other" };
 
   if (ANSWER_ZONE_GUARD(s)) {
     return matchKind(true, "answer_zone");
@@ -417,7 +476,66 @@ export function matchFirstLine(line: string, expectedNext: number | null = null)
     const tail =
       /^[1-9]\d{0,2}\s*[．、)）]([题个种条根块只张段次名位台辆本页章节道项分度所示米秒])/.exec(s);
     if (tail) return { ok: false, kind: "other" };
+    /**
+     * **裸题号（独占一行 `N.` / `N．` / `N、`）序号守卫**（2026-12-15，与 profile 同口径）：
+     * 答案册 p75 答案 #16 末尾「$m_A/m_B=2$ 或 5.」的「5.」被 `(?!\d)` 命中切出假 #5。
+     * 光学卷「题号独占一行」的版面仍需保留：只在序号衔接（=上一题+1）或节首（expectedNext=null）时放行。
+     */
+    if (/^[1-9]\d{0,2}\s*[.．、]$/.test(s)) {
+      const num = Number(arabic[1] ?? arabic[2] ?? "");
+      if (expectedNext !== null && num !== expectedNext) return { ok: false, kind: "other" };
+    }
+    /**
+     * **N) 后接汉字残行守卫**（2026-12-15 用户核查 p256，与 profile 版同口径）：块
+     * `3)为了得到平抛物体的运动轨迹…` 是上一题第（3）小问题干续行（括号被上游读丢）。
+     * `N)` 后直接跟汉字且题号不等于 expectedNext（或无上下文）⇒ 按残行拒；正好续接才放行。
+     */
+    if (/^[1-9]\d{0,2}\s*\)\s*[\u4e00-\u9fff]/.test(s)) {
+      const num = Number(arabic[1] ?? arabic[2] ?? "");
+      if (expectedNext === null || num !== expectedNext) {
+        return { ok: false, kind: "other" };
+      }
+    }
+    /**
+     * **顿号后接数字续行守卫**（2026-12-15 用户核查 p244，与 profile 版同口径）：残行
+     * `2、1.40.保持光的入射方向…` 是 #4 题干中段碎读，却经顿号分支被认成题号 2 切出假题。
+     * 分隔符后紧跟数字且题号不续接 expectedNext，或无上下文 ⇒ 按续行拒；正好续上才放行。
+     */
+    if (/^[1-9]\d{0,2}\s*[、.．)）]\s*\d/.test(s)) {
+      const num = Number(arabic[1] ?? arabic[2] ?? "");
+      if (expectedNext === null || num !== expectedNext) {
+        return { ok: false, kind: "other" };
+      }
+    }
+    /**
+     * **纯公式行守卫**（B-61，2026-11-22；与 profile 版同口径）：编号推导方程行
+     * `1. $mgh+W=\frac{1}{2}…$`（带 `=` 的方程）被切成假题。2026-12-15 收窄：
+     * 不带等号的物理量式（`4. $p_{0}V$ 28` 的答案）不再连坐——题号续得上才放行。
+     */
+    const after = s.replace(/^[1-9]\d{0,2}\s*[.．、)）]\s*/, "");
+    if (/^\$/.test(after) && !/[\u4e00-\u9fff]/.test(after)) {
+      const num = Number(arabic[1] ?? arabic[2] ?? "");
+      const sequential = expectedNext !== null && num === expectedNext;
+      if (after.includes("=") || !sequential) {
+        return { ok: false, kind: "other" };
+      }
+    }
     return { ok: true, kind: "question_no", captured: arabic[1] ?? arabic[2] ?? "" };
+  }
+
+  // 小数守卫拒掉的形态：题号恰好续上期望题号才放行（见 QUESTION_NUMBER_DIGIT 注释）。
+  if (expectedNext !== null) {
+    const d = QUESTION_NUMBER_DIGIT.exec(s);
+    if (d && Number(d[1]) === expectedNext) {
+      return { ok: true, kind: "question_no", captured: d[1]! };
+    }
+  }
+
+  // 数字答案的新组首题（见 matchDigitRestartQuestionNumber）：结构信号三条 AND，
+  // 不满足不认——小数续行（`1.5 s内…`）没有「次行【解析】+ 后方强题号 2」的组合。
+  const restarted = matchDigitRestartQuestionNumber(s, ctx?.nextLine ?? null, ctx?.followingStrongNumber ?? null);
+  if (restarted !== null) {
+    return { ok: true, kind: "question_no", captured: restarted };
   }
 
   const badge = BARE_BADGE_QUESTION.exec(s);
@@ -443,7 +561,9 @@ export function matchFirstLine(line: string, expectedNext: number | null = null)
     const weak = badge[1] === undefined;
     if (weak && expectedNext !== null) {
       const num = Number(badge[2]);
-      if (num !== expectedNext && num !== 1) return { ok: false, kind: "other" };
+      // 2026-12-15：原先 `|| num === 1` 无条件放行，导致答案册续行 `1 所示…` / `1 滴油酸…`
+      // 在 #7→#8、#4→#5 中间被切成假的第 1 题。真正的节重启时调用方传 null，不需要这个例外。
+      if (num !== expectedNext) return { ok: false, kind: "other" };
     }
     return { ok: true, kind: "question_no", captured: badge[1] ?? badge[2] ?? "" };
   }
@@ -517,10 +637,53 @@ export function matchGluedQuestionNumber(line: string, expectedNext: number | nu
   return m[1] ?? null;
 }
 
+/**
+ * **强信号题号**（B-56 反推用）：`N.` / `N．、)）` / `N[` / `N【` / `N「` / `N`+四位年份。
+ *
+ * 为什么不能直接用 `matchFirstLine`：它的弱信号分支（`N 空格 汉字`，如 `1 被踢出后…`、
+ * `32 第 15 题条件变式]…`）需要 `expectedNext` 佐证，而「向后反推」时没有该上下文 ⇒
+ * 会把正文行误当题号（实测《机械能守恒》p4 的 `1 被踢出后…`、《运动和力》p8 的 `32 第 15 题…`）。
+ * 强信号不依赖上下文，可安全用于反推。
+ */
+const STRONG_QUESTION_NO =
+  /^(?:([1-9]\d{0,2})\s*\.(?!\s*\d)|([1-9]\d{0,2})[．、)）]|([1-9]\d{0,2})\s*(?=[\[【「]|\d{4}(?!\d)))/;
+
+/** 折行残片守卫（与 {@link matchFirstLine} 的 `ARABIC_QUESTION` 分支同款）：`1)条刻线…` 不是题号。 */
+const STRONG_TAIL_GUARD = /^[1-9]\d{0,2}\s*[．、)）][题个种条根块只张段次名位台辆本页章节道项分度所示米秒]/;
+
+export function matchStrongQuestionNumber(line: string): number | null {
+  const s = line.trimStart();
+  const m = STRONG_QUESTION_NO.exec(s);
+  if (!m || STRONG_TAIL_GUARD.test(s)) return null;
+  const n = Number(m[1] ?? m[2] ?? m[3]);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/**
+ * **题号重启头**（B-56 反推用）：跨过它题号会重启，「下一题号 − 1」不再成立 ⇒ 反推必须停。
+ * 只含**重启编号**的头：章 / 第N节 / 专题·全章综合测试·真题自测 / 汉字序号 / 栏目标题
+ * （`教材素材变式`、`教材知识萃取`、`教材实验 N`…）。
+ * `变式 N`（VARIANT_HEAD）**不算**：实测《机械能守恒》p0 / 《万有引力》p3 / 《运动和力》p3，
+ * 变式头两侧的题号是连续的（变式 1→#1、变式 2→#2…），跨它反推才正确。
+ */
+export function isNumberingRestartHeader(line: string): boolean {
+  const s = line.trimStart();
+  if (s.length > 40) return false;
+  return Boolean(
+    CHAPTER_HEAD.exec(s) ||
+      SECTION_HEAD.exec(s) ||
+      SECTION_HEAD_ALT.exec(s) ||
+      CHINESE_SECTION.exec(s) ||
+      BAND_HEAD.exec(s),
+  );
+}
+
 export function stripQuestionPrefix(line: string): string {
   return line
     .trimStart()
     .replace(/^[1-9]\d{0,2}\s*\.(?!\s*\d)|^[1-9]\d{0,2}\s*[．、)）]/, "")
+    // QUESTION_NUMBER_DIGIT 形态刻意不剥：`7.4 加强` 里的 `4` 本身就是答案内容，
+    // 再走下面的徽标题号剥离会把 `4 ` 当题号丢掉（内容守恒优先于外观整洁）。
     .replace(/^[1-9]\d{0,2}\s*(?=[\[【「]|\d{4}(?!\d))|^[1-9]\d{0,2}\s+(?=(?!个|种|条|根|块|只|次|段|米|秒|名|位|张|台|辆|本|页|道|项)[\u4e00-\u9fa5])/, "")
     .replace(/^[（(]\s*\d{1,2}\s*[)）]/, "")
     .trimStart();

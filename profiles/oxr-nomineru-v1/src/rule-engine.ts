@@ -210,6 +210,29 @@ class Ctx {
     this.entries.set(index, entry);
   }
 
+  /** 当前块之后第一个文本块的首行（供数字答案新组首题的「次行【解析】」结构信号看） */
+  private nextTextFirstLine(fromIndex: number): string | null {
+    for (let i = fromIndex + 1; i < this.entries.size; i++) {
+      const e = this.entries.get(i);
+      if (!e || e.block.kind !== "text") continue;
+      return e.block.firstLine ?? "";
+    }
+    return null;
+  }
+
+  /** 当前块之后第一个强信号题号（供新组首题的「后方紧跟 2」结构信号看）；遇重启头即停（判据见 inferQuestionNumber） */
+  private followingStrongQuestionNumber(fromIndex: number): number | null {
+    for (let i = fromIndex + 1; i < this.entries.size; i++) {
+      const e = this.entries.get(i);
+      if (!e || e.block.kind !== "text") continue;
+      const fl = (e.block.firstLine ?? "").trimStart();
+      if (isNumberingRestartHeader(fl)) return null;
+      const strong = matchStrongQuestionNumber(fl);
+      if (strong !== null) return strong;
+    }
+    return null;
+  }
+
   private mode: "questions" | "answers" = "questions";
   private current: Draft | null = null;
   private pendingOptions: Option[] = [];
@@ -496,7 +519,10 @@ class Ctx {
       this.current && /^\d{1,2}$/.test(this.current.number)
         ? Number(this.current.number) + 1
         : null;
-    const m = matchFirstLine(block.firstLine, expectedNext);
+    const m = matchFirstLine(block.firstLine, expectedNext, {
+      nextLine: this.nextTextFirstLine(blockIndex),
+      followingStrongNumber: this.followingStrongQuestionNumber(blockIndex),
+    });
 
     /**
      * **题号黏正文**（`DECISIONS §77`）：`2为了减少阻力…` —— 数字紧跟汉字，无分隔符。

@@ -242,10 +242,11 @@ interface UnmatchedQuiz {
   sectionSeq: number;
   /** 题干摘录：人工核查面板不额外 fetch 2MB questions.json */
   stem: string;
-  /** 跨书籍跳转：答案册 docId + 目标页（1-based）+ 同题号候选条目 id；无候选为 null */
+  /** 跨书籍跳转：答案册 docId + 目标页（1-based）+ 同题号候选条目 id+题号；无候选为 null */
   answerDoc: string;
   answerPage: number | null;
   answerId: string | null;
+  answerNumber: string | null;
 }
 const unmatchedQuiz: UnmatchedQuiz[] = [];
 const unmatchedAns: { at: string; reason: string }[] = [];
@@ -255,7 +256,7 @@ const unmatchedAns: { at: string; reason: string }[] = [];
  * 找不到同节同题号时，落到**同节上一题**的答案页（人工翻页一页即可对照）；
  * 节内没有上一题（首题）或同节根本没有答案条目时才给 null，UI 显示「没有对应条目」。
  */
-function crossBookCandidate(q: Q): { page: number | null; id: string | null } {
+function crossBookCandidate(q: Q): { page: number | null; id: string | null; number: string | null } {
   const norm = (s?: string) =>
     String(s ?? "")
       .replace(/\s+/g, "") // 题册写「第 3 节」，答案册写「第3节」——先去空格再去前缀
@@ -269,19 +270,19 @@ function crossBookCandidate(q: Q): { page: number | null; id: string | null } {
   };
   const exact = ans.find((x) => sameSec(x) && x.number === q.number);
   const page = piOf(exact);
-  if (page !== null) return { page, id: exact!.id };
+  if (page !== null) return { page, id: exact!.id, number: String(exact!.number) };
   const n = Number.parseInt(String(q.number), 10);
   if (Number.isInteger(n)) {
     for (let k = n - 1; k >= 1; k--) {
       const prev = ans.find((x) => sameSec(x) && x.number === String(k));
       const pp = piOf(prev);
-      if (pp !== null) return { page: pp, id: prev!.id };
+      if (pp !== null) return { page: pp, id: prev!.id, number: String(prev!.number) };
     }
   }
   // 节标题缺失（如题册碎片落在无小节头的残块里）时，退到「同章 + 同题号」；
   // 只作人工翻页的候选落点，不冒充配对（同题号可能已被相邻题用掉）。
   const sameChapter = ans.find((x) => x.chapter === q.chapter && x.number === q.number);
-  return { page: piOf(sameChapter), id: sameChapter?.id ?? null };
+  return { page: piOf(sameChapter), id: sameChapter?.id ?? null, number: sameChapter ? String(sameChapter.number) : null };
 }
 const alignmentRows: string[] = [];
 const orderViolations: string[] = [];
@@ -323,6 +324,7 @@ const pushUnmatchedQuiz = (q: Q, reason: string): void => {
     answerDoc: ANSWER_DOC,
     answerPage: cand.page,
     answerId: cand.id,
+    answerNumber: cand.number,
   });
 };
 
@@ -566,6 +568,7 @@ writeFileSync(
         answerDoc: x.answerDoc,
         answerPage: x.answerPage,
         answerId: x.answerId,
+        answerNumber: x.answerNumber,
       })),
     },
     null,

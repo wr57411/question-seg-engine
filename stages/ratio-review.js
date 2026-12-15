@@ -17,12 +17,56 @@
 import { applyResize, clampPanelRect, parsePanelRect, passedSlop, serializePanelRect } from "./floating-panel.js";
 
 const REVIEW_API = "/api/ratio-review";
+const COMMENTS_API = "/api/unpaired-comments";
 const TYPES_KEY = "qseg.review.wrongTypes";
 const DEFAULT_TYPES = ["列数判断错", "选项叠字/重叠", "公式/Latex 错", "漏读/多读"];
 
-/** @typedef {{ page:number, qnums:string[], items:Array<{blockIdx:number,ratio:number,w_pt:number,h_pt:number,preview:string,qid:string|null,qnum:string|null}> }} ReviewPage */
-/** @type {{ doc:string, pages:ReviewPage[], store:any, idx:number, types:string[] }} */
-const state = { doc: "", kind: "ratio", pages: [], store: {}, idx: 0, types: [] };
+/**
+ * @typedef {{ page:number, qnums:string[], items:Array<{blockIdx:number,ratio:number,w_pt:number,h_pt:number,preview:string,qid:string|null,qnum:string|null,reason?:string,stem?:string,answerDoc?:string,answerPage?:number|null,answerId?:string|null,answerNumber?:string|null}> }} ReviewPage
+ */
+/** @type {{ doc:string, kind:"ratio"|"table"|"unpaired", pages:ReviewPage[], store:any, comments:any, idx:number, types:string[], unpairedFileOk?:boolean }} */
+const state = { doc: "", kind: "ratio", pages: [], store: {}, comments: {}, idx: 0, types: [], unpairedFileOk: false };
+
+/**
+ * 人工核查评论的稳定键：`题册|p<页>|#<题号>|<指纹>`。
+ * 不用会变的 q 编号（每次重导出都会重排，键一变评论就“丢”）；
+ * 页+题号防串位，指纹防同页同题号两道题（真/假）撞键。指纹 = 归一化题干前 80 字的小哈希。
+ * 读取时新键优先、老键（`题册|<quizId>`）兜底，保证历史评论不丢；保存写新键。
+ */
+function stableCommentKey(/** @type {string} */ doc, /** @type {ReviewPage} */ pg, /** @type {any} */ it) {
+  const stem = String(it?.stem ?? "")
+    .replace(/\s+/g, "")
+    .slice(0, 80);
+  let fp = 0;
+  for (let i = 0; i < stem.length; i++) fp = (fp * 31 + stem.charCodeAt(i)) >>> 0;
+  return `${doc}|p${pg.page - 1}|#${it?.qnum ?? ""}|${fp.toString(36)}`;
+}
+function legacyCommentKey(/** @type {string} */ doc, /** @type {string} */ qid) {
+  return `${doc}|${qid || ""}`;
+}
+/**
+ * 读评论：精确新键 → 精确老键 → 同页老键兜底（重导出只变 q 号，页/题号/题干不变）。
+ * 同页同题号至多一条历史评论时直接用；多条时不猜，返回空，由用户重写。
+ */
+function readComment(
+  /** @type {any} */ comments,
+  /** @type {string} */ doc,
+  /** @type {ReviewPage} */ pg,
+  /** @type {any} */ it,
+) {
+  const stable = stableCommentKey(doc, pg, it);
+  if (comments?.[stable]) return { entry: comments[stable], key: stable, fromLegacy: false };
+  const legacy = legacyCommentKey(doc, String(it?.qid ?? ""));
+  if (comments?.[legacy]) return { entry: comments[legacy], key: legacy, fromLegacy: true };
+  const pageTag = `:p${pg.page - 1}:`;
+  const fallbackKeys = Object.keys(comments ?? {}).filter(
+    (k) => k.startsWith(`${doc}|`) && k.includes(pageTag),
+  );
+  if (fallbackKeys.length === 1) {
+    return { entry: comments[fallbackKeys[0]], key: fallbackKeys[0], fromLegacy: true };
+  }
+  return { entry: null, key: stable, fromLegacy: false };
+}
 
 const h = (/** @type {string} */ tag, /** @type {string} */ cls, /** @type {string} */ text) => {
   const n = document.createElement(tag);
@@ -69,6 +113,9 @@ const STYLE = `
  background:var(--paper);color:var(--ink);font-family:var(--sans);font-size:13px}
 .rv-done{font-size:12px;color:var(--azurite);margin-top:6px}
 .rv-msg{font-size:12px;color:var(--cinnabar);margin-left:8px}
+.rv-cross .rv-info{margin-top:0;font-size:12px}
+.rv-comment{flex:1 1 100%;min-height:56px;padding:6px 8px;border:1px solid var(--line);border-radius:3px;
+ background:var(--paper);color:var(--ink);font-family:var(--sans);font-size:13px;resize:vertical}
 .rv-warn{padding:12px;font-size:13px;color:var(--ink-soft)}
 /* 拖动/缩放（2026-12-10）：标题行与浮标是把手；缩放命中条为 body 级固定定位层（不进面板滚动区） */
 .rv-fab{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
@@ -104,9 +151,47 @@ function currentDoc() {
 }
 
 async function loadList(/** @type {string} */ doc, /** @type {string} */ kind) {
+  // 「无答案」清单来自 bank 产物（与配对报告同源），转成核查面板通用的 pages 形状。
+  // 每条目一页：切换即逐题走；跨书籍跳转字段原样保留在 item 上。
+  if (kind === "unpaired") {
+    const j = await fetch(`/data/out/bank/${enc(doc)}.unpaired.json`).then((r) => (r.ok ? r.json() : null));
+    state.unpairedFileOk = j !== null;
+    const rows = Array.isArray(j?.unmatched) ? j.unmatched : [];
+    return {
+      pages: rows.map((u) => ({
+        page: Number(u.page) + 1,
+        qnums: [String(u.number ?? "")],
+        items: [
+          {
+            blockIdx: Number(u.sectionSeq ?? 0),
+            ratio: 0,
+            w_pt: 0,
+            h_pt: 0,
+            preview: String(u.reason ?? ""),
+            qid: String(u.quizId ?? ""),
+            qnum: String(u.number ?? ""),
+            reason: String(u.reason ?? ""),
+            stem: String(u.stem ?? ""),
+            answerDoc: String(u.answerDoc ?? ""),
+            answerPage: typeof u.answerPage === "number" ? u.answerPage : null,
+            answerId: u.answerId ? String(u.answerId) : null,
+            answerNumber: u.answerNumber != null && u.answerNumber !== "" ? String(u.answerNumber) : null,
+          },
+        ],
+      })),
+    };
+  }
   const file = kind === "table" ? "table-review.json" : "ratio-review.json";
   const j = await fetch(`/data/out/${enc(doc)}/${file}`).then((r) => (r.ok ? r.json() : null));
   return j ?? { pages: [] };
+}
+async function loadComments() {
+  try {
+    const j = await fetch(COMMENTS_API).then((r) => (r.ok ? r.json() : null));
+    state.comments = j?.ok && j.store?.comments ? j.store.comments : {};
+  } catch {
+    state.comments = {};
+  }
 }
 async function loadStore() {
   const j = await fetch(REVIEW_API).then((r) => (r.ok ? r.json() : { ok: false }));
@@ -160,6 +245,77 @@ function alignToCurrentPage() {
   return pending >= 0 ? pending : 0;
 }
 
+/** 「无答案」专用详情：原因 + 题干 + 跨书籍跳转 + 评论（评论只写 feedback 文件） */
+function renderUnpairedDetails(/** @type {ReviewPage} */ pg) {
+  const it = pg.items[0];
+  if (!it) return;
+  // 2026-12-15 用户要求：每条必须一眼看到**页码 + 题号**（稳定键/内部 id 不替代题面定位）。
+  const loc = h("div", "rv-info");
+  loc.append(h("b", "", `第 ${pg.page} 页 · 题 ${pg.qnums.join("、") || it.qnum || "?"}`));
+  panel.append(loc);
+  const why = h("div", "rv-info");
+  why.append(h("b", "", "问题："), document.createTextNode(it.reason || "—"));
+  panel.append(why);
+  if (it.stem) {
+    const stem = h("div", "rv-info");
+    stem.append(h("b", "", "题干："), document.createTextNode(it.stem.slice(0, 220)));
+    panel.append(stem);
+  }
+  const cross = h("div", "rv-row");
+  if (it.answerDoc && it.answerPage) {
+    const go = btn("rv-cross", `去答案册 第 ${it.answerPage} 页 →`);
+    go.addEventListener("click", () => {
+      // 直达答案册的「对比」阶段（stages 阶段索引 6），不是默认的原卷阶段
+      const url = `/stages/?doc=${enc(it.answerDoc || "")}&stage=6&page=${Number(it.answerPage) - 1}`;
+      window.open(url, "_blank", "noopener");
+    });
+    cross.append(go);
+    const candLoc = it.answerNumber ? `第 ${it.answerNumber} 题` : "题号未知";
+    cross.append(h("span", "rv-info", it.answerId ? `对照候选：答案册第 ${it.answerPage} 页 · ${candLoc}` : `答案册候选页：第 ${it.answerPage} 页`));
+  } else {
+    cross.append(h("span", "rv-info", "答案册无对应条目（源文档缺答案），只能对原卷页图核查。"));
+  }
+  panel.append(cross);
+
+  const key = stableCommentKey(state.doc, pg, it);
+  const oldKey = legacyCommentKey(state.doc, String(it.qid ?? ""));
+  const read = readComment(state.comments, state.doc, pg, it);
+  const box = h("div", "rv-row");
+  const ta = document.createElement("textarea");
+  ta.className = "rv-comment";
+  ta.rows = 2;
+  ta.placeholder = "写下你的核查意见（自动保存在本地 feedback）";
+  ta.value = String(read.entry?.comment ?? "");
+  const status = h("span", "rv-msg", "");
+  const save = btn("rv-save", "保存评论");
+  save.addEventListener("click", async () => {
+    try {
+      const r = await fetch(COMMENTS_API, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key, comment: ta.value }),
+      });
+      const j = await r.json();
+      status.textContent = j?.ok ? "已保存" : `保存失败：${j?.error || "未知"}`;
+      if (j?.ok) {
+        if (ta.value) {
+          state.comments[key] = { comment: ta.value, at: new Date().toISOString() };
+          delete state.comments[oldKey]; // 同题历史键：读到兜底后保存为稳定键，清掉副本避免分叉
+          if (read.fromLegacy && read.key !== oldKey) delete state.comments[read.key];
+        } else {
+          delete state.comments[key];
+          delete state.comments[oldKey];
+          if (read.fromLegacy && read.key !== oldKey) delete state.comments[read.key];
+        }
+      }
+    } catch (e) {
+      status.textContent = `保存失败：${String(e).slice(0, 80)}`;
+    }
+  });
+  box.append(ta, save, status);
+  panel.append(box);
+}
+
 function render() {
   /** @type {HTMLElement | null} */
   let msgEl = null;
@@ -171,9 +327,12 @@ function render() {
   opt.value = "ratio"; opt.textContent = "宽高比";
   const optT = document.createElement("option");
   optT.value = "table"; optT.textContent = "表格";
-  sel.append(opt, optT); sel.value = state.kind;
+  const optU = document.createElement("option");
+  optU.value = "unpaired"; optU.textContent = "无答案";
+  sel.append(opt, optT, optU); sel.value = state.kind;
   sel.addEventListener("change", async () => {
-    state.kind = sel.value === "table" ? "table" : "ratio";
+    state.kind = sel.value === "table" || sel.value === "unpaired" ? sel.value : "ratio";
+    if (state.kind === "unpaired") await loadComments();
     try {
       const list = await loadList(state.doc, state.kind);
       state.pages = Array.isArray(list.pages) ? list.pages : [];
@@ -190,22 +349,34 @@ function render() {
   panel.append(head);
 
   if (!state.pages.length) {
-    panel.append(h("div", "rv-warn", state.kind === "table" ? `当前卷《${state.doc}》没有表格核查清单（需先生成 table-review.json）。` : `当前卷《${state.doc}》没有宽高比核查清单（需先生成 ratio-review.json）。`));
+    const emptyMsg =
+      state.kind === "unpaired"
+        ? state.unpairedFileOk
+          ? `当前卷《${state.doc}》没有未配对题目（配对清单 0 条）。`
+          : `当前卷《${state.doc}》没有无答案清单（需先跑 bank:all）。`
+        : state.kind === "table"
+          ? `当前卷《${state.doc}》没有表格核查清单（需先生成 table-review.json）。`
+          : `当前卷《${state.doc}》没有宽高比核查清单（需先生成 ratio-review.json）。`;
+    panel.append(h("div", "rv-warn", emptyMsg));
     syncPanelChrome();
     return;
   }
   const pg = cur();
 
-  // 命中信息
-  const info = h("div", "rv-info");
-  info.append(h("b", "", `第 ${pg.page} 页 · 题 ${pg.qnums.join("、") || "?"}`));
-  panel.append(info);
-  for (const it of pg.items) {
-    const line = h("div", "rv-info");
-    if (state.kind === "table") line.append(document.createTextNode(`块#${it.blockIdx} · `));
-    else line.append(h("span", "ratio", String(it.ratio)), document.createTextNode(` · 块#${it.blockIdx} · `));
-    line.append(document.createTextNode((it.preview || "").split("\n").join(" ｜ ").slice(0, 120)));
-    panel.append(line);
+  if (state.kind === "unpaired") {
+    renderUnpairedDetails(pg);
+  } else {
+    // 命中信息
+    const info = h("div", "rv-info");
+    info.append(h("b", "", `第 ${pg.page} 页 · 题 ${pg.qnums.join("、") || "?"}`));
+    panel.append(info);
+    for (const it of pg.items) {
+      const line = h("div", "rv-info");
+      if (state.kind === "table") line.append(document.createTextNode(`块#${it.blockIdx} · `));
+      else line.append(h("span", "ratio", String(it.ratio)), document.createTextNode(` · 块#${it.blockIdx} · `));
+      line.append(document.createTextNode((it.preview || "").split("\n").join(" ｜ ").slice(0, 120)));
+      panel.append(line);
+    }
   }
 
   // 导航：上一待核 / 下一待核（顺带把对比页跳到该页）

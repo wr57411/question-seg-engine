@@ -32,7 +32,8 @@ test("真题号形态不受影响", () => {
   assert.equal(matchFirstLine("1．设集合 A = {x}，则…").kind, "question_no");
   assert.equal(matchFirstLine("1. 设集合 A = {x}，则…").kind, "question_no");
   assert.equal(matchFirstLine("2.已知函数 f(x) = 2x - 4，则…").kind, "question_no");
-  assert.equal(matchFirstLine("3) 求 a、b 的值").kind, "question_no");
+  // N) 后接汉字：题号续接 expectedNext 才认（2026-12-15 残行守卫后，无上下文不再认）
+  assert.equal(matchFirstLine("3) 求 a、b 的值", 3).kind, "question_no");
   // 2026-10-12：括号小问改为 sub_question（并入当前题，不新开题）
   assert.equal(matchFirstLine("（2）求 f(x) 的最大值").kind, "sub_question");
 });
@@ -64,6 +65,29 @@ test("matchAnswerEntry：答案条目「1．B」正常解析，0.x 行守卫生�
   assert.equal(matchAnswerEntry("0 . 5,不"), null, "「0 . 5」空格后仍接数字 → 仍应拒");
   assert.deepEqual(matchAnswerEntry("1 . B"), { number: "1", text: "B" }, "与判定层一致的「1 . B」应可解析");
 });
+
+test("matchFirstLine：答案行题号后紧跟数字，仅「题号＝期望下一题」放行（2026-12-15 合订本答案册）", () => {
+  // 上游把答案题号与数字答案之间的空格吞掉（`6.2 0.55` / `7.4 加强 向下` / `6. 600 K`），
+  // 小数守卫 `(?!\s*\d)` 把它们全拒 ⇒ 6 条答案被并入上一题，题册侧显示「无答案」。
+  const cases: [string, number][] = [
+    ["6.2 0.55", 6],
+    ["7.4 加强 向下", 7],
+    ["10.4 0.5 向下运动", 10],
+    ["5. 1.1 $\\times10^{5}$ 1:10", 5],
+    ["6. 600 K", 6],
+    ["8. 1.5", 8],
+  ];
+  for (const [line, num] of cases) {
+    assert.equal(matchFirstLine(line).kind, "other", `无上下文必须拒（防小数）：${line}`);
+    assert.equal(matchFirstLine(line, num - 1).kind, "other", `期望不符必须拒：${line}`);
+    const m = matchFirstLine(line, num);
+    assert.equal(m.kind, "question_no", `期望相符才认：${line}`);
+    assert.equal(m.captured, String(num));
+    // 刻意不剥前缀：紧跟题号的数字是答案内容（`7.4 加强` 的 `4`），剥离会丢内容。
+    assert.ok(stripQuestionPrefix(line).length > 0);
+  }
+  assert.equal(matchFirstLine("0.5,不能放行", 1).kind, "other", "0.x 任何情况下都不是题号");
+});
 test("徽标题号：数字后接 [ / 【 / 四位年份 才判题号（2026-10-28《教材基础练 磁场》）", () => {
   for (const line of [
     "1 2024年1月浙江卷 [鲁科版选修二P8第3题设问变式]磁电式电表",
@@ -92,4 +116,101 @@ test("教材栏目标题：教材知识萃取/教材素材变式/变式N 不是�
   for (const line of ["教材知识萃取 回归教材，萃精华", "教材知识萃取回归教材，萃精华", "教材素材变式 多维变式，夯基础", "教材素材变式多维变式，夯基础", "教材知识 55 电路中的能量转化", "教材模型3 等时圆模型", "教材模型攻略 剖析模型，通思路", "变式1 磁现象和磁场", "变式3 电路的串、并联", "☑ 变式 3 转动关联模型"]) {
     assert.equal(matchFirstLine(line).kind, "section", `「${line}」应为栏目标题`);
   }
+});
+
+test("徽标题号弱信号：题号 1 只在节重启时放行（2026-12-15 合订本答案册 p114/p153）", () => {
+  // 这两行是解析正文的续行，开头的「1」是图号/数量，不是题号。
+  // 旧守卫无条件放行 num===1 ⇒ 在 #7→#8、#4→#5 之间切出假的第 1 题。
+  for (const line of [
+    "1 所示，粒子运动时间最长时轨迹如图乙中的优弧 2 所示。由几何关系知",
+    "1 滴油酸酒精溶液含油酸体积为 $V=\\frac{0.5\\times10^{-6}}{1000\\times91}\\ \\text{m}^{3}$",
+  ]) {
+    assert.notEqual(matchFirstLine(line, 8).kind, "question_no", `期望 #8 时不得认作题号：${line.slice(0, 20)}`);
+    assert.notEqual(matchFirstLine(line, 5).kind, "question_no", `期望 #5 时不得认作题号：${line.slice(0, 20)}`);
+    assert.equal(matchFirstLine(line, null).kind, "question_no", "真节重启（无上文）仍按原行为放行");
+  }
+});
+
+test("纯公式行守卫：不带等号的物理量式答案不再被拒（2026-12-15 用户核查 p157 #4）", () => {
+  // 答案册第 4 题：`4. $p_{0}V$ 28` —— 题号后紧跟公式、整行无汉字，被 B-61 拒掉并入第 3 题。
+  // 推导方程 `1. $mgh+W=\frac{1}{2}…$` 必有等号；物理量式无等号。窄化后者不拦。
+  const m = matchFirstLine("4. $p_{0}V$ 28", 4);
+  assert.equal(m.kind, "question_no");
+  assert.equal(m.ok && m.captured, "4");
+  assert.equal(matchFirstLine("4. $p_{0}V$ 28").kind, "other", "无上下文仍按守卫拒（防方程步假题）");
+  assert.equal(matchFirstLine("1. $mgh+W=\\frac{1}{2}mv_{0}^{2}$", 1).kind, "other", "带等号的推导方程仍拒");
+  assert.equal(matchFirstLine("4. $p_{0}V=\\frac{1}{2}mv^{2}$", 4).kind, "other", "带等号的式子仍拒");
+});
+
+test("顿号后接数字且题号不连续 ⇒ 续行残片，不得切题（2026-12-15 线索：2、1.40.）", () => {
+  const line = "2、1.40.保持光的入射方向不变,入射点从A向";
+  // 期望是 5 时读出的「2」不是下一题；无上下文时引擎也不应据此开题（家具/残行守卫兜底）
+  assert.equal(matchFirstLine(line, 5).kind, "other");
+  assert.equal(matchFirstLine(line, null).kind, "other");
+  // 序号正好续上仍应认（真题号紧跟数字答案的既有行为不能被堵死）
+  assert.equal(matchFirstLine(line, 2).kind, "question_no");
+  // 对照组：正常「题号+顿号+中文」不受影响
+  assert.equal(matchFirstLine("2、如图", 2).kind, "question_no");
+});
+
+test("N) 后紧跟汉字且题号非 expectedNext ⇒ 小问残行，不切题（2026-12-15 p256 3)为了得到…）", () => {
+  const line = "3)为了得到平抛物体的运动轨迹，同学们 还提出了以下三种方案";
+  assert.equal(matchFirstLine(line, 6).kind, "other");
+  assert.equal(matchFirstLine(line, null).kind, "other");
+  assert.equal(matchFirstLine(line, 3).kind, "question_no", "题号正好续接时放行（真变式体不受影响）");
+});
+
+test("广告申领编号行不得切题（2026-12-15 p282 广告页）", () => {
+  assert.equal(matchFirstLine("1. 班主任的任教学校、班级、地址。", 1).kind, "other");
+  assert.equal(matchFirstLine("2. 你的姓名、联系电话、学校、地址、联系电话", 2).kind, "other");
+  assert.equal(matchFirstLine("1. 班主任的任教学校、班级、地址。", null).kind, "other");
+  // 真题不受影响：带物理量/设问的编号行照常认
+  assert.equal(matchFirstLine("1. 质量为m的物块从斜面滑下", 1).kind, "question_no");
+  assert.equal(matchFirstLine("2. 已知函数 f(x)=2x-4，则…", 2).kind, "question_no");
+});
+
+test("结构信号：数字答案新组首题认作 #1，计数不参与（2026-12-15 答案册 176 页铜块题）", () => {
+  const line = "1. 0.43 0.32";
+  const m = matchFirstLine(line, 10, { nextLine: "【解析】本题考查计算动摩擦因数的实验.", followingStrongNumber: 2 });
+  assert.equal(m.kind, "question_no");
+  assert.equal(m.ok && (m as any).captured, "1");
+  // 无结构信号（只有形状）仍按小数拒，不冒认
+  assert.equal(matchFirstLine(line, 10).kind, "other");
+  // 无当前题（节首）+ 结构信号齐全 ⇒ 认（expectedNext=null 不豁免结构信号，反而是新组的正规位置）
+  assert.equal(matchFirstLine(line, null, { nextLine: "【解析】x", followingStrongNumber: 2 }).kind, "question_no");
+});
+
+test("matchDigitRestartQuestionNumber：结构信号三条 AND（2026-12-15 答案册 176 页铜块题）", async () => {
+  const { matchDigitRestartQuestionNumber } = await import("../src/patterns.js");
+  const line = "1. 0.43 0.32";
+  // 三条齐 → 认
+  assert.equal(matchDigitRestartQuestionNumber(line, "【解析】本题考查计算动摩擦因数的实验.", 2), "1");
+  // 任一条不满足 → 不认
+  assert.equal(matchDigitRestartQuestionNumber(line, "根据题表可知记录的图像", 2), null, "次行不是【解析】开头不认");
+  assert.equal(matchDigitRestartQuestionNumber(line, "【解析】x", 3), null, "后方强题号不是 2 不认");
+  assert.equal(matchDigitRestartQuestionNumber(line, "【解析】x", null), null, "后方无强题号不认");
+  assert.equal(matchDigitRestartQuestionNumber("1.5 s内，小煤块", "【解析】x", 2), null, "无空格的真小数不认");
+  assert.equal(matchDigitRestartQuestionNumber("2. 8.5", "【解析】x", 3), null, "非 1 的题号不走重启（走期望续接）");
+  assert.equal(matchDigitRestartQuestionNumber("1. 0.43", null, 2), null, "无次行不认");
+});
+
+test("合成：数字答案新组首题开题（次行【解析】+后方强 #2）与小数续行不误切", async () => {
+  const { ruleStrategy } = await import("../src/strategy.js");
+  const tb = (text: string, y: number): any => ({
+    kind: "text", bbox: [0, y, 500, y + 20], text, firstLine: text, lineCount: 1, maxFontSize: 12,
+  });
+  const docOf = (blocks: any[]): any => ({
+    docId: "restart-digit",
+    pages: [{ index: 0, width: 800, height: 1000, blocks }],
+  });
+  // 结构齐：9 题后以 `1. 0.43` 开新组，下一行解析、后方有 #2
+  const seq = ["1.A 题", "2.B 题", "3.C 题", "4.D 题", "5.E 题", "6.F 题", "7.G 题", "8.H 题", "9.I 题", "1. 0.43 0.32", "【解析】本题考查计算动摩擦因数的实验.", "2. (1)1.0 2.0 (2)9.7"];
+  const r = ruleStrategy.segment(docOf(seq.map((t, i) => tb(t, i * 25))));
+  const numbers = r.questions.map((q: any) => q.number);
+  assert.ok(numbers.includes("1") && numbers.filter((n: string) => n === "1").length >= 2, "新组 #1 必须独立成题: " + numbers.join(","));
+  // 结构不齐：次行不是【解析】⇒ 不得误切（小数续行并入上一题）
+  const seq2 = ["1.A 题", "9.I 题", "1. 0.43 0.32", "根据题表可知记录的图像", "2. (1)1.0 2.0"];
+  const r2 = ruleStrategy.segment(docOf(seq2.map((t, i) => tb(t, i * 25))));
+  const nums2 = r2.questions.map((q: any) => q.number);
+  assert.equal(nums2.filter((n: string) => n === "1").length, 1, "结构不全时不得多切一道 #1: " + nums2.join(","));
 });

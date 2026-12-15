@@ -20,6 +20,9 @@ import {
   matchBoxListItem,
   matchFirstLine,
   matchGluedQuestionNumber,
+  matchStrongQuestionNumber,
+  matchDigitRestartQuestionNumber,
+  isNumberingRestartHeader,
   nextKey,
   splitConjoinedOptions,
   startsWithQuestionNumber,
@@ -87,16 +90,23 @@ export function segmentWithRules(doc: ParsedDocument): SegmentationResult {
   const ctx = new Ctx(doc);
 
   // 逐页布局并按阅读顺序展平为全局块流（序号跨页连续）
+  // ⚠️ 先**全量**登记 `entries` 再处理：数字答案新组首题（见 patterns.ts
+  // `matchDigitRestartQuestionNumber`）要看次行与后方强题号，边处理边登记会看不到后方块。
   let globalIndex = 0;
+  const laidOut: { page: (typeof doc.pages)[number]; layout: ReturnType<typeof layoutPage> }[] = [];
   for (const page of doc.pages.slice().sort((a, b) => a.index - b.index)) {
     const layout = layoutPage(page);
     ctx.stats.columnsPerPage.push(layout.columns);
-    ctx.pageHeight = page.height;
-    ctx.settleAtPageBoundary();
     for (const entry of layout.ordered) {
       entry.index = globalIndex++;
-      ctx.process(entry);
+      ctx.registerEntry(entry.index, entry);
     }
+    laidOut.push({ page, layout });
+  }
+  for (const { page, layout } of laidOut) {
+    ctx.pageHeight = page.height;
+    ctx.settleAtPageBoundary();
+    for (const entry of layout.ordered) ctx.process(entry);
   }
   ctx.finish();
 
@@ -136,6 +146,37 @@ class Ctx {
     gluedQuestions: 0,
     columnsPerPage: [] as number[],
   };
+
+  /** 全局块流（序号 → 块），供数字答案新组首题看次行与后方强题号 */
+  private entries = new Map<number, IndexedBlock>();
+
+  /** 预登记全局块（`segmentWithRules` 在处理前全量登记，前瞻才看得到后方的块） */
+  registerEntry(index: number, entry: IndexedBlock): void {
+    this.entries.set(index, entry);
+  }
+
+  /** 当前块之后第一个文本块的首行（供数字答案新组首题的「次行【解析】」结构信号看） */
+  private nextTextFirstLine(fromIndex: number): string | null {
+    for (let i = fromIndex + 1; i < this.entries.size; i++) {
+      const e = this.entries.get(i);
+      if (!e || e.block.kind !== "text") continue;
+      return e.block.firstLine ?? "";
+    }
+    return null;
+  }
+
+  /** 当前块之后第一个强信号题号（供新组首题的「后方紧跟 2」结构信号看）；遇重启头即停 */
+  private followingStrongQuestionNumber(fromIndex: number): number | null {
+    for (let i = fromIndex + 1; i < this.entries.size; i++) {
+      const e = this.entries.get(i);
+      if (!e || e.block.kind !== "text") continue;
+      const fl = (e.block.firstLine ?? "").trimStart();
+      if (isNumberingRestartHeader(fl)) return null;
+      const strong = matchStrongQuestionNumber(fl);
+      if (strong !== null) return strong;
+    }
+    return null;
+  }
 
   private mode: "questions" | "answers" = "questions";
   private current: Draft | null = null;
@@ -350,7 +391,10 @@ class Ctx {
       this.current && /^\d{1,2}$/.test(this.current.number)
         ? Number(this.current.number) + 1
         : null;
-    const m = matchFirstLine(block.firstLine, expectedNext);
+    const m = matchFirstLine(block.firstLine, expectedNext, {
+      nextLine: this.nextTextFirstLine(blockIndex),
+      followingStrongNumber: this.followingStrongQuestionNumber(blockIndex),
+    });
 
     /**
      * **题号黏正文**（`DECISIONS §77`）：`2为了减少阻力…` —— 数字紧跟汉字，无分隔符。

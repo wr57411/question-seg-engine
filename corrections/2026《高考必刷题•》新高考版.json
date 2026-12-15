@@ -1,0 +1,114 @@
+{
+  "docId": "2026《高考必刷题•》新高考版",
+  "generatedAt": "2026-12-15T13:45:00+08:00",
+  "basis": "回原卷页图核对（data/out/2026《高考必刷题•》新高考版/pages/page-238.png，书页 233；DECISIONS §104 同口径）",
+  "counts": {
+    "replace": 0,
+    "replaceText": 1,
+    "split": 0,
+    "insert": 6,
+    "bodyHole": 6,
+    "total": 7
+  },
+  "items": [
+    {
+      "page": 238,
+      "kind": "insert",
+      "source": "body-hole",
+      "text": "5. [湖北随州 2025 联考] 如图",
+      "bbox": [
+        305,
+        626.2,
+        455,
+        636.9
+      ],
+      "from": "OXR 与整页 OCR 同时漏识：第2节 原子结构「刷易错」第 5 题题干整段未进 blocks（只剩选项 A-D 与能级图），导致该题消失、选项并入上一题 #4",
+      "verified": true,
+      "evidence": "回原卷页图 pages/page-238.png 核对（书页 233 右栏「刷易错」）：印 `5. [湖北随州 2025 联考] 如图 / 所示为氢原子的能级图，一 / 个氢原子吸收光子能量后由 / 基态跃迁到 n=4 的激发态， / 然后向低能级跃迁. 下列说 / 法正确的是 ( )`；选项 A-D（可能发出 6 种能量的光子…0.85 eV）与能级图已在 OXR blocks 中"
+    },
+    {
+      "page": 238,
+      "kind": "insert",
+      "source": "body-hole",
+      "text": "所示为氢原子的能级图，一",
+      "bbox": [
+        305,
+        643.8,
+        455,
+        654.5
+      ],
+      "from": "同上（#5 题干第 2 行）",
+      "verified": true,
+      "evidence": "pages/page-238.png 书页 233 右栏 #5 题干第 2 行"
+    },
+    {
+      "page": 238,
+      "kind": "insert",
+      "source": "body-hole",
+      "text": "个氢原子吸收光子能量后由",
+      "bbox": [
+        305,
+        661.4,
+        455,
+        672.1
+      ],
+      "from": "同上（#5 题干第 3 行）",
+      "verified": true,
+      "evidence": "pages/page-238.png 书页 233 右栏 #5 题干第 3 行"
+    },
+    {
+      "page": 238,
+      "kind": "insert",
+      "source": "body-hole",
+      "text": "基态跃迁到 $n=4$ 的激发态，",
+      "bbox": [
+        305,
+        679,
+        455,
+        689.7
+      ],
+      "from": "同上（#5 题干第 4 行）",
+      "verified": true,
+      "evidence": "pages/page-238.png 书页 233 右栏 #5 题干第 4 行"
+    },
+    {
+      "page": 238,
+      "kind": "insert",
+      "source": "body-hole",
+      "text": "然后向低能级跃迁. 下列说",
+      "bbox": [
+        305,
+        696.6,
+        455,
+        707.3
+      ],
+      "from": "同上（#5 题干第 5 行）",
+      "verified": true,
+      "evidence": "pages/page-238.png 书页 233 右栏 #5 题干第 5 行"
+    },
+    {
+      "page": 238,
+      "kind": "insert",
+      "source": "body-hole",
+      "text": "法正确的是 ( )",
+      "bbox": [
+        305,
+        714.2,
+        455,
+        724.9
+      ],
+      "from": "同上（#5 题干第 6 行）",
+      "verified": true,
+      "evidence": "pages/page-238.png 书页 233 右栏 #5 题干第 6 行"
+    },
+    {
+      "page": 250,
+      "kind": "replace_text",
+      "blockText": ".[河南安阳2025一模]当两个电源直接并联在一",
+      "to": "8.[河南安阳2025一模]当两个电源直接并联在一",
+      "from": "OXR 漏掉行首题号「8」：整块首行只剩「.[河南安阳…」，引擎认不出 #8 ⇒ 该题并入上一题、答案册多出无主「电学实验 #8」",
+      "verified": true,
+      "evidence": "回原卷页图 pages/page-250.png 左上角核对：印「8. [河南安阳 2025 一模] 当两个电源直接并联在一…」；同页 OCR fullText 也为 `8.[河南安阳2025一模]当两个电源直接并联在一起时…`"
+    }
+  ]
+}

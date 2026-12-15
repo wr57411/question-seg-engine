@@ -57,6 +57,8 @@ const TAG_DIR = join(ROOT, "data", "out", "tags");
 const FEEDBACK_DIR = join(ROOT, "data", "out", "feedback");
 const FEEDBACK_FILE = join(FEEDBACK_DIR, "feedbacks.json");
 const REVIEW_VERDICTS_FILE = join(FEEDBACK_DIR, "ratio-verdicts.json");
+/** 人工核查「无答案」评论：与判定库分家，不改题目/判据数据 */
+const UNPAIRED_COMMENTS_FILE = join(FEEDBACK_DIR, "unpaired-comments.json");
 const AUDIT_SCOPE_FILE = join(ROOT, "scripts", "audit-scope.json");
 
 const MIME: Record<string, string> = {
@@ -835,6 +837,47 @@ async function handleReviewVerdictsPut(req: IncomingMessage, res: ServerResponse
   jsonOut(res, 200, { ok: true, key });
 }
 
+/* ── 无答案人工核查评论（独立文件，不进题目/判据）── */
+
+/** 读评论库：不存在 → 空对象（key = `${docId}|${quizId}`）。 */
+async function readUnpairedComments(): Promise<Record<string, unknown>> {
+  try {
+    return JSON.parse(await readFile(UNPAIRED_COMMENTS_FILE, "utf8")) as Record<string, unknown>;
+  } catch {
+    return { version: 1, comments: {} };
+  }
+}
+
+async function handleUnpairedCommentsGet(res: ServerResponse): Promise<void> {
+  jsonOut(res, 200, { ok: true, store: await readUnpairedComments() });
+}
+
+/** 写一条评论；空串表示该条删除。key 只作 JSON 索引，不进文件路径。 */
+async function handleUnpairedCommentsPut(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  let payload: Record<string, unknown>;
+  try {
+    payload = JSON.parse((await readBody(req, FEEDBACK_MAX_BODY)).toString("utf8")) as Record<string, unknown>;
+  } catch (e) {
+    jsonOut(res, 400, { ok: false, error: `载荷解析失败：${String(e).slice(0, 200)}` });
+    return;
+  }
+  const key = String(payload["key"] ?? "").trim();
+  if (!key || key.length > 300 || /[\x00-\x1f]/.test(key)) {
+    jsonOut(res, 400, { ok: false, error: "key 非法" });
+    return;
+  }
+  const comment = String(payload["comment"] ?? "").slice(0, 2000);
+  const store = await readUnpairedComments();
+  const comments = (store["comments"] as Record<string, unknown>) ?? {};
+  if (comment) comments[key] = { comment, at: new Date().toISOString() };
+  else delete comments[key];
+  store["version"] = 1;
+  store["comments"] = comments;
+  await mkdir(FEEDBACK_DIR, { recursive: true });
+  await atomicWrite(UNPAIRED_COMMENTS_FILE, `${JSON.stringify(store, null, 1)}\n`);
+  jsonOut(res, 200, { ok: true, key });
+}
+
 /* ── 审计选书（网页显式指定审计哪几本书；配置为唯一真相，审计脚本只认它）── */
 
 async function handleAuditScopeGet(res: ServerResponse): Promise<void> {
@@ -931,6 +974,10 @@ const server = createServer(async (req, res) => {
       await handleReviewVerdictsGet(res);
       return;
     }
+    if (req.method === "GET" && url.pathname === "/api/unpaired-comments") {
+      await handleUnpairedCommentsGet(res);
+      return;
+    }
     if (req.method === "POST") {
       // 只读开关（`TAGS_WRITE=0`）必须罩住**所有**写入口，否则「只读」是假承诺：
       // 合并后 teach 的两条写路径（归类 / 跨卷管理）与业务标签同级，一并受控。
@@ -944,6 +991,7 @@ const server = createServer(async (req, res) => {
       else if (url.pathname === "/api/teach-manage") await handleTeachManage(req, res);
       else if (url.pathname === "/api/feedback") await handleFeedbackWrite(req, res);
       else if (url.pathname === "/api/ratio-review") await handleReviewVerdictsPut(req, res);
+      else if (url.pathname === "/api/unpaired-comments") await handleUnpairedCommentsPut(req, res);
       else if (url.pathname === "/api/audit-scope") await handleAuditScopePut(req, res);
       else if (url.pathname === "/api/topic-export") await handleTopicExport(req, res);
       else res.writeHead(405).end("method not allowed");

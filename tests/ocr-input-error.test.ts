@@ -79,3 +79,64 @@ test("injectOcrFullTextLines：文件缺失不报错（未跑 OCR 是合法状�
     assert.deepEqual(r.errors, []);
   });
 });
+
+test("injectOcrFullTextLines：OCR 误读题号（#13→#15）时按整页原生题干去重，不注入假题", () => {
+  withTempDir((dir) => {
+    const stem =
+      "（16分）[河南新乡2022二模]如图所示，在足够大的光滑水平面上有一质量M=2kg的塑料板（表面水平），质量m=1kg的物块（视为质点）放在塑料板的中间，已知物块与塑料板间的动摩擦因数";
+    const doc: ParsedDocument = {
+      docId: "ocr-dup",
+      pages: [
+        {
+          index: 1,
+          width: 596,
+          height: 842,
+          blocks: [
+            { kind: "text", bbox: [10, 10, 300, 20], text: `13.${stem.slice(0, 18)}`, firstLine: `13.${stem.slice(0, 18)}`, lineCount: 1, maxFontSize: 0 },
+            { kind: "text", bbox: [10, 25, 300, 35], text: stem.slice(18), firstLine: stem.slice(18), lineCount: 1, maxFontSize: 0 },
+          ],
+        },
+      ],
+    };
+    const ocrLine = `15.${stem}`;
+    writeFileSync(
+      join(dir, "ocr-page-fill.json"),
+      JSON.stringify({ pages: [{ page: 1, fullText: `${ocrLine}\n(1) 撤去拉力时` }] }),
+      "utf8",
+    );
+    const before = doc.pages[0]!.blocks.length;
+    const r = injectOcrFullTextLines(doc, dir);
+    assert.equal(r.injected, 0, "同页同题干不得再注入一道假 #15");
+    assert.equal(r.skipped, 1);
+    assert.equal(doc.pages[0]!.blocks.length, before);
+  });
+});
+
+test("injectOcrQuestionLines：OCR 候选误读题号时同样按整页原生题干去重", () => {
+  withTempDir((dir) => {
+    const stem =
+      "（16分）[河南新乡2022二模]如图所示，在足够大的光滑水平面上有一质量M=2kg的塑料板（表面水平），质量m=1kg的物块（视为质点）放在塑料板的中间，已知物块与塑料板间的动摩擦因数";
+    const doc: ParsedDocument = {
+      docId: "ocr-dup-items",
+      pages: [
+        {
+          index: 1,
+          width: 596,
+          height: 842,
+          blocks: [
+            { kind: "text", bbox: [10, 10, 300, 20], text: `13.${stem.slice(0, 18)}`, firstLine: `13.${stem.slice(0, 18)}`, lineCount: 1, maxFontSize: 0 },
+            { kind: "text", bbox: [10, 25, 300, 35], text: stem.slice(18), firstLine: stem.slice(18), lineCount: 1, maxFontSize: 0 },
+          ],
+        },
+      ],
+    };
+    writeFileSync(
+      join(dir, "ocr-fill.json"),
+      JSON.stringify({ pages: [{ page: 1, items: [{ bbox: [10, 40, 300, 50], text: `15.${stem}` }] }] }),
+      "utf8",
+    );
+    const r = injectOcrQuestionLines(doc, dir);
+    assert.equal(r.injected, 0, "同页同题干不得注入假 #15");
+    assert.equal(doc.pages[0]!.blocks.length, 2);
+  });
+});
