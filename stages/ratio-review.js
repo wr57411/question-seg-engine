@@ -139,7 +139,18 @@ panel.hidden = true;
 document.body.append(fab, panel);
 
 const enc = (/** @type {string} */ s) => encodeURIComponent(s);
-const pageKey = (/** @type {ReviewPage} */ pg) => `${state.doc}|${state.kind}|p${pg.page}`;
+/**
+ * 判定键：宽高比/表格按页，**「无答案」按页码 + 题目 id**。
+ * 为什么无答案要带 qid（B-110，2026-12-16）：该清单一条目一页，同页常有多条
+ * （未配对 + 质检待复核）—— 只用 `doc|kind|pN` 会让同页判定键撞车，
+ * 判对/错一条会串到同页另一条。qid 是稳定题 id（`<doc>:p<页>:q<序>`）。
+ * 旧判定键（无 qid）不兼容，旧数据留在 ratio-verdicts.json 里可审计。
+ */
+const pageKey = (/** @type {ReviewPage} */ pg) => {
+  const it = state.kind === "unpaired" ? pg.items?.[0] : null;
+  const id = it && it.qid ? `|${it.qid}` : "";
+  return `${state.doc}|${state.kind}|p${pg.page}${id}`;
+};
 const cur = () => /** @type {ReviewPage} */ (state.pages[state.idx]);
 
 /** 当前卷：对比页的 doc 在 state 里，页面上以 #page-label / URL 体现；优先 URL。 */
@@ -176,6 +187,7 @@ async function loadList(/** @type {string} */ doc, /** @type {string} */ kind) {
             answerPage: typeof u.answerPage === "number" ? u.answerPage : null,
             answerId: u.answerId ? String(u.answerId) : null,
             answerNumber: u.answerNumber != null && u.answerNumber !== "" ? String(u.answerNumber) : null,
+            kind: String(u.kind ?? ""),
           },
         ],
       })),
@@ -253,8 +265,15 @@ function renderUnpairedDetails(/** @type {ReviewPage} */ pg) {
   const loc = h("div", "rv-info");
   loc.append(h("b", "", `第 ${pg.page} 页 · 题 ${pg.qnums.join("、") || it.qnum || "?"}`));
   panel.append(loc);
+  // 归类（未配对 / 质检待复核 / 两者）：同一页签里混两类条目，必须一眼分清
+  const tag =
+    it.kind === "needs_review"
+      ? "质检待复核"
+      : it.kind === "unmatched+needs_review"
+        ? "未配对 + 质检待复核"
+        : "未配对";
   const why = h("div", "rv-info");
-  why.append(h("b", "", "问题："), document.createTextNode(it.reason || "—"));
+  why.append(h("b", "", `问题（${tag}）：`), document.createTextNode(it.reason || "—"));
   panel.append(why);
   if (it.stem) {
     const stem = h("div", "rv-info");
@@ -328,7 +347,7 @@ function render() {
   const optT = document.createElement("option");
   optT.value = "table"; optT.textContent = "表格";
   const optU = document.createElement("option");
-  optU.value = "unpaired"; optU.textContent = "无答案";
+  optU.value = "unpaired"; optU.textContent = "无答案 / 待复核";
   sel.append(opt, optT, optU); sel.value = state.kind;
   sel.addEventListener("change", async () => {
     state.kind = sel.value === "table" || sel.value === "unpaired" ? sel.value : "ratio";

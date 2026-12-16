@@ -28,6 +28,7 @@ import { looksLikeAnswerEntry, matchFirstLine } from "../src/patterns.js";
 import { normalizeLayout } from "../src/normalize.js";
 import { detectColumnCenters, detectColumns, layoutPage } from "../src/layout.js";
 import { applyCorrections, type ApplyReport, type CorrectionFile } from "../src/corrections.js";
+import { injectOcrChapterHeadings, type OcrHeadingInjectReport } from "../../../scripts/lib/ocr-headings.js";
 import { scanFormulaNoise, type FormulaNoiseReport } from "../src/formula.js";
 import {
   planBlockIndexRebuilds,
@@ -1755,6 +1756,16 @@ function main(): void {
     );
   }
   if (full.errors.length) console.warn(`  ⚠️ OCR 整页全文输入异常：${full.errors.join("；")}`);
+  // 章标题补入（同源：整页 OCR 全文）—— 章标题是装饰横幅时 layout 只给 image 块，
+  // 引擎读不到 ⇒ 后续题沿用上一章章号 ⇒ 配对按章门控全灭（脚本注释：scripts/lib/ocr-headings.ts）。
+  const heads: OcrHeadingInjectReport = isFused
+    ? { injected: 0, skipped: 0, errors: [], items: [] }
+    : injectOcrChapterHeadings(doc, outDir, matchFirstLine);
+  ocrInputErrors.push(...heads.errors);
+  if (heads.injected) {
+    console.log(`  OCR 补入章标题 ${heads.injected} 处（章 ${heads.items.map((x) => x.chapter).join("/")}，layout 漏识别）`);
+  }
+  if (heads.errors.length) console.warn(`  ⚠️ OCR 章标题输入异常：${heads.errors.join("；")}`);
   // 人工已核对的上游错误修正（corrections/<docId>.json）—— 必须在**切题之前**应用，
   // 否则修正只影响显示、不影响切题判定。清单进仓库、可审计；缺失即跳过（引擎行为不变）。
   let correctionReport: ApplyReport | null = null;

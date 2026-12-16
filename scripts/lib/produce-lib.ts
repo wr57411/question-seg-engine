@@ -74,6 +74,7 @@ export function usageText(): string {
     "  --retry <n>       基础设施失败时的总尝试次数（默认 1；429/校验/质检失败不重试）",
     "  --delay <ms>      每对之间的等待毫秒数（默认 0）",
     "  --quiz-chapter <章号>  单对时显式题册章号（写入绑定，仅补空章号题）",
+    "  环境变量 PADDLE_JOB_TIMEOUT_MS  整页 OCR 作业轮询上限毫秒（默认 1800000；大扫描件可设 4200000）",
     "  -h, --help        显示本说明",
   ].join("\n");
 }

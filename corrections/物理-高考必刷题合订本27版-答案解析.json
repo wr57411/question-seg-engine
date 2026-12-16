@@ -1,0 +1,45 @@
+{
+  "docId": "物理-高考必刷题合订本27版-答案解析",
+  "generatedAt": "2026-12-16T12:00:00+08:00",
+  "basis": "章标题缺失补入：三页章标题印成装饰字体框，OXR 返回 image 块（无文字）、PaddleOCR 整页全文也未读出；已逐页回原卷页图核对（pages/page-042.png「第3章 运动和力的关系」、pages/page-304.png「第15章 光学」、pages/page-316.png「第16章 近代物理」）。其余缺章（2/4/7/9/10/11/14）由 OCR 整页全文自动补入（scripts/lib/ocr-headings.ts），不在本清单",
+  "counts": {
+    "replace": 0,
+    "replace_text": 0,
+    "split": 0,
+    "insert": 3,
+    "body-hole": 3,
+    "total": 3
+  },
+  "items": [
+    {
+      "page": 42,
+      "kind": "insert",
+      "source": "body-hole",
+      "text": "第3章 运动和力的关系",
+      "bbox": [140, 94, 456, 121],
+      "evidence": "pages/page-042.png 页首横幅印「第3章 运动和力的关系」（其下为「第1节 牛顿第一定律 牛顿第二定律」）；layout 该页只有 image 块 [86,68,510,208]、OCR 全文首行为第1节行。缺此章标题 ⇒ 本页起 67 题沿用第1章章号，无法与题册第3章配对",
+      "from": "OXR 章标题横幅识别为 image 块 + PaddleOCR 整页全文漏读章标题行",
+      "verified": true
+    },
+    {
+      "page": 304,
+      "kind": "insert",
+      "source": "body-hole",
+      "text": "第15章 光学",
+      "bbox": [140, 94, 456, 121],
+      "evidence": "pages/page-304.png 页首横幅印「第15章 光学」（其下为「第1节 光的反射和折射」）；layout 该页只有 image 块 [158,67,445,213]、OCR 全文首行为第1节行。缺此章标题 ⇒ 本章题沿用第14章章号",
+      "from": "OXR 章标题横幅识别为 image 块 + PaddleOCR 整页全文漏读章标题行",
+      "verified": true
+    },
+    {
+      "page": 316,
+      "kind": "insert",
+      "source": "body-hole",
+      "text": "第16章 近代物理",
+      "bbox": [140, 94, 456, 121],
+      "evidence": "pages/page-316.png 页首横幅印「第16章 近代物理」（其下为「第1节 光电效应 波粒二象性」）；layout 该页只有 image 块 [113,68,482,211]、OCR 全文首行为第1节行。缺此章标题 ⇒ 本章题沿用第14章章号",
+      "from": "OXR 章标题横幅识别为 image 块 + PaddleOCR 整页全文漏读章标题行",
+      "verified": true
+    }
+  ]
+}

@@ -210,7 +210,7 @@ function hasCommand(cmd: string): boolean {
 }
 
 function toolStatus(): { ok: boolean; issues: string[] } {
-  const required = ["pdfinfo", "pdftoppm", "pdfseparate", "pdfunite"];
+  const required = ["pdfinfo", "pdftoppm", "qpdf"];
   const issues = required.filter((c) => !hasCommand(c)).map((c) => `缺少命令 ${c}（poppler-utils）`);
   return { ok: issues.length === 0, issues };
 }
@@ -285,7 +285,7 @@ async function ensureDoc(
   const complete =
     existsSync(metaPath) && existsSync(questionsPath) && existsSync(stagesPath) && existsSync(layoutPath);
 
-  if (complete && metaExisting && !opts.force) {
+  if (complete && metaExisting && !opts.force && !opts.forceParse) {
     const parserExisting = metaExisting.source?.parser ?? "unknown";
     if (parserExisting === "oxr") {
       if (metaExisting.kind && metaExisting.kind !== role) {
@@ -733,7 +733,7 @@ function runDryRun(pairs: PairInput[], opts: ProduceOptions): number {
   const oxr = oxrEnvStatus();
   console.log("[dry-run] 只校验输入与计划，不写文件、不调用 API");
   console.log(`  OXR 配置：${oxr.ok ? "✅ 正式版凭据已配置" : `❌ ${oxr.error}`}`);
-  console.log(`  外部命令：${tools.ok ? "✅ pdfinfo / pdftoppm / pdfseparate / pdfunite" : `❌ ${tools.issues.join("；")}`}`);
+  console.log(`  外部命令：${tools.ok ? "✅ pdfinfo / pdftoppm / qpdf" : `❌ ${tools.issues.join("；")}`}`);
   let bad = 0;
   let bindings: BindingsFile | null = null;
   try {

@@ -5,8 +5,8 @@
  * 实测原卷普遍超标（「1 直线运动」16 页却 11.5MB；答案册 187 页 61.9MB）⇒
  * **分片是通用解**：拆分同时压低页数与体积，不必依赖用户 key 走正式版。
  *
- * 分片用 poppler（项目已依赖 pdftoppm）：`pdfseparate` 拆单页 → `pdfunite` 按批合并 →
- * 逐片上传 → 按页序合并 pages[]，并把 `page_num` 重写为全局序号。
+ * 分片用 qpdf 按页段提取（pdfseparate+pdfunite 批量拼接会产出损坏 PDF，已弃用）→
+ * 逐片上传 → 按页序合并 pages[]，并把 `page_num` 重写为全局序号；返回页数与请求不符直接失败。
  *
  * 不引入任何新依赖（Node 内置 fetch / FormData / Blob）。
  */
@@ -68,12 +68,25 @@ function pdfPageCount(pdfPath: string): number {
   return Number(m[1]);
 }
 
-/** 用 pdfunite 把 [from, to]（1-based，含两端）合成一个临时 PDF 并返回路径与体积 */
+/**
+ * 用 qpdf 精确提取 [from, to]（1-based，含两端）页。
+ *
+ * ⚠️ 2026-12-16 实测：旧实现 pdfseparate 拆页 + pdfunite 合批，253 页的大批会被
+ * pdfunite 写成损坏 PDF（qpdf --check：page 236.. 报 ignoring non-stream in an array of
+ * streams），OXR 仍 200 返回但 148 页 blocks=[]（静默丢页）。qpdf 提取产物无语法错误。
+ * 无 qpdf 且需要分片时直接响亮失败，不再退回会产出坏文件的老路径。
+ */
 function slicePdf(pdfPath: string, from: number, to: number, tmpDir: string): { path: string; bytes: number } {
   const out = join(tmpDir, `part-${from}-${to}.pdf`);
-  const args: string[] = [];
-  for (let p = from; p <= to; p++) args.push(join(tmpDir, `page-${p}.pdf`));
-  execFileSync("pdfunite", [...args, out]);
+  try {
+    execFileSync("qpdf", ["--empty", "--pages", pdfPath, `${from}-${to}`, "--", out], { stdio: "ignore" });
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException;
+    if (err?.code === "ENOENT") {
+      throw new Error("分片需要 qpdf（pdfunite 大数据量会产出损坏 PDF、导致 OXR 静默丢页；请安装 qpdf）");
+    }
+    throw new Error(`qpdf 切片失败（第 ${from}–${to} 页）：${err?.message ?? e}`);
+  }
   return { path: out, bytes: statSync(out).size };
 }
 
@@ -178,9 +191,7 @@ export async function parsePdfWithOxr(pdfPath: string, opts: ParseOptions = {}):
   rmSync(tmpDir, { recursive: true, force: true });
   mkdirSync(tmpDir, { recursive: true });
   try {
-    log("拆分 PDF（pdfseparate）…");
-    execFileSync("pdfseparate", [pdfPath, join(tmpDir, "page-%d.pdf")]);
-
+    log("拆分 PDF（qpdf 按页段提取）…");
     const merged: Page[] = [];
     let from = 1;
     let part = 0;
@@ -201,6 +212,11 @@ export async function parsePdfWithOxr(pdfPath: string, opts: ParseOptions = {}):
       part++;
       log(`  第 ${part} 片：第 ${from}–${from + size - 1} 页（${(piece.bytes / 1024 / 1024).toFixed(1)}MB）上传…`);
       const pages = await parseOne(piece.path, retries);
+      if (pages.length !== size) {
+        throw new Error(
+          `OXR 分片返回页数不符：第 ${from}–${from + size - 1} 页请求 ${size} 页，实回 ${pages.length} 页（不静默接受残缺响应）`,
+        );
+      }
       // 全局页序重写
       pages.forEach((p, i) => merged.push({ ...p, page_num: from + i }));
       from += size;
