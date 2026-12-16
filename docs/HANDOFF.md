@@ -25,6 +25,18 @@
 
 ## 0. 当前交接（2026-12-14 · B-103 组卷页排版与成品页对齐已完成）
 
+**2026-12-16 增补（B-106 一键数字化生产 `npm run produce`）**：新增
+`npm run produce -- <题册.pdf> <答案.pdf>`（或 `--manifest pairs.json`）：文件校验 → 逐册
+`daily --parser oxr`（已有完整 OXR 产物自动跳过）→ 显式绑定登记（冲突不覆盖、失败回滚）→
+`bank:all` 配对 → `.unpaired.json` 人工核查清单（并入 `needs_review`，`kind` 区分）。报告落
+`data/produce/report.md` / `last-run.json` / `ledger.jsonl`。同时修正 `oxr-client` 正式版页数上限
+2000→**300**（实测服务端 `code=1132 文件最大支持 200M/300 页`）。清单内未生产实测：
+`物理_教材基础练` 544/633（待核查 103，绑定已登记）；`27版合订本主书×答案解析` 186/967
+（待核查 784，覆盖率 19.2% 告警）；`物理_高考基础练` 生产成功 156页/313题但配对 0（专题体例
+chapter 空，绑定已回滚）；待办 `B-107/B-108/B-109`。证据 `DECISIONS §133`、`tmp/produce-check/`。
+注意：工作区仍有上一会话未提交的展示层改动（`final/` `stages/` `tests/` 10 文件 +
+`.agent/specs/unpaired-review.md`），本次未碰、未提交。
+
 **一句话**：组卷页 `/picked/` 已重写为「成品页整页母版裁窗 + 整体等比缩放」：题目排版
 与成品页逐块一致（验收探针 `scripts/picked-verify.mjs` 双题池四视口全绿），不再对单题
 子集页重渲染；续排题拆两段、宽块题跨栏整行不缩放、缩到 90% 以下卷面标「缩 NN%」。

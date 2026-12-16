@@ -36,6 +36,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { alignQuestionSequence, orderAnswerQuestions } from "./lib/bank-align.js";
+import { buildReviewQueue, type ReviewNote } from "./lib/review-queue.js";
 
 /**
  * 参数（都可省略，默认值 = 2026-10-14 定案的那一对，保持向后兼容）：
@@ -63,6 +64,8 @@ interface Q {
   sectionNo?: string;
   section?: string;
   sectionSeq?: number;
+  /** 引擎质检标记：`needs_review` 的题也进人工核查清单，避免只配不上才被看见 */
+  status?: string;
   stem: string;
   options?: { key: string; text: string }[];
   subQuestions?: string[];
@@ -180,6 +183,18 @@ function loadTLineTags(doc: string): TLineData {
 
 /** 答案文本自带的标签：`5. AC 必刷考点·…` → "考点" */
 const answerTagOf = (s: string): string => /必刷(知识|方法|考点|模型|真题)/.exec(s ?? "")?.[1] ?? "";
+
+/** 读题册 `stages.json.reviews`（读不到/坏了按空处理：清单仍生成，只是质检项没有具体原因） */
+function loadQuizReviewReasons(doc: string): ReviewNote[] {
+  const p = join("data", "out", doc, "stages.json");
+  if (!existsSync(p)) return [];
+  try {
+    const snap = JSON.parse(readFileSync(p, "utf8")) as { reviews?: ReviewNote[] };
+    return Array.isArray(snap.reviews) ? snap.reviews : [];
+  } catch {
+    return [];
+  }
+}
 
 // ---------- 主流程 ----------
 
@@ -547,7 +562,17 @@ writeFileSync(
 );
 
 // 人工审核清单（机器可读）：viewer 的「无答案」按钮直接读它，逐条定位 + 显示原因。
-// 与 report.md 同源（同一份 unmatchedQuiz），不做第二套判据。
+// 除未配对外，还收集 `status=needs_review` 的质检待复核题（同一份清单、`kind` 区分）——
+// 原因集中取两处落盘产物，不在这里重新判质；与 report.md 的未配对计数同源。
+const review = buildReviewQueue({
+  unmatchedQuiz,
+  quiz,
+  pairs: bank.map((e) => ({ quizId: e.quizId, answerId: e.answerId })),
+  answers: ans,
+  reviews: loadQuizReviewReasons(QUIZ_DOC),
+  answerDoc: ANSWER_DOC,
+  fallbackCandidate: (q) => crossBookCandidate(q as Q),
+});
 const unpairedPath = OUT_JSON.replace(/\.json$/, ".unpaired.json");
 writeFileSync(
   unpairedPath,
@@ -558,7 +583,8 @@ writeFileSync(
       answer: ANSWER_DOC,
       total: quiz.length,
       matched: bank.length,
-      unmatched: unmatchedQuiz.map((x) => ({
+      counts: { ...review.counts, unmatchedAns: unmatchedAns.length },
+      unmatched: review.items.map((x) => ({
         quizId: x.quizId,
         number: x.number,
         page: x.page,
@@ -569,7 +595,9 @@ writeFileSync(
         answerPage: x.answerPage,
         answerId: x.answerId,
         answerNumber: x.answerNumber,
+        kind: x.kind,
       })),
+      unmatchedAns: unmatchedAns.map((x) => ({ at: x.at, reason: x.reason })),
     },
     null,
     1,

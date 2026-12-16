@@ -33,11 +33,20 @@ const FREE_CHANNEL = BASE_URL_RAW === "" || BASE_URL_RAW.includes("free-oxr");
 const BASE_URL = BASE_URL_RAW.replace(/\/$/, "");
 const FORMAL = !FREE_CHANNEL;
 const ENDPOINT = `${BASE_URL}/parse/sync`;
-/** 免费档硬限制；正式版单文件上限 200MB、无 20 页限制 */
+/** 免费档硬限制；正式版单文件上限 200MB / 300 页（2026-12-16 服务端 code=1132 实测） */
 const MAX_BYTES = FORMAL ? 200 * 1024 * 1024 : 10 * 1024 * 1024;
-const MAX_PAGES = FORMAL ? 2000 : 20;
+// 正式版实测上限：2026-12-16 答案册 328 页/107.7MB 单片直传被服务端 code=1132 拒：
+// 「文件最大支持 200M/300 页,请分割后解析」⇒ 页数上限 300（此前误写 2000）。
+const MAX_PAGES = FORMAL ? 300 : 20;
 /** 单片上传超时（免费档排队，实测 15 页约 2 分钟） */
 const TIMEOUT_MS = 420_000;
+
+/** 是否需要分片（导出给单测：正式版 200MiB/300 页；免费档 10MiB/20 页） */
+export function shouldSplitPdf(totalPages: number, bytes: number, formal: boolean = FORMAL): boolean {
+  const maxBytes = formal ? 200 * 1024 * 1024 : 10 * 1024 * 1024;
+  const maxPages = formal ? 300 : 20;
+  return totalPages > maxPages || bytes > maxBytes;
+}
 
 interface Page {
   page_num?: number;
@@ -157,7 +166,7 @@ export async function parsePdfWithOxr(pdfPath: string, opts: ParseOptions = {}):
       `（${FORMAL ? "正式版" : `免费档限 ${MAX_PAGES} 页 / 10MB`}）`,
   );
 
-  const needsSplit = total > MAX_PAGES || bytes > MAX_BYTES;
+  const needsSplit = shouldSplitPdf(total, bytes);
   if (!needsSplit) {
     log("单片直传…");
     const pages = await parseOne(pdfPath, retries);

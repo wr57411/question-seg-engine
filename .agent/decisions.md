@@ -40,3 +40,29 @@
   回退条件：用户实测成品页需要常驻开关时再加勾选框（小改）。
 - 原料视图标题/公式着色不动（类型编码，非诉求的“块框”）；仅文本框边框与图片虚线框进开关。
 - 实现载体选画布容器 class `.frames-on`，切换只改 class 不整页重渲染（保滚动位置）。
+
+## produce 一键生产命令定档与自决（2026-12-16）
+
+- 档位：中等偏复杂（跨新 CLI 编排 + build-bank 输出契约 + 测试/文档，不改引擎算法）。
+  rules 用 `~/.agent-rules` 与 `.agent/rules/project/architecture.md` 合并视图。
+- D-produce-1：**编排不重写** —— 生产固定调 `scripts/daily.ts --parser oxr`，配对固定调
+  `scripts/bank-all.ts`（配对逻辑唯一在 build-bank）；produce 只做校验/台账/绑定/回滚/导出。
+  被否：在 produce 内直接调 OXR 与自写对齐（两套逻辑必漂移）。
+  回退条件：若 daily/bank-all 接口变动导致编排无法表达，改接口而不是复制逻辑。
+- D-produce-2：**显式绑定自动登记** —— 用户给出「题册 + 对应答案」即视为显式意图，追加
+  `verified:false` 绑定；已有不同绑定 / excluded / unbound 一律 conflict 不覆盖。
+  被否：自动按章交集猜配对（`DECISIONS §72` 已否）、或要求人工改 json（违背一键目标）。
+  回退条件：若实测出现「自动登记后 bank-bindings 被意外改动/旧书配对变化」，回退为只打印待登记。
+- D-produce-3：**已有的非 OXR 同名产物拒绝覆盖** —— 仅 `--force-parse` 显式重建；
+  已有同输入 OXR 产物自动跳过（hash 校验）。被否：默认覆盖重建（会毁掉 MinerU 旧产物）。
+  回退条件：用户需要常规切换源时再提供 `--replace-parser`。
+- D-produce-4：**质检待复核合并进 `.unpaired.json` 的 `unmatched[]`**（加 `kind` 字段与
+  `counts`、`unmatchedAns`），不改 `stages/ratio-review.js`，对比页「无答案」页签零改动可见。
+  被否：新文件/新页签（要动展示层并全页截图审板，收益低）、只留报告（人工要自己找）。
+  回退条件：若面板出现同页多条判定键冲突或用户要求独立页签，再改面板并做截图审板。
+- D-produce-5：本对配对失败且本次自动新增了绑定 ⇒ 回滚 `bank-bindings.json` 并重跑
+  `bank:all` 清合并库（防错误绑定污染 `bank.json`）。回退条件：若 bank-all 重跑代价过大
+  或误删他人并发改动，改为只回滚绑定不重跑并显式提示。
+- 未决假设 A-produce-1：`物理_教材基础连答案6维解析册` 同时覆盖《教材基础练》与
+  《高考基础练》两册（封面系列：基础双练 1/2/3 册，答案册每章两套题号）。配对是否接受以
+  `bank:all` 内容尺子为准，失败即回滚绑定并在报告写明。

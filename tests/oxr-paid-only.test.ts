@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { assertPaidChannel } from "../scripts/oxr-client.js";
+import { assertPaidChannel, shouldSplitPdf } from "../scripts/oxr-client.js";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -26,4 +26,14 @@ test("OXR 通道：源码里不得再留免费档默认值（主链与 profile �
     );
     assert.ok(body.includes("assertPaidChannel"), `${rel} 缺少通道守卫`);
   }
+});
+
+test("正式版分片阈值：>300 页或 >200MiB 必须分片（code=1132 实测 328 页被拒）", () => {
+  // 2026-12-16 实测：328 页 / 107.7MB 单片直传 → 服务端 code=1132「文件最大支持 200M/300 页」
+  assert.equal(shouldSplitPdf(328, 112_900_675, true), true);
+  assert.equal(shouldSplitPdf(249, 373_028_038, true), true, ">200MiB 即使 249 页也要分片");
+  assert.equal(shouldSplitPdf(249, 163_317_176, true), false, "249 页 / 155.8MB 可单片");
+  assert.equal(shouldSplitPdf(301, 1024, true), true, "页数是硬上限");
+  assert.equal(shouldSplitPdf(300, 1024, true), false);
+  assert.equal(shouldSplitPdf(21, 1024, false), true, "免费档 20 页上限仍生效");
 });

@@ -60,7 +60,8 @@
     "feedback:collect": "tsx scripts/feedback-collect.ts",
     "gates:list": "tsx scripts/gates.ts --list",
     "gates:fast": "tsx scripts/gates.ts --fast",
-    "gates:check": "tsx scripts/gates.ts --check"
+    "gates:check": "tsx scripts/gates.ts --check",
+    "produce": "tsx scripts/produce.ts"
   },
   "devDependencies": {
     "@types/adm-zip": "^0.5.8",

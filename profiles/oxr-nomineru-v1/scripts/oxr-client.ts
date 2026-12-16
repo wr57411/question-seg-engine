@@ -42,7 +42,8 @@ const FORMAL = !FREE_CHANNEL;
 const ENDPOINT = `${BASE_URL}/parse/sync`;
 /** 免费档硬限制；正式版单文件上限 200MB、无 20 页限制 */
 const MAX_BYTES = FORMAL ? 200 * 1024 * 1024 : 10 * 1024 * 1024;
-const MAX_PAGES = FORMAL ? 2000 : 20;
+// 同主链修正（受控差异）：正式版服务端上限 300 页（2026-12-16 code=1132）。
+const MAX_PAGES = FORMAL ? 300 : 20;
 /** 单片上传超时（免费档排队，实测 15 页约 2 分钟） */
 const TIMEOUT_MS = 420_000;
 
