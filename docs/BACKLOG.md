@@ -193,4 +193,7 @@ VL/MiniCPM/OXR 只有 block/page ⇒ 它们的 **0 错是偏松的上限**。决
 | B-108 | **27版《答案解析》328 页只切 384 条/4 章（384/967 覆盖）** | `TODO` | 2026-12-16 `--no-ocr` 产物：答案册只识别章 1/5/6/8（179/41/93/71 条），32 组题号不连续；27版主书 967 题只配上 186 条（内容尺子 0.229，覆盖率 19.2%）。先补 `npm run stages:ocr-page -- "<docId>"` 或回原卷核对答案册切题缺口，再重跑 `bank:all`；证据 `data/produce/report.md` / `data/out/bank/物理-高考必刷题合订本27版- 主书.report.md` |
 | B-109 | **大扫描件整页 OCR 作业 API 超时（>16–30 分钟）** | `TODO` | 2026-12-16《物理_教材基础练》205 页/112MB 整页 OCR 作业（fetchAll 上传整本）跑了 16+ 分钟未返回；本次 produce 生产全部用 `--no-ocr`。可配 `PADDLE_JOB_TIMEOUT_MS`/按页分批或补跑 `npm run stages:ocr-page -- "<docId>"`；后续评估一键命令默认 OCR 的耗时提示/超时策略 |
 
+| B-110 | **人工核查「无答案」面板：同页多条判定键冲突** | `TODO` | 2026-12-16 发现：`stages/ratio-review.js` 的 `pageKey(pg)` 为 `doc|kind|p<page>`，同页多条未配对/质检条目共用同一判定键（切换一条判对/错会串到同页另一条；评论用题干指纹键不冲突）。需按 qid/序号入键并兼容旧判定；同时面板页签仍叫「无答案」，已合并质检待复核（kind）未单独标识 |
+| B-111 | **produce 残留边界：跨文件内容去重 / 旧引擎产物新鲜度** | `TODO` | 2026-12-16 登记：`produce` 只按 docId + 单册原卷 hash 防同名覆盖，不按内容 hash 跨不同文件名去重（同 PDF 换名会重产重计费）；复用已有完整产物只看 parser=oxr，不检查 `meta.build.engine` 是否落后（如复用 11-22 旧引擎的 6 维解析册 393 题 needsReview），需 `--force` 才刷新 |
+
 清单文档：docs/issues/B-88-audit-inventory-2026-12-10.md（18条按册名·页码·题号汇总，每条含出处标注/题干开头/页图路径/误报原因/处置；销账规则见文末）。
