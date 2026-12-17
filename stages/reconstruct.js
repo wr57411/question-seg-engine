@@ -15,7 +15,7 @@
  * 解耦红线：只消费快照 JSON + 同目录纯函数模块（latex-display / font-metrics /
  * uncovered-layout / block-dedup），**不 import 引擎 src/**。
  */
-import { prettifyLatex } from "./latex-display.js";
+import { prettifyLatex, prettifyLatexForDisplay } from "./latex-display.js";
 import { baseFontOfPage, clampByWidth, emWidthOf, fontForBlock, hasTwoDimensionalMath, isVerticalText, renderedTextOf } from "./font-metrics.js";
 import { contentLabelPlacements } from "./uncovered-layout.js";
 import { columnBounds, detectOptionGroups, layoutOptionGroup } from "./option-columns.js";
@@ -249,7 +249,7 @@ export function tableNode(b, p, canvasW = CANVAS_W, baseFont = null, doc = "") {
       if (cell.rowspan > 1) td.rowSpan = cell.rowspan;
       if (cell.colspan > 1) td.colSpan = cell.colspan;
       td.style.cssText = "border:1px solid rgba(0,0,0,.35);padding:1px 3px;vertical-align:top;white-space:normal;word-break:break-word;overflow-wrap:anywhere;";
-      td.innerHTML = prettifyLatex(cell.text);
+      td.innerHTML = prettifyLatexForDisplay(cell.text);
       // 单元格里的插图（上游 `<img src>`）：表格里的曲线图/示意图不能丢（对照原卷 2026-10-29）
       const cellImages = cell.images ?? [];
       if (cellImages.length > 0) {
@@ -308,8 +308,8 @@ export function blockNode(b, p, canvasW = CANVAS_W, baseFont = null, mergeCtx = 
     img.style.display = "block"; // 避免 inline img 基线偏移（小徽标容器矮时会被顶到容器外）
     node.append(img);
   } else {
-    // prettifyLatex 返回 HTML 片段（\frac 竖排分式 / \sqrt 带上划线根号），必须 innerHTML
-    const html = prettifyLatex(blk.text ?? "");
+    // 展示用美化：公式段交 KaTeX（prettifyLatex 仅供宽度/审计口径）
+    const html = prettifyLatexForDisplay(blk.text ?? "");
     const txt = el("span", "txt");
     txt.innerHTML = html;
     // 宽度安全上限（R3/R5）：行高模型对个别行（页眉页脚/计划用时/短标签）会过冲，
@@ -951,7 +951,7 @@ export function renderDiscardedInto(c, p, canvasW = CANVAS_W) {
   const pool = [...(p.blocks ?? []), ...(p.discarded ?? [])];
   for (const b of p.discarded ?? []) {
     const node = posStyle(el("div", "blk blk-discarded"), b.bbox, p.width, p.height);
-    const shown = prettifyLatex(b.text ?? "");
+    const shown = prettifyLatexForDisplay(b.text ?? "");
     const dtype = b.dtype ?? "";
     node.title = `[已被解析器丢弃·${DISCARDED_LABEL[dtype] ?? b.dtype}] ${b.text}`;
     if (shown) {

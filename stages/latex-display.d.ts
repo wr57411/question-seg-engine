@@ -3,6 +3,8 @@
  * 实现见同目录 latex-display.js；红线：本目录不 import 引擎代码。
  */
 export function prettifyLatex(text: string): string;
+/** 展示用美化：公式交 KaTeX（vendored）；宽度模型/审计仍走 prettifyLatex。 */
+export function prettifyLatexForDisplay(text: string): string;
 export function separateOptionMarks(text: string): string;
 export function spaceEmptyParens(text: string): string;
 export function collapseImmediateRepeat(text: string): string;

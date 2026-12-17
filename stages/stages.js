@@ -9,7 +9,7 @@
 // latex-display.js / font-metrics.js / uncovered-layout.js 为本目录纯函数模块（无引擎依赖），
 // 分别负责公式展示美化、字号与全角宽度度量、解析遗漏标签落位（后两者的数学与证据见其头注释）。
 
-import { prettifyLatex } from "./latex-display.js";
+import { prettifyLatex, prettifyLatexForDisplay } from "./latex-display.js";
 import { baseFontOfPage, fontForRawBlock } from "./font-metrics.js";
 import { FRAMES_KEY, FRAMES_PARAM, applyFramesToCanvases, resolveFrames } from "./frames-toggle.js";
 // 纸面重建的**唯一实现**在 ./reconstruct.js（成品页 final/ 与本页共用，避免两套实现漂移）
@@ -502,7 +502,7 @@ function renderRaw(p) {
   renderDiscardedInto(c, p, CANVAS_W);
   for (const b of p.raw) {
     const node = posStyle(el("div", `blk blk-raw type-${b.type}`), b.bbox, p.width, p.height);
-    const shown = prettifyLatex(b.text);
+    const shown = prettifyLatexForDisplay(b.text);
     node.title = `[${TYPE_LABEL_CN(b.type)}] ${b.text}`;
     const txt = el("span", "txt");
     if (shown) txt.innerHTML = shown;
@@ -617,7 +617,7 @@ function showDetail(q, p) {
   }
   const texts = q.blocks.map((i) => p.blocks[i]?.text).filter(Boolean);
   const preview = el("p", "kv");
-  preview.innerHTML = `本页内容预览：${prettifyLatex(texts.join(" / ").slice(0, 200)) || "（无文本）"}`;
+  preview.innerHTML = `本页内容预览：${prettifyLatexForDisplay(texts.join(" / ").slice(0, 200)) || "（无文本）"}`;
   d.append(preview);
   d.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }

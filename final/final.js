@@ -27,7 +27,7 @@
 import { CANVAS_W, el, enc, mergeContext, optionDisplayBboxes, renderPaper } from "../stages/reconstruct.js";
 import { entryCrop, entrySegments, fitEntryCrops } from "./entry-paper.js";
 import { pickQuestionAt } from "./pick-hit.js";
-import { prettifyLatex } from "../stages/latex-display.js";
+import { prettifyLatex, prettifyLatexForDisplay } from "../stages/latex-display.js";
 import { FRAMES_KEY, FRAMES_PARAM, applyFramesToCanvases, resolveFrames } from "../stages/frames-toggle.js";
 import { tagSection } from "./tag-panel.js";
 import { anchorOf, loadBindings, loadLibrary, reconcile, saveBindings, saveLibrary, tagIdsFor } from "./tag-store.js";
@@ -474,7 +474,7 @@ function flowPaper(p) {
       const para = el("p", "flow-p");
       // prettifyLatex 返回 HTML 片段（分式/根号/上下标），与纸面同一个渲染函数
       // （text 段由 groupParagraphs 构造时必带 text ⇒ 边界收窄，不产生运行时代码）
-      para.innerHTML = prettifyLatex(/** @type {string} */ (item.text));
+      para.innerHTML = prettifyLatexForDisplay(/** @type {string} */ (item.text));
       wrap.append(para);
       continue;
     }
@@ -2061,11 +2061,11 @@ function textFallback(stem, options, images, doc) {
   /** @type {HTMLElement[]} */
   const out = [];
   const stemBox = el("div", "stem");
-  stemBox.innerHTML = prettifyLatex(stem ?? "");
+  stemBox.innerHTML = prettifyLatexForDisplay(stem ?? "");
   out.push(stemBox);
   for (const o of options ?? []) {
     const line = el("div", "opt");
-    line.innerHTML = `<b>${o.key}．</b>${prettifyLatex(o.text)}`;
+    line.innerHTML = `<b>${o.key}．</b>${prettifyLatexForDisplay(o.text)}`;
     out.push(line);
   }
   const strip = figStrip(images, doc, "图片");

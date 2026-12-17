@@ -25,6 +25,10 @@
 
 ## 0. 当前交接（2026-12-14 · B-103 组卷页排版与成品页对齐已完成）
 
+**2026-12-17 反馈 #27 二轮（`fb-20261217T051638-6kcr`：公式改用 KaTeX）**：
+- 用户反馈 D 选项大根号仍不像原书，要求用成熟 LaTeX 渲染方案。落地：`stages/vendor/katex/`（KaTeX 0.19.1 MIT，`katex.js`+`katex.min.css`+20 woff2+LICENSE，920KB，离线无 CDN）；`stages/latex-display.js` 新增 `prettifyLatexForDisplay`（`$...$`→`katex.renderToString`，失败回退旧 desugar；旧 `prettifyLatex` 保持为宽度/审计模型口径不动）；展示 4 处调用点（reconstruct/stages/final/picked）切换 + 4 页 CSS 链接；`.blk .katex{font-size:1em}` 压回原卷字号（越界块 133→138，对比 1.21em 的 169）。锁：`tests/katex-display.test.ts` 7 例。`npm run check` EXIT 0。
+- 详见 `DECISIONS §143`。
+
 **2026-12-17 反馈 #28 修复（`fb-20261217T052418-y0da`：p22 第5题 A/B 比 C/D 字小 + 反馈截图悬浮预览）**：
 - 字号非「没重导」（展示层运行时算）：p22 q5 A/B 与图 overlap → `reflowAroundImages` 压到 9pt（10.81px），C/D 走选项基准 15.06px；D-140 题内字号统一目标只看原 bbox 宽/中位数且下夹 mn 顶回，非绕排行没纳入。
 - 修：`stages/reconstruct.js#unifiedBodyFonts` 接 `reflow`，目标受绕排块可容纳字号上限（仅 em≥6 实质行）约束、下夹取 min(mn, 绕排净字号) ⇒ 目标≤cap 不新增折行（growth=0）。全册模拟仅 5 题受影响（p22q5/p35q6/p59q7/p111q1/p185q4）全部减小；浏览器复核 p22q5 全题 10.8121px、p59/p111/p185 统一 10.81px；p35 因页内既有块 80/81 超底触发整页回退未带入（既有问题）。

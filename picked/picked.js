@@ -28,7 +28,7 @@
  */
 
 import { el, enc, renderPaper } from "../stages/reconstruct.js";
-import { prettifyLatex } from "../stages/latex-display.js";
+import { prettifyLatex, prettifyLatexForDisplay } from "../stages/latex-display.js";
 import {
   addToOrder,
   applyFilters,
@@ -811,7 +811,7 @@ function answerBodyOf(item) {
   const box = el("div", "pf-answer-body");
   if (item.answerText) {
     const p = el("p", "pf-answer-text");
-    p.innerHTML = prettifyLatex(item.answerText);
+    p.innerHTML = prettifyLatexForDisplay(item.answerText);
     box.append(p);
   } else if (item.answerKey) {
     box.append(el("p", "pf-answer-text", item.answerKey));

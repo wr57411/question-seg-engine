@@ -17,6 +17,8 @@
  * （测试用例全部取自真实样张噪声公式）。
  */
 
+import katex from "./vendor/katex/katex.js";
+
 /** @type {Record<string,string>} */
 const GREEK = {
   alpha: "α", beta: "β", gamma: "γ", delta: "δ", Delta: "Δ",
@@ -449,4 +451,100 @@ export function findCommandAmbiguities(text) {
     }
   }
   return found;
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+ * 展示用 KaTeX 渲染（fb-20261217T051638-6kcr 二轮：用户指出嵌套根号仍不像原书）
+ * ──────────────────────────────────────────────────────────────────────────
+ * 旧 `prettifyLatex` 是自研的 LaTeX→HTML 子集渲染（等价类/样式简化）：单行分式/小根号
+ * 可读，但 `\sqrt{\frac{..}{..}}` 这类**二维根号里套分式**画不出原书的大根号外形，
+ * 上一轮只改 CSS 仍是「小 √ + 横线」。2026-12-17 用户要求：「数学公式渲染有成熟方案，
+ * 为什么要自己现写代码」。
+ *
+ * 决策：**展示层公式改用 KaTeX**（vendored 到 `stages/vendor/katex/`，MIT，无构建/无网络依赖）。
+ * 职责边界：
+ *   - `prettifyLatex`（旧）**保留不动**：它是**宽度/字号模型**的口径（`renderedTextOf`
+ *     = stripTags(prettifyLatex(text))，被 font-metrics / audit-render / 测试锁定）——
+ *     只换「画给用户看的 HTML」，不牵动字号估算与数据审计。
+ *   - `prettifyLatexForDisplay`（本函数）：展示层专用；`$...$` 公式段交 KaTeX.renderToString
+ *     （失败/非法 LaTeX 回退旧 desugar，绝不漏出源码也绝不显示红字报错）；非公式文本仍
+ *     escapeHtml + `separateOptionMarks`（选项标记补间距）/`spaceEmptyParens`（空括号补距）。
+ *   同一公式字符串带缓存（全书同一公式高频重复）。
+ * ══════════════════════════════════════════════════════════════════════════ */
+
+/** @type {Map<string, string>} */
+const katexDisplayCache = new Map();
+const KATEX_CACHE_MAX = 5000;
+
+/** @param {string} tex @returns {string} */
+function renderMathDisplay(tex) {
+  const hit = katexDisplayCache.get(tex);
+  if (hit !== undefined) return hit;
+  let html = "";
+  try {
+    html = katex.renderToString(tex, {
+      throwOnError: true,
+      strict: "ignore",
+      output: "html",
+      displayMode: false,
+      trust: false,
+    });
+  } catch {
+    // KaTeX 解析不了（截断/残缺 LaTeX）：退回旧渲染，保证内容可见
+    html = desugar(tex).replace(/~/g, " ");
+  }
+  if (katexDisplayCache.size >= KATEX_CACHE_MAX) katexDisplayCache.clear();
+  katexDisplayCache.set(tex, html);
+  return html;
+}
+
+/** 非公式文本片段：转义 + 选项标记间距（与 prettifyLatex 相同的展示层变换）。
+ * @param {string} s @returns {string} */
+function displayTextChunk(s) {
+  return spaceEmptyParens(separateOptionMarks(escapeHtml(s)));
+}
+
+/**
+ * 展示用美化（**会显示给用户的 HTML**；宽度/审计口径仍走 `prettifyLatex`）。
+ * 结构与 `prettifyLatex` 同构，只把 `$...$` 段（及无 `$` 的整块公式）换成 KaTeX。
+ * @param {string} text
+ * @returns {string}
+ */
+export function prettifyLatexForDisplay(text) {
+  if (!text) return text;
+  text = collapseImmediateRepeat(text);
+  let out = "";
+  if (!text.includes("$")) {
+    if (!LOOKS_LATEX.test(text)) return displayTextChunk(text);
+    // 整块裸公式（MinerU interline 公式块等）：整块交 KaTeX；失败回退旧渲染
+    let html = "";
+    try {
+      html = katex.renderToString(text, {
+        throwOnError: true,
+        strict: "ignore",
+        output: "html",
+        displayMode: false,
+        trust: false,
+      });
+    } catch {
+      html = spaceEmptyParens(separateOptionMarks(desugar(text).replace(/~/g, " ")));
+    }
+    return html;
+  }
+  let i = 0;
+  let inFormula = false;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === "$") {
+      inFormula = !inFormula;
+      i++;
+      continue;
+    }
+    let j = text.indexOf("$", i);
+    if (j === -1) j = text.length;
+    if (inFormula) out += renderMathDisplay(text.slice(i, j));
+    else out += displayTextChunk(text.slice(i, j));
+    i = j;
+  }
+  return out;
 }

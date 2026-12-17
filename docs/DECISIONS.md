@@ -5517,3 +5517,23 @@ OCR+layout 双漏标题行，需逐页图 corrections 或进一步规则治理�
   - 真实浏览器（成品页）：p22 q5 八块全部 `10.8121px`（`white-space:nowrap`，无换行）；p59 q7 / p111 q1 / p185 q4 同题全部统一到 `10.81px`，无块越画布。p35 q6 仍不统一：该页有无关块 80/81 本就顺延到画布底外（bottom +3/+37px）⇒ `onUnifyClip` 触发整页 `renderInto(false)` 回退按原字号重画（既有超底问题，非本轮引入，如需修归顺延/裁切治理）。
   - 回归锁：`tests/render-feedback-fixes.test.ts` 新增 p22 q5 真实块夹具用例（断言 8 块 `.txt` 字号相等、落在绕排上限附近 9–12px、无块被挂 `white-space:normal`）。
 - D-143-3（反馈截图悬浮大图预览，`final/feedback.js`）：单例 `#fbk-shot-pop`（`position:fixed; pointer-events:none`，图片最大 `min(560px,78vw) × 68vh`），悬停（`mouseenter/mouseleave`）显示/隐藏，点按缩略图可钉住/再点取消（触屏无 hover 可用），点别处 / 滚动 / 改窗 / Esc 收起；锚点优先上方，放不下放下方，横向夹在视口内；图片加载完重定位；挂到待提交缩略图 `.fbk-thumb` 与「我的反馈」`.fbk-shot`，加 `cursor: zoom-in`；不挡「清除」按钮。实测 CDP：88×60 缩略图悬停浮出 570px 宽 800×500 大图且在视口内、移开隐藏、点按钉住、点外/Esc 收起、列表截图悬停同样生效；多截图 2→清除首张 1→再追加 2 行为不变。
+
+## 143. 展示层数学公式改用 KaTeX（vendored）—— 停止自研渲染（反馈 #27 二轮，2026-12-17）
+
+**触发**：上一轮（§142 D-142-3）只给自研 `\sqrt` 加了 inline-flex CSS，用户刷新后指出「D 选项最外面的根号公式跟原来的完全不一样」并质疑：「数学符号公式的渲染没有成熟的方案吗？像 LaTeX 数学符号渲染为什么要自己去现写代码呢？直接借鉴成熟方案不好很多吗？」
+**根因（自研渲染器的能力上限）**：`prettifyLatex` 的 `\sqrt` 是 `√` 字面符 + `border-top` 上划线——只能表达单行根号；`\sqrt{\frac{..}{..}}` 这种**根号包二维分式**（原书大根号）无论怎么调 CSS 都画不出原貌（√ 字形不会随内容拉高）。不是「再调一下参数」能解决的。
+
+**决策**：
+- D-143-1（展示公式外包给 KaTeX，vendored 离线）：`stages/vendor/katex/` 放 KaTeX **0.19.1** MIT 发行文件：`katex.js`（`katex.mjs` 改名，ES module，Node/浏览器同源）、`katex.min.css`、`fonts/*.woff2`（20 个，296KB）、`LICENSE`、最小 `katex.d.ts`（供 `tsconfig.viewer.json` checkJs）。总 920KB 入库；无 npm 运行时依赖、无网络/CDN（离线/局域网可用）、无构建。
+- D-143-2（展示渲染与宽度模型分家——关键边界）：新增 `prettifyLatexForDisplay(text)`（`stages/latex-display.js`）用于**展示给用户的 HTML**：`$...$` 段与无 `$` 裸公式整块交 `katex.renderToString(tex, {throwOnError:true, strict:"ignore", output:"html", displayMode:false, trust:false})`；抛错（截断/残缺 LaTeX）回退旧 `desugar`（绝不漏源码、不出红字 `katex-error`）；文本段保持 `escapeHtml + separateOptionMarks + spaceEmptyParens`；公式结果按串缓存（上限 5000）。
+  - 旧 `prettifyLatex` **一字不动**：它是 `renderedTextOf` / `emWidthOf` / `clampByWidth` / `audit-render.mjs` / 测试的**宽度与字号模型口径**（线性纯文本投影）。若让宽度模型吃 KaTeX HTML（含 strut/style/MathML），字号估算与回归基线会整体漂移；故展示渲染与度量口径显式分离（测试锁 `tests/katex-display.test.ts`）。
+- D-143-3（调用点切换）：展示层所有 innerHTML 改走 `prettifyLatexForDisplay`：`stages/reconstruct.js`（blockNode 正文 + 表格单元格 + 丢弃块）、`stages/stages.js`（raw 阶段 + 题目预览）、`final/final.js`（段落流 + 题目详情 stem/options）、`picked/picked.js`（答案解析）。4 个页面（`stages/index.html`、`final/index.html`、`templates/display-page.html`、`picked/index.html`）加 `/stages/vendor/katex/katex.min.css` 链接（view-server 静态白名单含 `/stages`，字体 MIME `font/woff2` 已支持）。
+- D-143-4（字号压回 1em）：KaTeX 默认 `.katex{font-size:1.21em}`（按西文 x-height 配比），原卷公式字号与正文同级；且 1.21em 撑高行盒会把 `height:auto` 的换行块撑高产生级联顺延。加 `.blk .katex{ font-size:1em }`（函数行 `.blk .katex .mathnormal` 显式校回 `KaTeX_Math`）。
+  - 实测 2023 合订本 19,903 块显示几何（KaTeX 全量）：1.21em 时越出画布底 133→169 块（+36）；压回 1em 后 138（+5），最大越界 134.9→139.3pt（与原基线同量级）。
+- D-143-5（回归锁）：`tests/katex-display.test.ts`（7 例）：p16 q2 D 形态出 `.katex/katex-html` 无 MathML/无自研 sqrt span；文本段补距保持；非法公式回退 `x+y` 不漏 `\`、无 `katex-error`；裸公式整块走 KaTeX；`prettifyLatex` 仍旧口径（不含 katex）；vendor 文件/字体/4 页 CSS 链接/无 CDN；展示层 innerHTML 不得再直接调用 `prettifyLatex(`（结构锁）。
+- D-143-6（旧 CSS 去留）：`.blk .sqrt{inline-flex}`（§142 D-142-3）保留为 KaTeX 失败回退路径样式，不撤。
+
+**实测（2026-12-17）**：
+- 成品页 `#pg-16` 截图：题2 D 选项现为大根号 `\sqrt{\frac{D²v₀}{\sqrt{v₀²+2gH}}}` 完整原貌（与原书一致）；B 分式、A、C 图块正常；题1 四选项同行仍保持。
+- 抽页 8/10/85/139 截图：分式/根号/公式与正文协调，无叠字；整册加载 ready 2.4s→3.2s（+0.55s，19903 块、5357 公式）；DOM 体积由 ~5.4MB →（未逐字节记录）。
+- `npm run check` EXIT 0（凭证 `30cc8b7992bcd4c7`）；`npm test` 883→890 例全过。`tests/katex-display.test.ts` 7/7。

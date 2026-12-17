@@ -736,3 +736,9 @@ main { max-width: 980px; margin: 0 auto; padding: 12px 20px 40px; }
 .page-float.next { transform: translateY(calc(-50% + 28px)); }
 .page-float:disabled { opacity: .35; cursor: default; }
 .page-float[hidden] { display: none; }
+
+/* ── KaTeX 展示公式（2026-12-17，vendored 于 stages/vendor/katex/）──────────
+   只覆盖字号：KaTeX 默认 font-size:1.21em（按西文 x-height 配比放大），原卷公式字号
+   与正文同级（≈1em）；放大还会撑高行盒、级联推挤下方块。1em 与原书/旧渲染口径一致。 */
+.blk .katex { font-size: 1em; }
+.blk .katex .mathnormal { font-family: KaTeX_Math, KaTeX_Main, "Songti SC", serif; }
