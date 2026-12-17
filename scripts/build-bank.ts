@@ -35,7 +35,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { alignQuestionSequence, orderAnswerQuestions } from "./lib/bank-align.js";
+import { alignQuestionSequence, orderAnswerQuestions, pairResidualByContent } from "./lib/bank-align.js";
 import { buildReviewQueue, type ReviewNote } from "./lib/review-queue.js";
 
 /**
@@ -357,7 +357,29 @@ for (const ch of chapters) {
     alignmentRows.push(`| 章${ch || "?"} | ${qs.length} | 0 | 0 | ${qs.length}/0 | 答案册无该章，全部未配 |`);
     continue;
   }
-  const r = alignQuestionSequence(qs, as);
+  const r0 = alignQuestionSequence(qs, as);
+  const residual = pairResidualByContent(r0.skippedQuiz, r0.skippedAns);
+  // 残余配对必须与 DP 已配对结果保持全局单调（不能插到已有配对之间造成交叉）
+  const qPos = new Map(qs.map((q, i) => [q.id, i]));
+  const aPos = new Map(as.map((a, i) => [a.id, i]));
+  const basePairs = r0.pairs.map((p) => ({ q: qPos.get(p.quiz.id) ?? -1, a: aPos.get(p.ans.id) ?? -1 }));
+  const keptResidual = residual.pairs.filter((p) => {
+    const qi = qPos.get(p.quiz.id) ?? -1;
+    const ai = aPos.get(p.ans.id) ?? -1;
+    if (qi < 0 || ai < 0) return false;
+    for (const bp of basePairs) {
+      if (bp.q < qi && bp.a >= ai) return false;
+      if (bp.q > qi && bp.a <= ai) return false;
+    }
+    return true;
+  });
+  const keptIds = new Set(keptResidual.map((p) => `${p.quiz.id}|${p.ans.id}`));
+  const droppedResidual = residual.pairs.filter((p) => !keptIds.has(`${p.quiz.id}|${p.ans.id}`));
+  const r = {
+    pairs: [...r0.pairs, ...keptResidual],
+    skippedQuiz: [...residual.skippedQuiz, ...droppedResidual.map((p) => p.quiz)],
+    skippedAns: [...residual.skippedAns, ...droppedResidual.map((p) => p.ans)],
+  };
   const ansNumbers = new Set(as.map((a) => String(a.number)));
 
   for (const { quiz: q, ans: a } of r.pairs) {

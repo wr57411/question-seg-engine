@@ -253,3 +253,69 @@ export function alignQuestionSequence<T extends AlignQuestion>(
   skippedAns.reverse();
   return { pairs, skippedQuiz, skippedAns };
 }
+
+
+/**
+ * 残余内容配对（2026-12-16）：DP 因题号/节标题失配跳过、但两侧残余里**互为最佳且内容重合足够高**的条目。
+ * 典型：题册按大题连续编号（如 #14）而答案册按题组重新编号（如 #4），结构分不够、内容重合 ≥0.25。
+ * 判据保守：互为主最佳（mutual best）+ sim ≥ 阈值（默认 0.25），且配对保持原有顺序（不交叉）。
+ */
+export function pairResidualByContent<T extends AlignQuestion>(
+  skippedQuiz: T[],
+  skippedAns: T[],
+  threshold = 0.25,
+): { pairs: AlignPair<T>[]; skippedQuiz: T[]; skippedAns: T[] } {
+  if (!skippedQuiz.length || !skippedAns.length) return { pairs: [], skippedQuiz, skippedAns };
+  const qBag = skippedQuiz.map((q) => stemBigrams(q.stem));
+  const aBag = skippedAns.map((a) => stemBigrams(a.stem));
+  const simAt = (i: number, j: number): number => contentOverlap(qBag[i]!, aBag[j]!);
+  const usedQ = new Set<number>();
+  const usedA = new Set<number>();
+  const picked: { qi: number; aj: number; sim: number }[] = [];
+  for (let i = 0; i < skippedQuiz.length; i++) {
+    let bestJ = -1;
+    let bestSim = -1;
+    for (let j = 0; j < skippedAns.length; j++) {
+      const s = simAt(i, j);
+      if (s > bestSim) {
+        bestSim = s;
+        bestJ = j;
+      }
+    }
+    if (bestJ < 0 || bestSim < threshold) continue;
+    // 答案侧也要认为 i 是最佳（互为主最佳）
+    let bestI = -1;
+    let bestISim = -1;
+    for (let k = 0; k < skippedQuiz.length; k++) {
+      const s = simAt(k, bestJ);
+      if (s > bestISim) {
+        bestISim = s;
+        bestI = k;
+      }
+    }
+    if (bestI !== i) continue;
+    if (usedQ.has(i) || usedA.has(bestJ)) continue;
+    usedQ.add(i);
+    usedA.add(bestJ);
+    picked.push({ qi: i, aj: bestJ, sim: bestSim });
+  }
+  // 保序：按答案位置排序后过滤交叉（只保留单调递增的配对）
+  picked.sort((x, y) => x.aj - y.aj);
+  const pairs: AlignPair<T>[] = [];
+  const keptQ = new Set<number>();
+  const keptA = new Set<number>();
+  let lastQi = -1;
+  for (const p of picked) {
+    if (p.qi <= lastQi) continue;
+    lastQi = p.qi;
+    keptQ.add(p.qi);
+    keptA.add(p.aj);
+    pairs.push({ quiz: skippedQuiz[p.qi]!, ans: skippedAns[p.aj]!, score: p.sim, sim: p.sim });
+  }
+  pairs.sort((x, y) => skippedQuiz.indexOf(x.quiz) - skippedQuiz.indexOf(y.quiz));
+  return {
+    pairs,
+    skippedQuiz: skippedQuiz.filter((_, i) => !keptQ.has(i)),
+    skippedAns: skippedAns.filter((_, j) => !keptA.has(j)),
+  };
+}

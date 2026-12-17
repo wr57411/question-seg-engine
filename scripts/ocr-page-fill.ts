@@ -31,7 +31,8 @@
  * 凭据：env `PADDLEOCR_MCP_AISTUDIO_ACCESS_TOKEN`，或从 `~/.workbuddy-ai/mcp.json` 读。
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { emWidthOf } from "../stages/font-metrics.js";
 import { cleanOcrLines, medianLineHeightPt } from "./ocr-lib.js";
@@ -199,27 +200,60 @@ let jobFetched = false;
 async function fetchAllPageTexts(): Promise<void> {
   if (jobFetched) return;
   jobFetched = true;
+  // 局部重跑（--pages）只提交选中的缺页，避免为了补 1 页等整本 187/328 页 OCR。
+  // 缓存页不重复提交；qpdf 子集失败才退回整本 PDF（慢但不静默失败）。
+  const need = PAGES
+    ? [...PAGES]
+        .filter((pno) => FORCE || !existsSync(join(PAGE_DIR, `p${String(pno).padStart(2, "0")}.txt`)))
+        .sort((a, b) => a - b)
+    : null;
+  if (need && need.length === 0) return;
+  let inputPdf = PDF;
+  let tmpDir: string | null = null;
+  let subsetUsed = false;
+  if (need && need.length > 0) {
+    try {
+      tmpDir = mkdtempSync(join(tmpdir(), "ocr-page-subset-"));
+      const sub = join(tmpDir, "subset.pdf");
+      execFileSync("qpdf", ["--empty", "--pages", PDF, need.join(","), "--", sub], { stdio: "ignore" });
+      inputPdf = sub;
+      subsetUsed = true;
+      console.log(`整页 OCR：只提交选中缺页 ${need.join(",")}（qpdf 子集 ${need.length} 页，不等整本）`);
+    } catch (e) {
+      console.warn(`  ⚠ 选中页子集构造失败（${String((e as Error)?.message ?? e).slice(0, 120)}），退回整本 PDF`);
+      if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
+      tmpDir = null;
+      inputPdf = PDF;
+    }
+  }
   console.log("整页 OCR：作业 API（PaddleOCR-VL-1.6，只取 markdown）…");
   let pages;
   try {
     const job = await runJob({
       model: "PaddleOCR-VL-1.6",
-      filePath: PDF,
+      filePath: inputPdf,
       onProgress: (m: string) => console.log(m),
     });
     pages = parseDocParsingJsonl(job.jsonl);
   } catch (e) {
+    if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
     throw new Error(
       "整页 OCR 不可用：作业 API 调用失败 —— " + String(e).slice(0, 300) + "\n" +
         "  请检查 PADDLEOCR_MCP_AISTUDIO_ACCESS_TOKEN / 网络 / 额度。\n" +
         "  本步骤**不回退 MCP 通道**（2026-12-07 用户定案）：要么修好 API，要么显式接受「整页补行不跑」。",
     );
   }
+  if (subsetUsed && need && pages.length !== need.length) {
+    if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
+    throw new Error(`选中页 OCR 返回页数不符：请求 ${need.length} 页，返回 ${pages.length} 页（不猜映射）`);
+  }
   mkdirSync(PAGE_DIR, { recursive: true });
   for (const pg of pages) {
-    const stem = `p${String(pg.page + 1).padStart(2, "0")}`;
+    const orig = subsetUsed && need ? (need[pg.page] ?? pg.page + 1) : pg.page + 1;
+    const stem = `p${String(orig).padStart(2, "0")}`;
     writeFileSync(join(PAGE_DIR, `${stem}.txt`), pg.markdown ?? "");
   }
+  if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
   console.log(`整页 OCR 完成：${pages.length} 页（markdown 已落 ocr-page/pNN.txt）`);
 }
 

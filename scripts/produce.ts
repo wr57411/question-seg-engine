@@ -46,6 +46,7 @@ import {
 } from "./lib/produce-lib.js";
 import { assertPaidChannel } from "./oxr-client.js";
 import { PAIR_QUALITY_MIN, pairQualityByDoc } from "./pair-quality.js";
+import { repairPair } from "./lib/pair-repair.js";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const OUT_ROOT = join(ROOT, "data", "out");
@@ -565,7 +566,28 @@ async function processPair(
   const bankRes = runNodeScript("scripts/bank-all.ts", [], bankLog);
 
   // 5) 按本对产物判定（bank-all 可能因其他旧绑定失败而非 0，本对仍可能通过）
-  const ev = evaluatePair(pair.quizDoc, pairStartMs);
+  let ev = evaluatePair(pair.quizDoc, pairStartMs);
+  // 5.1) 配对率未到 100%：自动重导两册（复用 layout + OCR 答案条目补回）后重跑配对。
+  //      新书首次生产时 daily 已用新导出器；这里覆盖「既有产物被跳过/旧引擎产物」的情况。
+  if (ev.ok && ev.unpaired && Number(ev.unpaired.matched ?? 0) < Number(ev.unpaired.total ?? 0)) {
+    const repairStart = Date.now();
+    const rr = repairPair(pair.quizDoc, pair.answerDoc, { reexport: true, ocrMissing: false });
+    const ev2 = evaluatePair(pair.quizDoc, repairStart);
+    const prefix = rr.docs.reduce((a, d) => a + d.prefixRepaired, 0);
+    const tail = rr.docs.reduce((a, d) => a + d.tailInjected, 0);
+    const ghost = rr.docs.reduce((a, d) => a + d.ghostsRemoved, 0);
+    const repairNote =
+      `自动修复：题号前缀 ${prefix} · 页尾标题 ${tail} · 幽灵块 ${ghost}；` +
+      `配对 ${ev.unpaired.matched ?? "?"}/${ev.unpaired.total ?? "?"} → ${ev2.unpaired?.matched ?? "?"}/${ev2.unpaired?.total ?? "?"}`;
+    if (ev2.ok) {
+      ev = ev2;
+      ev.notes.push(repairNote);
+    } else {
+      ev.notes.push(`${repairNote}（修复后复核未通过，保留修复前结果）`);
+    }
+    emit({ step: "pair", status: "ok", detail: { repair: repairNote } });
+    console.log(`  ↻ ${repairNote}`);
+  }
   if (!ev.ok) {
     let cleanup = "";
     if (backupPath) {

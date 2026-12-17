@@ -85,11 +85,18 @@ test("序号守卫：序号连续时仍认（数字 + 空格 + 汉字）", () =>
   assert.equal(m.ok && m.captured, "2");
 });
 
-test("序号守卫：题号归 1（组内重启）时仍认，即使上一题不是 0", () => {
-  const m = matchFirstLine("1 一个简易风速测量仪", 7);
-  assert.equal(m.ok && m.kind, "question_no");
-  assert.equal(m.ok && m.captured, "1");
-});
+test(
+  "序号守卫：上一题是 6 时「1 一个…」不再当题号（2026-12-15 用户核查定案）",
+  () => {
+    // 合订本答案册实证：解析续行 `1 所示…` / `1 滴油酸…` 开头「1」被旧例外（num===1 无条件放行）
+    // 切成假题，#7→#8、#4→#5 被钉断。真正的节重启由调用方在节/章标题后传 null，不走这个例外。
+    const m = matchFirstLine("1 一个简易风速测量仪", 7);
+    assert.notEqual(m.ok && m.kind, "question_no");
+    const restart = matchFirstLine("1 一个简易风速测量仪", null);
+    assert.equal(restart.ok && restart.kind, "question_no");
+    assert.equal(restart.ok && restart.captured, "1");
+  },
+);
 
 test("序号守卫：无上下文（null）时不拦，保持既有行为", () => {
   const m = matchFirstLine("10 月 5 日晚,我国多地出现绝美极光", null);

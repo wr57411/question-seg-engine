@@ -1,0 +1,25 @@
+{
+  "docId": "物理_高考基础练-答案解析",
+  "generatedAt": "2026-12-16T13:55:00+08:00",
+  "basis": "由 6维解析册 p83-173 拆出的高考基础练答案分册：OCR 全文 p28（原书 p110）首行有「专题七 动量守恒定律」，layout 漏掉该标题块；补入后本节答案不再并进专题六",
+  "counts": {
+    "replace": 0,
+    "replace_text": 0,
+    "split": 0,
+    "insert": 1,
+    "body-hole": 1,
+    "total": 1
+  },
+  "items": [
+    {
+      "page": 28,
+      "kind": "insert",
+      "source": "body-hole",
+      "text": "专题七 动量守恒定律",
+      "bbox": [60, 40, 280, 58],
+      "evidence": "ocr-page-fill.json 原书 p109 首行「专题七 动量守恒定律」；layout 该页从「考点1 动量和动量定理」开始，缺专题标题；补入后该节答案归入专题七，与题册《高考基础练》专题七对齐",
+      "from": "layout 漏识专题标题（OCR 有）",
+      "verified": true
+    }
+  ]
+}

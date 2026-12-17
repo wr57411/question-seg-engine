@@ -135,7 +135,7 @@ import {
  *
  * @typedef {{ level: string, short?: string, issues?: string[] }} HealthInfo meta.json 体检结论（本文件读的部分）
  * @typedef {{ questions?: number, pages?: number, ocrFilled?: number }} DocStats meta.json stats（只读这三个键）
- * @typedef {{ id: string, label: string, kind: string, examined: boolean, stats: DocStats | null, health: HealthInfo | null }} DocMeta /api/docs 的一项（形状见 scripts/view-server.ts listDocs）
+ * @typedef {{ id: string, label: string, kind: string, examined: boolean, stats: DocStats | null, health: HealthInfo | null, keyBook?: boolean, keyOrder?: number, keyTitle?: string, keySeries?: string, keyRole?: string, keyPair?: string }} DocMeta /api/docs 的一项（形状见 scripts/view-server.ts listDocs）
  *
  * @typedef {import("./tag-store.js").Tag} Tag
  * @typedef {import("./tag-store.js").DocTags} DocTags
@@ -219,10 +219,9 @@ const state = {
   paneW: CANVAS_W,
   audit: false,
   frames: false, // 块边框（文本长条框/图片虚线框）：与 stages 共用解析，默认关；本轮只在 main() 按 URL/storage 落位
-  ocrStyle: false, // OCR 补入行的绿色候选样式：**默认关**（成品页要干净，需要核查时勾选）
-  // OCR 补行（引擎漏识别、由 OCR 补出来的**候选行**）：默认**不画**（`DECISIONS §91`）。
-  // 整页 OCR 来源没有位置信息，硬配回洞会错位（用户实测：表格单元格的文字被画到页眉）。
-  ocrFill: false,
+  ocrStyle: true, // 兼容别名：与 ocrFill 同源（2026-12-15 统一口径：一个开关管显示+样式）
+  // OCR 补行：**默认开**（2026-12-15 用户定，与 stages 同口径）。开=绿色呈现，关=真隐藏只看 OXR。
+  ocrFill: true,
   bank: null,
   snap: null, // 当前文档的整册快照：面板按原卷坐标裁条目要用
   snaps: new Map(), // 另一册的快照缓存（按需拉，见 snapshotOf）
@@ -467,7 +466,8 @@ function sameParagraph(prevBlk, prevText, blk, text) {
 function flowPaper(p) {
   const wrap = el("div", "flow-page");
   const ctx = mergeContext(p);
-  for (const item of groupParagraphs(p.blocks, ctx)) {
+  const blocks = state.ocrFill ? p.blocks : p.blocks.filter((b) => !b.ocr); // OCR 关：注入块真隐藏（与纸面同口径）
+  for (const item of groupParagraphs(blocks, ctx)) {
     const blk = item.blk;
     if (item.kind === "text") {
       const para = el("p", "flow-p");
@@ -517,7 +517,9 @@ function paper(p) {
     paneW: state.paneW,
     diagnostics: state.audit,
     candidateStyle: state.ocrStyle,
+    correctionStyle: state.audit, // 人工修正琥珀虚线框属审计标记：成品页默认不画，勾「审计标记」才显示
     ocrFill: state.ocrFill,
+    showOcr: state.ocrFill,
     onChipClick: (q, page) => {
       if (state.pickMode) pickQuestion(q, page);
       else void openSheet(q, page);
@@ -2083,7 +2085,7 @@ function cropOf(snap, qid, doc, w) {
   try {
     // `holes`/`foreignBlocks` 是 entryCrop 的**声明契约**（entry-paper.js:326-327），
     // 但其导出签名只到 `HTMLElement | null` ⇒ 调用点按契约收窄（d.ts 遮蔽债 HANDOFF §6-29 同源问题）
-    return /** @type {CropBox} */ (entryCrop(segs, doc, w, { candidateStyle: state.ocrStyle }));
+    return /** @type {CropBox} */ (entryCrop(segs, doc, w, { candidateStyle: state.ocrFill, showOcr: state.ocrFill }));
   } catch (e) {
     console.warn("按原卷裁切失败，退回文本：", String(e).slice(0, 80));
     return null;
@@ -2263,6 +2265,7 @@ async function loadDoc(doc) {
     state.data = /** @type {Snap} */ (await fetchJson(`/data/out/${enc(doc)}/stages.json`));
     state.doc = doc;
     /** @type {HTMLSelectElement} */ ($("doc-pick")).value = doc;
+    syncDocPicker();
     /** @type {HTMLAnchorElement} */ ($("lnk-stages")).href = `/stages/?doc=${enc(doc)}&stage=6&page=1`;
     /** @type {HTMLAnchorElement} */ ($("lnk-viewer")).href = `/viewer/?doc=${enc(doc)}`;
     /** @type {HTMLAnchorElement | null} */ ($("lnk-picked"))?.setAttribute("href", `/picked/?doc=${enc(doc)}`);
@@ -2569,6 +2572,130 @@ function restorePosition() {
   flash(`已回到上次位置：第 ${p} 页`);
 }
 
+/* ── 文档切换：重点维护书籍跳转清单 + 其他书籍折叠子目录（2026-12-17）── */
+
+/** 当前选中卷的显示名（重点书用清单里的短名，其余用原 label）。 */
+function syncDocPicker() {
+  const pick = /** @type {HTMLSelectElement} */ ($("doc-pick"));
+  const cur = $("doc-pick-cur");
+  const menu = $("doc-pick-menu");
+  const d = DOCS.find((x) => x.id === pick.value);
+  if (cur) cur.textContent = d ? (d.keyTitle ?? d.label) : "选择文档";
+  if (!menu) return;
+  for (const row of Array.from(menu.querySelectorAll(".doc-row"))) {
+    if (!(row instanceof HTMLElement)) continue;
+    row.setAttribute("aria-selected", row.dataset.doc === pick.value ? "true" : "false");
+  }
+}
+
+function closeDocPicker() {
+  const menu = $("doc-pick-menu");
+  const btn = $("doc-pick-btn");
+  if (!menu || !btn) return;
+  menu.hidden = true;
+  btn.setAttribute("aria-expanded", "false");
+}
+
+/** 选一卷：写回隐藏 select 并触发 change（走 loadDoc 既有路径），然后收起菜单。
+ * @param {string} id */
+function chooseDoc(id) {
+  const pick = /** @type {HTMLSelectElement} */ ($("doc-pick"));
+  closeDocPicker();
+  if (!id || pick.value === id) return;
+  pick.value = id;
+  pick.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+/** 一行可选书籍（重点书带角色徽标）。
+ * @param {DocMeta} d */
+function docRow(d) {
+  const row = el("button", "doc-row", "");
+  row.type = "button";
+  row.setAttribute("role", "option");
+  row.dataset.doc = d.id;
+  row.title = d.label;
+  row.append(el("span", "doc-row-title", d.keyTitle ?? d.label));
+  if (d.keyRole) row.append(el("span", `doc-role ${d.keyRole}`, d.keyRole === "answer" ? "答案册" : "题册"));
+  row.addEventListener("click", () => chooseDoc(d.id));
+  return row;
+}
+
+/** 构建切换菜单：重点维护（按系列分组，置顶）+ 其他（折叠子目录，默认收起）。 */
+function buildDocPicker() {
+  const menu = $("doc-pick-menu");
+  const btn = $("doc-pick-btn");
+  if (!menu || !btn) return;
+  menu.replaceChildren();
+  const keys = DOCS.filter((d) => d.keyBook);
+  const others = DOCS.filter((d) => !d.keyBook);
+
+  if (keys.length) {
+    const head = el("div", "doc-menu-head", "");
+    head.append(el("span", "", "重点维护书籍（最新版）"), el("span", "doc-menu-count", `${keys.length} 本`));
+    menu.append(head);
+    /** @type {Map<string, DocMeta[]>} */
+    const bySeries = new Map();
+    for (const d of keys) {
+      const s = d.keySeries ?? "重点维护";
+      const list = bySeries.get(s) ?? [];
+      list.push(d);
+      bySeries.set(s, list);
+    }
+    for (const [series, list] of bySeries) {
+      const g = el("div", "doc-series", "");
+      g.append(el("div", "doc-series-name", series));
+      const rows = el("div", "doc-rows", "");
+      for (const d of list) rows.append(docRow(d));
+      g.append(rows);
+      menu.append(g);
+    }
+  }
+
+  if (others.length) {
+    const wrap = el("div", "doc-other", "");
+    const toggle = el("button", "doc-other-toggle", "");
+    toggle.id = "doc-other-toggle";
+    toggle.type = "button";
+    toggle.setAttribute("aria-expanded", "false");
+    toggle.append(
+      el("span", "doc-other-caret", "▸"),
+      el("span", "", `其他（历史 / 实验，${others.length} 本）`),
+    );
+    const list = el("div", "doc-other-list", "");
+    list.id = "doc-other-list";
+    list.hidden = true;
+    toggle.setAttribute("aria-controls", "doc-other-list");
+    for (const d of others) list.append(docRow(d));
+    toggle.addEventListener("click", () => {
+      list.hidden = !list.hidden;
+      toggle.setAttribute("aria-expanded", String(!list.hidden));
+      const caret = toggle.querySelector(".doc-other-caret");
+      if (caret) caret.textContent = list.hidden ? "▸" : "▾";
+    });
+    wrap.append(toggle, list);
+    menu.append(wrap);
+  }
+
+  if (!DOCS.length) menu.append(el("p", "doc-empty", "（没有可用文档）"));
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const open = menu.hidden;
+    menu.hidden = !open;
+    btn.setAttribute("aria-expanded", String(open));
+    if (open) syncDocPicker();
+  });
+  // 点在外面收起：用 composedPath 而不是 closest（浮层重绘后 target 可能已脱离 DOM）
+  document.addEventListener("click", (e) => {
+    if (menu.hidden) return;
+    if (e.composedPath().includes($("doc-pick-wrap"))) return;
+    closeDocPicker();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !menu.hidden) closeDocPicker();
+  });
+  syncDocPicker();
+}
+
 /* ── 交互 ── */
 
 function initBar() {
@@ -2588,7 +2715,11 @@ function initBar() {
     pick.disabled = true;
   }
   pick.value = state.doc;
-  pick.addEventListener("change", () => loadDoc(pick.value));
+  pick.addEventListener("change", () => {
+    syncDocPicker();
+    loadDoc(pick.value);
+  });
+  buildDocPicker();
 
   const jump = /** @type {HTMLInputElement} */ ($("jump"));
   jump.addEventListener("keydown", (e) => {
@@ -2609,13 +2740,12 @@ function initBar() {
   tFill.checked = state.ocrFill;
   tFill.addEventListener("change", (e) => {
     state.ocrFill = /** @type {HTMLInputElement} */ (e.target).checked;
+    state.ocrStyle = state.ocrFill;
+    try { localStorage.setItem("final.ocrfill", state.ocrFill ? "1" : "0"); } catch { /* 只本次会话 */ }
     renderBook();
   });
-  const tOcr = /** @type {HTMLInputElement} */ ($("t-ocr"));
-  tOcr.addEventListener("change", (e) => {
-    state.ocrStyle = /** @type {HTMLInputElement} */ (e.target).checked;
-    renderBook();
-  });
+  const tOcr = /** @type {HTMLInputElement} | null */ (document.getElementById("t-ocr"));
+  if (tOcr) tOcr.hidden = true; // 旧「样式」开关已并入 t-fill（同源），不再单独渲染
   const more = $("t-more");
   const menu = $("more-menu");
   more.addEventListener("click", (e) => {
@@ -2764,15 +2894,15 @@ async function main() {
   state.audit = qs.get("audit") === "1";
   // 默认**关**（2026-10-30 用户：成品页里成片的绿字没法看）。要看哪些行是 OCR 补的，
   // 勾工具栏「OCR 候选样式」或加 `?ocr=1` —— 能力保留，只是不再默认糊在脸上。
-  state.ocrFill = qs.get("fill") === "1";
-  state.ocrStyle = qs.get("ocr") === "1";
+  // OCR 开关统一口径（2026-12-15）：?fill=1/0 > storage > 默认开；?ocr=1 为旧链接兼容（强制开）
+  state.ocrFill = qs.get("fill") === "0" ? false : qs.get("fill") === "1" ? true : qs.get("ocr") === "1" ? true : (() => { try { const v = localStorage.getItem("final.ocrfill"); return v === "0" ? false : true; } catch { return true; } })();
+  state.ocrStyle = state.ocrFill;
   // 块边框与 stages 共用同一开关解析和记忆键；成品页本轮不加勾选框，只支持 ?frames=1/0 与既有记忆。
   state.frames = resolveFrames(qs.get(FRAMES_PARAM), () => localStorage.getItem(FRAMES_KEY));
   state.tagsOn = qs.get("tags") !== "0";
   await loadDocs();
   initBar();
   /** @type {HTMLInputElement} */ ($("t-audit")).checked = state.audit;
-  /** @type {HTMLInputElement} */ ($("t-ocr")).checked = state.ocrStyle;
   /** @type {HTMLInputElement} */ ($("t-fill")).checked = state.ocrFill;
   const asked = qs.get("doc") || DEFAULT_DOC;
   await loadBank();

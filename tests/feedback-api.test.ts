@@ -305,7 +305,7 @@ apiTest("create：旧条目被补成 #1，新条目拿下一个号并落优先�
   }, signal);
 });
 
-apiTest("set-priority：任何状态可改并回 no/priority；非法 400、不存在 404、null 清除；未知 action 列出全部 6 个", async (signal) => {
+apiTest("set-priority：任何状态可改并回 no/priority；非法 400、不存在 404、null 清除；未知 action 列出全部 7 个", async (signal) => {
   const FIXED_ID = "fb-20261121T000000-fix1";
   const OPEN_ID = "fb-20261122T000000-open1";
   const NONUM_ID = "fb-20261120T000000-nonum";
@@ -350,8 +350,8 @@ apiTest("set-priority：任何状态可改并回 no/priority；非法 400、不�
     assert.equal(rNoAction.status, 400);
     assert.equal(
       str(rNoAction.body, "error"),
-      "action 必须是 create|supplement|update|ask|answer|set-priority",
-      "未知/缺 action 的文案列出全部 6 个动作",
+      "action 必须是 create|supplement|update|ask|answer|set-priority|set-status",
+      "未知/缺 action 的文案列出全部 7 个动作",
     );
 
     const rNull = await c.post({ action: "set-priority", id: OPEN_ID, priority: null });
@@ -360,6 +360,37 @@ apiTest("set-priority：任何状态可改并回 no/priority；非法 400、不�
     rows = await listRows(c);
     assert.equal(byId(rows, OPEN_ID).hasPriority, false, "null 清除后条目不再带 priority 字段");
     assert.equal(byId(c.disk(), OPEN_ID).hasPriority, false, "磁盘上也没有 priority 键");
+  }, signal);
+});
+
+apiTest("set-status：用户手工标记已修 / 取消勾选重新打开；非法值 400、不存在 404", async (signal) => {
+  const OPEN_ID = "fb-20261122T000000-opn1";
+  const DONE_ID = "fb-20261121T000000-fix1";
+  await withServer(async (c) => {
+    seed(c.cwd, [
+      legacy({ id: OPEN_ID, no: 1, status: "open", priority: "medium" }),
+      legacy({ id: DONE_ID, no: 2, status: "fixed", priority: "medium", reply: "已修" }),
+    ]);
+
+    const r = await c.post({ action: "set-status", id: OPEN_ID, status: "fixed" });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(r.body, { ok: true, id: OPEN_ID, status: "fixed" });
+    assert.equal(byId(await listRows(c), OPEN_ID).status, "fixed", "GET 里状态变成 fixed");
+    assert.equal(byId(c.disk(), OPEN_ID).status, "fixed", "磁盘上落盘 fixed");
+
+    const back = await c.post({ action: "set-status", id: DONE_ID, status: "open" });
+    assert.equal(back.status, 200, JSON.stringify(back.body));
+    assert.deepEqual(back.body, { ok: true, id: DONE_ID, status: "open" });
+    assert.equal(byId(c.disk(), DONE_ID).status, "open", "取消勾选可重新打开");
+
+    const bad = await c.post({ action: "set-status", id: OPEN_ID, status: "working" });
+    assert.equal(bad.status, 400, "处理侧状态不允许用户手工置");
+    assert.match(str(bad.body, "error") ?? "", /status/);
+    assert.equal(byId(c.disk(), OPEN_ID).status, "fixed", "被拒请求不落盘");
+
+    const nf = await c.post({ action: "set-status", id: "fb-nope", status: "fixed" });
+    assert.equal(nf.status, 404);
+    assert.match(str(nf.body, "error") ?? "", /反馈不存在/);
   }, signal);
 });
 

@@ -21,11 +21,15 @@ export interface PaperOptions {
   /** 是否按列还原被压扁的选项组（见 option-columns.js；默认 false）。 */
   optionLayout?: boolean;
   candidateStyle?: boolean;
+  /** 人工已核对修正块（`correction:true`）是否画琥珀虚线框；默认跟随 candidateStyle，成品页传 diagnostics 口径。 */
+  correctionStyle?: boolean;
   onChipClick?: ((q: any, p: any) => void) | null;
   /** 标签解析器：返回该题的标签（纸面**只读渲染**，不做增删）。 */
   resolveTags?: ((q: any, p: any) => PaperTag[] | null) | null;
   /** 是否把 OCR 补行画到纸面上（`DECISIONS §91`；默认 false，补行是核查证据不是阅读内容）。 */
   ocrFill?: boolean;
+  /** OCR 补入行（`ocr:true` 块）是否真隐藏；默认 true=显示。与 `ocrFill`（区域候选）分开传。 */
+  showOcr?: boolean;
   /** 教学归类角标：返回该题的 `{topics,categories}` 计数；`null` = 不画（挑题归类 v2）。 */
   assignmentBadge?: ((q: any, p: any) => { topics: number; categories: number } | null) | null;
 }
@@ -53,6 +57,7 @@ export function appendBlockNodes(
   mergeCtx: any,
   doc?: string,
   candidateStyle?: boolean,
+  showOcr?: boolean,
 ): any[];
 /** 单条 OCR 候选 → 节点（纸面与面板裁切共用这一份实现）。 */
 export function ocrFillNode(it: any, p: any, canvasW: number, baseFont: number, candidateStyle?: boolean): any;
@@ -69,3 +74,11 @@ export function legend(items: [string, string][]): any;
 
 /** 整页重建：返回 `{ wrap, canvas, innerW }`。 */
 export function renderPaper(p: any, opts: PaperOptions): { wrap: any; canvas: any; innerW: number };
+
+/** 自适应换行撑高后的页内顺延规划（纯函数）：返回块下标 → 新的 top 百分比。 */
+export function planOverflowShifts(
+  p: any,
+  colCtx: { twoCol: boolean; mid: number },
+  canvasH: number,
+  heightOf: (i: number) => number,
+): Map<number, number>;

@@ -85,7 +85,7 @@ const DEFAULT_PRIORITY = "medium";
 
 /**
  * /api/docs 的一项只读 id/label（完整形状见 scripts/view-server.ts listDocs）。
- * @typedef {{ id: string, label: string }} DocLite
+ * @typedef {{ id: string, label: string, keyBook?: boolean, keyTitle?: string, keySeries?: string, keyRole?: string }} DocLite
  * @typedef {"open"|"working"|"need-info"|"fixed"|"wontfix"} FeedbackStatus
  * @typedef {"page-issue"|"request"|"bug"|"idea"} FeedbackKind
  * @typedef {"high"|"medium"|"low"} FeedbackPriority
@@ -511,6 +511,13 @@ body.pick-mode .fbk-fab { bottom: calc(112px + env(safe-area-inset-bottom)); }
 .fbk-q.is-open { border-left-color: var(--cinnabar); }
 .fbk-q-text { margin: 0; font-size: 12.5px; color: var(--ink); white-space: pre-wrap; word-break: break-word; }
 .fbk-q-ans { margin: 0; font-size: 12px; color: var(--azurite); white-space: pre-wrap; word-break: break-word; }
+/* 手工勾选「已修复」：与优先级分段同一行语言（复选框 + 说明 + 行内错误） */
+.fbk-check-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fbk-check { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; font-family: var(--sans); font-size: 12.5px; color: var(--ink); cursor: pointer; }
+.fbk-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--azurite); }
+.fbk-check-row > .fbk-err { flex: 1 1 100%; }
+/* 反馈条目里的「第 N 页」跳转按钮：长得像链接，点击跳到对应页 */
+.fbk-jump { border: 0; background: transparent; padding: 0; color: var(--azurite); font: inherit; cursor: pointer; text-decoration: underline; }
 @media (pointer: coarse) {
   .fbk-ghost, .fbk-mini button, .fbk-tab, .fbk-chip, .fbk-seg-btn { min-height: 44px; }
 }
@@ -553,6 +560,14 @@ async function ensureDocs() {
     ? j.docs.map((/** @type {any} */ d) => ({
         id: String(d && d.id ? d.id : ""),
         label: String(d && (d.label || d.id) ? d.label || d.id : ""),
+        ...(d && d.keyBook
+          ? {
+              keyBook: true,
+              keyTitle: typeof d.keyTitle === "string" ? d.keyTitle : "",
+              keySeries: typeof d.keySeries === "string" ? d.keySeries : "",
+              keyRole: typeof d.keyRole === "string" ? d.keyRole : "",
+            }
+          : {}),
       }))
     : [];
   docsCache = docs;
@@ -700,12 +715,16 @@ function showTab(tab) {
   tabList.tabIndex = list ? 0 : -1;
   lsSet(TAB_KEY, tab);
 }
-tabWrite.addEventListener("click", () => showTab("write"));
+tabWrite.addEventListener("click", () => {
+  showTab("write");
+  prefillPage(); // 切回「写反馈」时页码跟随当前阅读页（用户没手改过才覆盖）
+});
 tabList.addEventListener("click", () => showTab("list"));
 tabs.addEventListener("keydown", (e) => {
   if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
   const toList = e.key === "ArrowRight"; // 书写顺序：左「写反馈」、右「我的反馈」
   showTab(toList ? "list" : "write");
+  if (!toList) prefillPage();
   (toList ? tabList : tabWrite).focus();
   e.preventDefault();
 });
@@ -939,13 +958,16 @@ function applyKind() {
 /** 上次由本函数自动填入的页码；用来区分「用户手填」与「自动预填后翻了页」。 */
 let autoPage = "";
 
-function prefillPage() {
-  // 成品页的页码在 #page-now（"3 / 15"）；对比页没有它，页码在 #page-label（"第 3 / 15 页"）。
-  // 两页共用本模块，两个来源都认——报障要「阶段+页码+现象」，页码空着用户就得手数。
+/** 当前阅读页（成品页 #page-now「3 / 15」/ 对比页 #page-label「第 3 / 15 页」；拿不到为 ""）。 */
+function currentViewPage() {
   const now = document.getElementById("page-now") || document.getElementById("page-label");
   const m = /(\d+)\s*\//.exec((now && now.textContent) || "");
-  const page = m && m[1] ? m[1] : "";
-  // 用户手填的页码（≠ 上次自动值）绝不覆盖；空框或仍是上次自动填的，则跟随当前页。
+  return m && m[1] ? m[1] : "";
+}
+
+function prefillPage() {
+  // 新建反馈默认显示当前查看的页码（反馈通常针对当前页）；用户手填过（≠ 上次自动值）不覆盖。
+  const page = currentViewPage();
   if (page && pageInput.value !== autoPage && pageInput.value !== "") return;
   pageInput.value = page;
   autoPage = page;
@@ -955,12 +977,31 @@ function prefillPage() {
 function fillDocSelect() {
   const docs = docsCache ?? [];
   docSel.replaceChildren();
-  for (const d of docs) {
+  /** @param {DocLite} d @returns {HTMLOptionElement} */
+  const makeOpt = (d) => {
     const opt = document.createElement("option");
     opt.value = d.id;
-    // label 多半已含 id（meta.label = "题册 · <id>"），别拼成两截重复的长串撑爆下拉
-    opt.textContent = d.label ? (d.label.includes(d.id) ? d.label : `${d.label}（${d.id}）`) : d.id;
-    docSel.append(opt);
+    if (d.keyBook && d.keyTitle) {
+      opt.textContent = `${d.keyTitle}（${d.keyRole === "answer" ? "答案册" : "题册"}）`;
+    } else {
+      // label 多半已含 id（meta.label = "题册 · <id>"），别拼成两截重复的长串撑爆下拉
+      opt.textContent = d.label ? (d.label.includes(d.id) ? d.label : `${d.label}（${d.id}）`) : d.id;
+    }
+    return opt;
+  };
+  const keys = docs.filter((d) => d.keyBook);
+  const others = docs.filter((d) => !d.keyBook);
+  if (keys.length) {
+    const g = document.createElement("optgroup");
+    g.label = "重点维护书籍（最新版）";
+    for (const d of keys) g.append(makeOpt(d));
+    docSel.append(g);
+  }
+  if (others.length) {
+    const g = document.createElement("optgroup");
+    g.label = `其他（历史 / 实验，${others.length} 本）`;
+    for (const d of others) g.append(makeOpt(d));
+    docSel.append(g);
   }
   if (!docs.length) {
     const asked = new URLSearchParams(location.search).get("doc") ?? "";
@@ -1275,6 +1316,100 @@ function buildPriorityEditor(it) {
 }
 
 /**
+ * 跳到某条反馈对应的页码（2026-12-17 用户需求：点击某条反馈自动跳转到对应页码）。
+ * 三个页面各有跳法：成品页 `#pg-N` 滚动；对比页 `#page-jump` 下拉触发翻页；
+ * 若反馈属于另一卷，成品页先切卷（#doc-pick change）再等目标页出现；对比页直接换 URL。
+ * @param {number} page 1-based 页码
+ * @param {string} docId 反馈所属卷（可空）
+ */
+function jumpToFeedbackPage(page, docId) {
+  if (!Number.isFinite(page) || page < 1) return;
+  const cur = currentDoc();
+  const pick = /** @type {HTMLSelectElement | null} */ (document.getElementById("doc-pick"));
+  if (pick) {
+    if (docId && cur && docId !== cur) {
+      pick.value = docId;
+      pick.dispatchEvent(new Event("change", { bubbles: true }));
+      void refreshList();
+      let tries = 0;
+      const tick = () => {
+        const el = document.getElementById(`pg-${page}`);
+        if (el) {
+          el.scrollIntoView({ block: "start", behavior: "smooth" });
+          flash(`已跳到第 ${page} 页`);
+          return;
+        }
+        if (++tries < 120) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+      return;
+    }
+    const sec = document.getElementById(`pg-${page}`);
+    if (sec) {
+      sec.scrollIntoView({ block: "start", behavior: "smooth" });
+      flash(`已跳到第 ${page} 页`);
+    }
+    return;
+  }
+  const sel = /** @type {HTMLSelectElement | null} */ (document.getElementById("page-jump"));
+  if (sel) {
+    if (docId && cur && docId !== cur) {
+      const u = new URL(location.href);
+      u.searchParams.set("doc", docId);
+      u.searchParams.set("page", String(page - 1));
+      location.href = u.toString();
+      return;
+    }
+    if ([...sel.options].some((o) => o.value === String(page - 1))) {
+      sel.value = String(page - 1);
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+      flash(`已跳到第 ${page} 页`);
+    }
+    return;
+  }
+  flash(`这条反馈针对第 ${page} 页`);
+}
+
+/**
+ * 手工勾选「已修复」：勾上 → POST set-status fixed；取消 → open（重新打开）。
+ * 失败回滚勾选状态并在行内写红字（不静默）；成功后刷新列表（队列会按新状态重排）。
+ * @param {FeedbackItem} it
+ * @returns {HTMLElement}
+ */
+function buildFixedEditor(it) {
+  const row = h("div", "fbk-check-row");
+  const label = h("label", "fbk-check");
+  const cb = document.createElement("input");
+  cb.type = "checkbox";
+  cb.checked = (it.status ?? "open") === "fixed";
+  cb.setAttribute("aria-label", "标记为已修复");
+  label.append(cb, h("span", "", "已修复（手工勾选）"));
+  const note = h("span", "fbk-hint", cb.checked ? "取消勾选可重新打开" : "确认已修复就勾上");
+  const err = h("p", "fbk-err", "");
+  err.hidden = true;
+  cb.addEventListener("change", () => {
+    const next = cb.checked ? "fixed" : "open";
+    cb.disabled = true;
+    err.hidden = true;
+    postJson(API, { action: "set-status", id: it.id, status: next })
+      .then(async () => {
+        flash(next === "fixed" ? "已标记为已修复" : "已重新打开");
+        await refreshList();
+      })
+      .catch((e) => {
+        cb.checked = !cb.checked;
+        err.textContent = legacyHint(msgOf(e));
+        err.hidden = false;
+      })
+      .finally(() => {
+        cb.disabled = false;
+      });
+  });
+  row.append(label, note, err);
+  return row;
+}
+
+/**
  * 一条反馈：折叠行永远渲染；展开体（优先级/全文/截图/补充/追问/表单）只在展开时建。
  * @param {FeedbackItem} it
  * @returns {HTMLElement}
@@ -1298,6 +1433,10 @@ function buildRow(it) {
   headBtn.append(...headParts);
   headBtn.addEventListener("click", () => {
     expandedId = expandedId === it.id ? "" : it.id;
+    // 点击某条反馈自动跳到对应页码（只有页面问题挂页码；其它类型是全局诉求）
+    if ((it.kind ?? "page-issue") === "page-issue" && it.page != null) {
+      jumpToFeedbackPage(Number(it.page), it.docId ?? "");
+    }
     renderList(lastItems); // 展开/收起用缓存重渲，不重复拉网络
   });
   box.append(headBtn);
@@ -1308,17 +1447,23 @@ function buildRow(it) {
   const rowErr = h("p", "fbk-err", "");
   rowErr.hidden = true;
   const full = h("p", "fbk-full", String(it.comment ?? ""));
-  itemBody.append(full, buildPriorityEditor(it));
+  itemBody.append(full, buildPriorityEditor(it), buildFixedEditor(it));
   // 编号给人看（「#8 那个」），完整 id 给 Agent 对账（中台规则按 id 匹配事件）
-  const meta = [
+  const metaEl = h("p", "fbk-loc", "");
+  const metaParts = [
     noText(it),
-    it.page != null ? `第 ${it.page} 页` : "",
     it.questionNumber ? `题号 ${it.questionNumber}` : "",
     fmtDate(it.createdAt) ? `${fmtDate(it.createdAt)} 提交` : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  if (meta) itemBody.append(h("p", "fbk-loc", meta));
+  ].filter(Boolean);
+  metaEl.append(metaParts.join(" · "));
+  if (it.page != null) {
+    if (metaParts.length) metaEl.append(" · ");
+    const jb = btn("fbk-jump", `第 ${it.page} 页 ↗`);
+    jb.title = "跳到这一页";
+    jb.addEventListener("click", () => jumpToFeedbackPage(Number(it.page), it.docId ?? ""));
+    metaEl.append(jb);
+  }
+  if (metaParts.length || it.page != null) itemBody.append(metaEl);
   if (!hasNo(it)) itemBody.append(h("p", "fbk-hint", NO_MISSING_HINT)); // iPad 点不出 title ⇒ 直接写出来
   itemBody.append(h("p", "fbk-loc", `反馈 ID ${it.id}`));
   if (it.shot) {
@@ -1752,5 +1897,15 @@ panel.addEventListener("paste", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !panel.hidden) closePanel();
 });
+
+// 当前阅读页变化（滚动 / 翻页 / 切卷）时同步「写反馈」的默认页码（面板开着且用户没手改过才跟随）
+for (const id of ["page-now", "page-label"]) {
+  const node = document.getElementById(id);
+  if (node && typeof MutationObserver !== "undefined") {
+    new MutationObserver(() => {
+      if (!panel.hidden) prefillPage();
+    }).observe(node, { childList: true, characterData: true, subtree: true });
+  }
+}
 
 document.body.append(fab, panel);

@@ -32,6 +32,7 @@ import {
   validateAnswerPayload,
   validateMutationPayload,
   validateSetPriorityPayload,
+  validateSetStatusPayload,
   validateStoreShape,
 } from "../scripts/feedback-write-guards.js";
 
@@ -48,6 +49,7 @@ test("parseAction：只认 create/supplement/update，未知动作拒绝", () =>
   assert.equal(parseAction({ action: "create" }), "create");
   assert.equal(parseAction({ action: "supplement" }), "supplement");
   assert.equal(parseAction({ action: "update" }), "update");
+  assert.equal(parseAction({ action: "set-status" }), "set-status");
   assert.equal(parseAction({ action: "delete" }), null);
   assert.equal(parseAction({}), null);
   assert.equal(parseAction(null), null);
@@ -369,4 +371,14 @@ test("findFeedbackByRef：#7 / 7 按编号，其余按 id 全等；找不到 nul
   // 纯数字引用**只**当编号解释，查不到也不回落成 id 查找（否则「#99」和「99」会命中 id 恰好是 99 的条目）
   assert.equal(findFeedbackByRef(items, "#99"), null, "即使有 id 为 \"99\" 的条目，#99 也是编号 99 ⇒ 找不到");
   assert.equal(findFeedbackByRef(items, "99"), null, "同上");
+});
+
+test("set-status 载荷：只认 fixed/open，缺 id 或其它状态拒绝", () => {
+  assert.equal(validateSetStatusPayload({ id: "fb-1", status: "fixed" }), null);
+  assert.equal(validateSetStatusPayload({ id: "fb-1", status: "open" }), null);
+  assert.equal(validateSetStatusPayload({ id: "fb-1", status: "working" }), "status 必须是 fixed 或 open");
+  assert.equal(validateSetStatusPayload({ id: "fb-1", status: "wontfix" }), "status 必须是 fixed 或 open");
+  assert.equal(validateSetStatusPayload({ id: "", status: "fixed" }), "id 必须是非空字符串");
+  assert.equal(validateSetStatusPayload({ id: "x".repeat(81), status: "fixed" }), "id 超长");
+  assert.equal(validateSetStatusPayload({ status: "fixed" }), "id 必须是非空字符串");
 });

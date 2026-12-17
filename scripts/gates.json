@@ -83,6 +83,14 @@
       "test": "tsconfig.json"
     },
     {
+      "id": "regression-checklist",
+      "tier": "T3",
+      "rule": "重点维护书籍回归检查清单：8 项数据级检查按册对比基线（scripts/regression-baseline.json），命中增加=回归；修复须收紧基线，禁止洗白",
+      "enforcedBy": "scripts/regression-check.ts + scripts/regression-checks.ts + key-books.json",
+      "test": "tests/key-books.test.ts",
+      "fast": false
+    },
+    {
       "id": "full-suite",
       "tier": "T3",
       "rule": "全量测试 + 渲染/题号/锚点/可疑/配对审计 + check-stamp",

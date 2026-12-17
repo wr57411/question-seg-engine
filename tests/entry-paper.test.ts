@@ -364,3 +364,20 @@ test("⑮ 洞标记必须落在承载它的裁切框**里面**（画在框外 = 
     `标记底边在框内 ${markBottomPx.toFixed(1)}px − 框顶 ${topPx.toFixed(1)}px = ${(markBottomPx - topPx).toFixed(1)}px，超出可用高 ${usablePx}px`,
   );
 });
+
+test("⑯ entryCrop 的 showOcr:false 不画 OCR 注入块（与纸面同口径）", () => {
+  const page = {
+    ...textPage("原生首行", "原生次行"),
+    blocks: [
+      ...textPage("原生首行", "原生次行").blocks,
+      { i: 2, bbox: [50, 130, 280, 154], text: "15.（16分）[河南新乡2022二模]假题", kind: "text", ocr: true },
+    ],
+    questions: [{ id: "d:p0:q0", number: "1", blocks: [0, 1, 2], startsHere: true }],
+  };
+  const off = entryCrop([{ page: page as never, blocks: [0, 1, 2] }] as never, "d", 600, { showOcr: false }) as unknown as Stub;
+  const on = entryCrop([{ page: page as never, blocks: [0, 1, 2] }] as never, "d", 600, { showOcr: true }) as unknown as Stub;
+  const offTxt = allText(off).join("|");
+  const onTxt = allText(on).join("|");
+  assert.ok(onTxt.includes("15.（16分）"), "打开时面板裁切应含 OCR 块");
+  assert.ok(!offTxt.includes("15.（16分）"), "关闭时面板裁切不得含 OCR 块");
+});

@@ -1,0 +1,98 @@
+# 回归问题检查清单（REGRESSION-CHECKLIST）
+
+> **用途**：把「已有问题」与「已修问题」登记成可执行的检查项，在**全部重点维护书籍**（`key-books.json`，10 本）上每次跑一遍，
+> 防止修好一本书的反馈时把别的书改回归，也防止旧问题悄悄复发。
+>
+> **用法**：
+> ```bash
+> npm run regression:check                    # 与基线对比；有回归退出码 1（已接入 npm run check）
+> npm run regression:check -- --update-baseline   # 把当前命中数写成新基线（登记既有问题 / 收紧基线）
+> npm run regression:check -- --json          # 机器可读
+> npm run key-books:update                    # 算法/反馈修复后把重点书全部重转+重导+配对（见 §4）
+> ```
+> **纪律**：基线只允许「如实登记既有问题」或「修复后收紧」；**禁止用 `--update-baseline` 洗白新增回归**。
+> 新增一条反馈修复时，先问：这条修复能否落成一项检查或单测？能就加进来再合。
+
+---
+
+## 1. 检查项（数据级，秒级，读快照不启浏览器）
+
+实现：`scripts/regression-checks.ts`；基线：`scripts/regression-baseline.json`；对比：`scripts/regression-check.ts`。
+判定规则：**按册对比命中数** —— 某册命中数比基线多 = 回归（红，列出新增册/页）；少 = 改善（提示收紧基线）；持平 = 通过。
+
+| ID | 检查什么 | 判据 | 对应的已修反馈 / 防的是什么 |
+|---|---|---|---|
+| `missing-image` | 图片块引用的文件必须存在 | `image` 块 `img` 为空或 `images/<img>` 不存在 | fb #10（p36 q1 选项图缺失）；缺图/占位符 |
+| `option-image-overlap` | 图片不得压住选项文字 | 图片块与选项文本块纵向重叠 >50% 行高、文字起点在图片左侧且横向压入 >10pt | fb #21/#22/#23（2023 合订本 p16 q5 / p18 q11）；图片落位压选项 |
+| `inline-image-at-origin` | 内嵌图不得被估到选项块左上角 | 图片块与文本块 bbox 左上角重合（±3pt）且相交 | fb #20（2023 合订本 p16 q2 C 公式图叠到 A 行）；`oxr-convert` 内嵌图估算缺陷 |
+| `marker-icon-overlap` | 题目标注小图标不得压题号行 | 小图（≤30×22pt）与题号开头文本块重叠 | fb #11（2026 新高考版 p40 q5）；`question-marker-icon` 规则（仅按卷启用） |
+| `option-cross-midline` | 双栏页选项不得越过栏中线 | 双栏页选项块右缘越过栏中线 >1cm | fb #15（2026 新高考版 p12 q2）；渲染层自适应换行 |
+| `stale-ocr-fill` | OCR 候选不得叠在已覆盖的原生块上 | accepted 的 `ocrFill` 证据框 >50% 被原生块覆盖 | 布局修正后过时的 OCR 候选（2023 合订本 p16 修正后 q6 碎片叠在选项上） |
+| `unpaired` | 重点题册配对不得倒退 | `bank/<quiz>.unpaired.json` 的 `total - matched`；增加=回归 | 配对率回退（B-112 等）；当前既有未配：教材基础练 26、27版主书 22 |
+| `stale-snapshot` | 重点书快照必须是当前数据管线版本 | `meta.build.builtAt` 早于最新数据管线源文件 mtime（`src/**`、`scripts/lib/**`、`oxr-convert.ts`、`export-stages.ts`、`ocr-page-fill.ts`、`profiles/oxr-nomineru-v1/**`、`corrections/<doc>.json`） | fb #19「算法更新了但旧渲染内容不更新」；修完数据管线没重导重点书 |
+
+> 渲染层（`stages/*.js`）是浏览器运行时加载的静态文件，改了立刻对所有书生效，**不算**快照过期；
+> 数据管线（`src/` / `scripts/oxr-convert.ts` / 导出器 / `corrections/`）改了才要求重导 → `npm run key-books:update`。
+
+## 2. 既有问题基线（`scripts/regression-baseline.json`）
+
+> 基线 = 「**已知但尚未/暂不处理**的既有命中」的如实登记（不是已修复）。
+> 下面数字由 `npm run regression:check` 在 2026-12-17 重点书全量更新后生成；**以文件为准**，改代码/数据后看检查输出。
+
+基线生成时间：2026-12-17T00:40:20.721Z（`npm run regression:check -- --update-baseline`）。
+
+| 检查项 | 当前命中 | 分册分布（既有问题登记） |
+|---|---:|---|
+| `missing-image`（图片文件必须存在） | 0 | 0（全部重点书通过） |
+| `option-image-overlap`（图片不得压住选项文字） | 151 | 2026《高考必刷题•》新高考版 113；【4】2023版《高考必刷题合订本（新教材版）》-物理-OXR 20；物理-高考必刷题合订本27版- 主书 9；物理_教材基础练 7；物理_高考基础练 2 |
+| `inline-image-at-origin`（内嵌图不得被估到选项块左上角） | 261 | 【4】2023版《高考必刷题合订本（新教材版）》-物理-OXR 90；物理-高考必刷题合订本27版- 主书 83；物理_教材基础练 44；物理_高考基础练 32；2026《高考必刷题•》新高考版 5；物理_教材基础连答案6维解析册 4；物理_高考基础练-答案解析 2；答案册-合订本-OXR 1 |
+| `marker-icon-overlap`（题目标注小图标不得压题号行） | 20 | 2026《高考必刷题•》新高考版 19；物理-高考必刷题合订本27版-答案解析 1 |
+| `option-cross-midline`（双栏页选项不得越过栏中线） | 126 | 【4】2023版《高考必刷题合订本（新教材版）》-物理-OXR 65；物理-高考必刷题合订本27版- 主书 24；物理_教材基础练 16；物理_高考基础练 16；物理_教材基础连答案6维解析册 3；物理_高考基础练-答案解析 1；物理-高考必刷题合订本27版-答案解析 1 |
+| `stale-ocr-fill`（OCR 候选不得叠在已覆盖原生块上） | 258 | 物理_教材基础连答案6维解析册 191；2026《高考必刷题•》深度解析 49；2026《高考必刷题•》新高考版 18 |
+| `unpaired`（重点题册配对不得倒退） | 48 | 物理_教材基础练 26；物理-高考必刷题合订本27版- 主书 22 |
+| `stale-snapshot`（重点书快照必须是当前数据管线版本） | 0 | 0（全部重点书通过） |
+
+### 既有问题说明（重点书里仍存在、已登记待治理）
+- **`option-image-overlap` / `inline-image-at-origin`**：主要是 `oxr-convert.ts` 对「choice 块内嵌图」的估算落位（横向并排/块左上角）——
+  2023 合订本 p16/p18 已用 `replace_region` 按原卷修正；其余书（2026 新高考版、27版主书、教材基础练、高考基础练）的同类页仍按旧估算，
+  未逐页回原卷核对前**不自动改**（避免把图放到错题上，N-11）；增加即视为回归。
+- **`marker-icon-overlap`**：`question-marker-icon` 规则目前只对 2026 新高考版启用；其它书的小徽标仍可能压题号行（既有）。
+- **`option-cross-midline`**：数据侧只标出「选项块 bbox 越中线」，渲染层会在双栏页按渲染宽度自适应换行（fb #15）；
+  数据侧计数用于发现**新增**越界块，既有数量登记在基线。
+- **`stale-ocr-fill`**：导出器已过滤「证据框被原生块覆盖 >50%」的过时候选；仍少量存在的为未被覆盖但可能错配的 OCR 碎片（既有，待逐页核）。
+- **`unpaired`**：教材基础练 26 条（6维解析册框内编号假题/双漏标题）、27版主书 22 条（答案册 OCR+layout 双漏标题）——见 `docs/BACKLOG.md` B-112。
+
+## 3. 已修问题记录（修复 → 回归锁）
+
+| 日期 | 问题（反馈/来源） | 根因 | 修复位置 | 回归锁 |
+|---|---|---|---|---|
+| 2026-12-16 | fb #17 2026 新高考版 p50 q13 配图被压小 | 绕排判据漏「文字起点在图左缘左侧」 | `stages/reconstruct.js#reflowAroundImages` | `tests/render-feedback-fixes.test.ts` 图注用例 |
+| 2026-12-16 | fb #15 p12 q2 选项跨中线 | 选项统一字号绕过宽度夹紧 | `stages/reconstruct.js#appendBlockNodes`（wrappedOptions） | `tests/render-feedback-fixes.test.ts` 跨中线用例 + `option-cross-midline` |
+| 2026-12-16 | fb #11 p40 q5 题目标注小图标 | 小徽标与题号行重叠 | `stages/doc-layout-rules.js` + `stages/reconstruct.js#findMarkerIcons` | `tests/render-feedback-fixes.test.ts` 小图标用例 |
+| 2026-12-16 | fb #9/#14 p31/p51 单行多选项块被图/分式撑大 | OXR 单行多选项 bbox 含图/二维分式 | `scripts/oxr-convert.ts` 单行选项分支 | `tests/oxr-dedupe.test.ts` + `npm run key-books:update` 重转 |
+| 2026-12-16 | fb #10 p36 q1 选项图缺失 | OXR 整块漏识 | `corrections/2026《高考必刷题•》新高考版.json` insert img | `tests/corrections.test.ts` + `missing-image` |
+| 2026-12-17 | fb #20 2023 合订本 p16 q2 选项排版乱 | OXR choice 内嵌图（C 公式图）被估到 A 行；B/D 标签与分式被均分拆行 | `corrections/【4】…-OXR.json` `replace_region`（回页图核对） | `inline-image-at-origin` 基线下降 + 单测 `replace_region` + 截图审板 |
+| 2026-12-17 | fb #21/#22 2023 合订本 p18 q11 图太小/遮挡 A 选项 | v²-x 内嵌图被放到选项块左上角且缩到 70×54pt；B 选项丢「时」 | 同上 `replace_region`（图回到右侧 105×79pt，A/B 选项重排） | `option-image-overlap` + 截图审板 |
+| 2026-12-17 | fb #23 2023 合订本 p16 q5 图遮挡选项 | 管示意图被放到右栏左缘；选项行均分错位 | 同上 `replace_region` + 导出器 OCR 过时候选过滤 | `option-image-overlap` + `stale-ocr-fill` + 截图审板 |
+| 2026-12-17 | fb #19 重点书随算法自动更新 | 旧快照不随算法更新；清单平铺难找 | `key-books.json` + `scripts/key-books-update.ts` + `/api/docs` 分组 + final 页跳转清单 | `stale-snapshot` + `tests/key-books.test.ts` |
+
+## 4. 重点维护书籍自动更新（`npm run key-books:update`）
+
+清单唯一真相：仓库根 `key-books.json`（5 套 × 题册/答案册 = 10 本）。
+命令逐册执行（可并行 `--jobs N`，默认 3）：
+
+1. **重转 layout**：复用 `data/out/<doc>/oxr-response.json`（不调 OXR API、不花额度）跑当前 `oxr-convert.ts`；
+   先写临时目录，图片下载失败（`imageFail>0`）整册放弃、保留旧 `layout.json`/`images`（绝不拿 `missing.png` 覆盖好图）。
+2. **重导快照**：OXR 册走 profile 导出器，其它走主链导出器（自动应用 `corrections` / `ocr-headings` / `ocr-answer-repair` / `box-note-guard` / OCR 过时候选过滤）。
+3. **刷新 meta**：`daily.ts --meta-only`（重算体检摘要与 `build.builtAt`）。
+4. **重跑配对**：全部册完成后跑一次 `bank-all.ts`。
+5. **报告**：`data/key-books/report.md`、`data/key-books/last-run.json`。
+
+选项：`--only <docId>[,<docId>]`（只更新指定册）、`--no-convert`（只重导快照）、`--no-bank`（不重跑配对）、`--list`（列清单与新鲜度）。
+
+## 5. 相关单测与门禁
+- `tests/key-books.test.ts`：清单结构、8 项检查防死门（合成数据种问题必命中）、基线对比（增加=回归/减少=改善/持平=通过）。
+- `tests/corrections.test.ts`：`replace_region` 结构与命中、全部 corrections 干跑 0 未命中。
+- `tests/feedback-write.test.ts` / `tests/feedback-api.test.ts`：`set-status` 载荷、服务端往返（fixed/open/非法 400/不存在 404）。
+- `tests/render-feedback-fixes.test.ts`：图注绕排 / 选项跨中线换行 / 题目标注小图标（渲染层）。
+- `npm run check`：T3 末段包含 `npm run regression:check`。

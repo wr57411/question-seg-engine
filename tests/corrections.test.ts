@@ -211,6 +211,7 @@ interface Counts {
   replace?: number;
   replaceText?: number;
   split?: number;
+  replaceRegion?: number;
   insert?: number;
   bodyHole?: number;
   disabled?: number;
@@ -224,6 +225,7 @@ function assertCorrectionFile(name: string, file: CorrectionFile & { counts?: Co
   let replaceN = 0;
   let replaceTextN = 0;
   let splitN = 0;
+  let regionN = 0;
   let insertN = 0;
   let bodyHoleN = 0;
   let unverifiedN = 0;
@@ -232,7 +234,11 @@ function assertCorrectionFile(name: string, file: CorrectionFile & { counts?: Co
     const at = `${name} items[${idx}]`;
     assert.ok(Number.isInteger(it.page) && it.page >= 1, `${at}: page 非法`);
     assert.ok(
-      it.kind === "replace" || it.kind === "replace_text" || it.kind === "insert" || it.kind === "split",
+      it.kind === "replace" ||
+        it.kind === "replace_text" ||
+        it.kind === "insert" ||
+        it.kind === "split" ||
+        it.kind === "replace_region",
       `${at}: kind 非法`,
     );
     assert.ok(it.verified === undefined || typeof it.verified === "boolean", `${at}: verified 必须是布尔或缺省`);
@@ -260,6 +266,24 @@ function assertCorrectionFile(name: string, file: CorrectionFile & { counts?: Co
       assert.ok((it.splitAt ?? "").length > 0, `${at}: split 缺 splitAt`);
       return;
     }
+    if (it.kind === "replace_region") {
+      regionN++;
+      assert.ok(
+        Array.isArray(it.bbox) && it.bbox.length >= 4 && it.bbox.every((n) => typeof n === "number" && Number.isFinite(n)),
+        `${at}: replace_region 缺 4 元数值 bbox（区域）`,
+      );
+      assert.ok(Array.isArray(it.blocks) && it.blocks.length > 0, `${at}: replace_region 缺 blocks`);
+      for (const rb of it.blocks ?? []) {
+        assert.ok(rb.kind === "text" || rb.kind === "image", `${at}: replace_region 子块 kind 非法`);
+        assert.ok(
+          Array.isArray(rb.bbox) && rb.bbox.length >= 4 && rb.bbox.every((n) => typeof n === "number" && Number.isFinite(n)),
+          `${at}: replace_region 子块缺 4 元数值 bbox`,
+        );
+        if (rb.kind === "text") assert.ok((rb.text ?? "").length > 0, `${at}: replace_region text 子块缺 text`);
+        else assert.ok((rb.img ?? "").length > 0, `${at}: replace_region image 子块缺 img`);
+      }
+      return;
+    }
     insertN++;
     if (it.source === "body-hole") bodyHoleN++;
     assert.ok(
@@ -272,6 +296,7 @@ function assertCorrectionFile(name: string, file: CorrectionFile & { counts?: Co
     assert.equal(file.counts.replace, replaceN, `${name}: counts.replace 不一致`);
     assert.equal(file.counts.replaceText ?? 0, replaceTextN, `${name}: counts.replaceText 不一致`);
     assert.equal(file.counts.split ?? 0, splitN, `${name}: counts.split 不一致`);
+    assert.equal(file.counts.replaceRegion ?? 0, regionN, `${name}: counts.replaceRegion 不一致`);
     assert.equal(file.counts.insert, insertN, `${name}: counts.insert 不一致`);
     assert.equal(file.counts.disabled ?? 0, disabledN, `${name}: counts.disabled 不一致`);
     if (file.counts.bodyHole !== undefined) {
@@ -319,4 +344,78 @@ test("清单校验能识别坏数据（反向验证，防死门）", () => {
   assert.throws(() => assertCorrectionFile("bad.json", badInsert), /bbox/);
   const badReplace = { docId: "bad", items: [{ page: 1, kind: "replace" }] } as unknown as CorrectionFile;
   assert.throws(() => assertCorrectionFile("bad.json", badReplace), /blockText/);
+});
+
+test("applyCorrections：insert img 补回缺图块（按 y 插入、verified:true 不进 unverified）", () => {
+  const doc = makeDoc();
+  const rep = applyCorrections(doc, {
+    docId: "t",
+    items: [{ page: 1, kind: "insert", img: "q1-options.png", bbox: [10, 150, 200, 250], verified: true }],
+  });
+  assert.equal(rep.insert, 1);
+  assert.deepEqual(rep.missed, []);
+  assert.deepEqual(rep.unverified, []);
+  assert.equal(doc.pages[0]!.blocks.length, 3);
+  const b = doc.pages[0]!.blocks[1]!;
+  assert.equal(b.kind, "image");
+  if (b.kind === "image") {
+    assert.equal(b.path, "q1-options.png");
+    assert.deepEqual(b.bbox, [10, 150, 200, 250]);
+  }
+});
+
+test("applyCorrections：replace_region 按中心命中区域并整体替换（文本+图片）", () => {
+  const doc: ParsedDocument = {
+    docId: "t",
+    pages: [
+      {
+        index: 0,
+        width: 600,
+        height: 800,
+        blocks: [
+          { kind: "text", bbox: [10, 10, 200, 25], text: "题干", firstLine: "题干", lineCount: 1, maxFontSize: 0 },
+          { kind: "text", bbox: [10, 100, 200, 112], text: "旧选项A", firstLine: "旧选项A", lineCount: 1, maxFontSize: 0 },
+          { kind: "image", bbox: [10, 120, 80, 160], path: "old.png" },
+          { kind: "text", bbox: [10, 300, 200, 312], text: "下一题", firstLine: "下一题", lineCount: 1, maxFontSize: 0 },
+        ],
+      },
+    ],
+  };
+  const rep = applyCorrections(doc, {
+    docId: "t",
+    items: [
+      {
+        page: 1,
+        kind: "replace_region",
+        bbox: [0, 95, 220, 170],
+        blocks: [
+          { kind: "text", bbox: [10, 100, 200, 112], text: "新选项A" },
+          { kind: "image", bbox: [110, 120, 180, 160], img: "new.png" },
+        ],
+        verified: true,
+      },
+    ],
+  });
+  assert.equal(rep.replaceRegion, 1);
+  assert.deepEqual(rep.missed, []);
+  assert.deepEqual(rep.unverified, []);
+  const texts = doc.pages[0]!.blocks.map((b) => (b.kind === "text" ? b.text : b.kind === "image" ? b.path : ""));
+  assert.deepEqual(texts, ["题干", "新选项A", "new.png", "下一题"]);
+  const img = doc.pages[0]!.blocks[2]!;
+  assert.equal(img.kind, "image");
+  if (img.kind === "image") assert.deepEqual(img.bbox, [110, 120, 180, 160]);
+});
+
+test("applyCorrections：replace_region 未命中进 missed；坏 blocks 也进 missed 不污染页面", () => {
+  const doc = makeDoc();
+  const rep = applyCorrections(doc, {
+    docId: "t",
+    items: [
+      { page: 1, kind: "replace_region", bbox: [0, 0, 1, 1], blocks: [{ kind: "text", bbox: [0, 0, 1, 1], text: "x" }], verified: true },
+      { page: 1, kind: "replace_region", bbox: [0, 0, 300, 500], blocks: [{ kind: "image", bbox: [0, 0, 1, 1] }], verified: true },
+    ],
+  });
+  assert.equal(rep.replaceRegion, 0);
+  assert.deepEqual(rep.missed, [0, 1]);
+  assert.equal(doc.pages[0]!.blocks.length, 2);
 });

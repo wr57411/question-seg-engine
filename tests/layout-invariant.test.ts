@@ -231,3 +231,17 @@ test("② OCR 候选绿框画在证据 bbox 上（p13 避让回归）", () => {
   assert.equal(plain.children.some((c: Stub) => c.classList.contains("ocr-evidence")), false);
   assert.ok(plain.classList.contains("blk-line"));
 });
+
+test("⑤ OCR 开关：关闭时注入块与注入题号牌都真隐藏，打开时恢复（2026-12-15 p130 #15）", () => {
+  const OCR_BLOCK = { i: 4, bbox: [50, 130, 280, 154], text: "15.（16分）[河南新乡2022二模]假题", kind: "text", ocr: true };
+  const OCR_Q = { id: "d:p0:q9", number: "15", section: "第76节", type: "subjective", blocks: [4], startsHere: true, confidence: 1, status: "ok", reasons: [] };
+  const page = { ...PAGE, blocks: [...PAGE.blocks, OCR_BLOCK], questions: [...PAGE.questions, OCR_Q] };
+  const off = renderPaper(page, { paneW: 760, showOcr: false } as never);
+  const on = renderPaper(page, { paneW: 760, showOcr: true } as never);
+  const offTxt = paperGeometry(off.wrap).join("|");
+  const onTxt = paperGeometry(on.wrap).join("|");
+  assert.ok(onTxt.includes("15.（16分）"), "打开时应看到 OCR 注入块");
+  assert.ok(!offTxt.includes("15.（16分）"), "关闭时不得看到 OCR 注入块");
+  assert.equal(paperGeometry(off.wrap).filter((g) => g.includes("q-chip") && g.endsWith("15")).length, 0, "关闭时不得挂假题号牌");
+  assert.ok(paperGeometry(on.wrap).some((g) => g.includes("q-chip") && g.endsWith("15")), "打开时应挂假题号牌");
+});

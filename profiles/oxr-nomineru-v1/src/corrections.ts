@@ -24,10 +24,26 @@
  */
 import type { BBox, ParsedBlock, ParsedDocument } from "./types.js";
 
+/** `replace_region` 的替换块：显式给出 kind/bbox 与文本或图片名（人工回原卷核对） */
+export interface RegionBlock {
+  kind: "text" | "image";
+  /** pt 坐标 [x0,y0,x1,y1] */
+  bbox: number[];
+  /** kind=text 必填 */
+  text?: string;
+  /** kind=image 必填：相对 doc 的 images/ 目录文件名 */
+  img?: string;
+}
+
 export interface CorrectionItem {
   /** 1-based 页号（与 JSON 清单一致） */
   page: number;
-  kind: "replace" | "replace_text" | "insert" | "split";
+  kind: "replace" | "replace_text" | "insert" | "split" | "replace_region";
+  /**
+   * replace_region：待替换区域（pt 矩形 [x0,y0,x1,y1]）；**中心落入区域**的现有块全部被移除，
+   * 由 `blocks` 按给定顺序替换（用于上游把整组选项/插图识别错位、需按原卷页图局部重排的页面）。
+   */
+  blocks?: RegionBlock[];
   /** replace / replace_text：整块原文（精确匹配用） */
   blockText?: string;
   /**
@@ -37,6 +53,8 @@ export interface CorrectionItem {
   splitAt?: string;
   /** insert：图注文本与 pt 坐标（bbox 已在生成阶段换算为 pt） */
   text?: string;
+  /** insert：图片文件名（相对 doc 的 images/ 目录）。提供时插入 image 块而非文本块（缺图补回） */
+  img?: string;
   bbox?: number[];
   /** replace_text：替换后的完整整块文本（人工已核对） */
   to?: string;
@@ -71,6 +89,8 @@ export interface ApplyReport {
   replaceText: number;
   /** `split` 的切分块数（一个块切两半，计 1 次） */
   split: number;
+  /** `replace_region` 的命中次数（每替换一个区域计 1） */
+  replaceRegion: number;
   /** 实际插入的块数 */
   insert: number;
   /** 清单里没能命中的条目下标（不静默：调用方应打印出来） */
@@ -119,6 +139,7 @@ export function applyCorrections(doc: ParsedDocument, file: CorrectionFile): App
     replace: 0,
     replaceText: 0,
     split: 0,
+    replaceRegion: 0,
     insert: 0,
     missed: [],
     unverified: [],
@@ -239,9 +260,104 @@ export function applyCorrections(doc: ParsedDocument, file: CorrectionFile): App
       return;
     }
 
+    // replace_region：局部区域重排（回原卷页图核对；移除区域内现有块，按 blocks 顺序放回）
+    if (item.kind === "replace_region") {
+      const reg = item.bbox;
+      const repl = item.blocks ?? [];
+      if (!reg || reg.length < 4 || !reg.every((n) => typeof n === "number" && Number.isFinite(n)) || !repl.length) {
+        report.missed.push(idx);
+        return;
+      }
+      const rx0 = reg[0] ?? 0;
+      const ry0 = reg[1] ?? 0;
+      const rx1 = reg[2] ?? 0;
+      const ry1 = reg[3] ?? 0;
+      const inside = (b: ParsedBlock): boolean => {
+        const cx = (b.bbox[0] + b.bbox[2]) / 2;
+        const cy = (b.bbox[1] + b.bbox[3]) / 2;
+        return cx >= rx0 && cx <= rx1 && cy >= ry0 && cy <= ry1;
+      };
+      const created: ParsedBlock[] = [];
+      let bad = false;
+      for (const rb of repl) {
+        const bb = rb.bbox;
+        if (!Array.isArray(bb) || bb.length < 4 || !bb.every((n) => typeof n === "number" && Number.isFinite(n))) {
+          bad = true;
+          break;
+        }
+        const bbox: BBox = [bb[0] ?? 0, bb[1] ?? 0, bb[2] ?? 0, bb[3] ?? 0];
+        if (rb.kind === "image") {
+          const img = (rb.img ?? "").trim();
+          if (!img) {
+            bad = true;
+            break;
+          }
+          created.push({ kind: "image", bbox, path: img });
+        } else {
+          const text = (rb.text ?? "").trim();
+          if (!text) {
+            bad = true;
+            break;
+          }
+          created.push({
+            kind: "text",
+            bbox,
+            text,
+            firstLine: text.split("\n")[0] ?? text,
+            lineCount: Math.max(1, text.split("\n").length),
+            maxFontSize: Math.max(1, bbox[3] - bbox[1]),
+            fromCorrection: true,
+          });
+        }
+      }
+      if (bad) {
+        report.missed.push(idx);
+        return;
+      }
+      const next: ParsedBlock[] = [];
+      let removed = 0;
+      let placed = false;
+      for (const b of page.blocks) {
+        if (inside(b)) {
+          if (!placed) {
+            next.push(...created);
+            placed = true;
+          }
+          removed++;
+        } else {
+          next.push(b);
+        }
+      }
+      if (!removed) {
+        report.missed.push(idx);
+        return;
+      }
+      page.blocks = next;
+      report.replaceRegion++;
+      if (item.verified !== true) report.unverified.push(idx);
+      return;
+    }
+
     // insert
-    const text = (item.text ?? "").trim();
+    const img = (item.img ?? "").trim();
     const bb = item.bbox;
+    if (img.length > 0) {
+      if (!bb || bb.length < 4) {
+        report.missed.push(idx);
+        return;
+      }
+      const ibbox: BBox = [bb[0] ?? 0, bb[1] ?? 0, bb[2] ?? 0, bb[3] ?? 0];
+      const iblock: ParsedBlock = { kind: "image", bbox: ibbox, path: img };
+      // 缺图补回：按 y 中心插入，保证落在原题块序列内（同 body-hole 口径）
+      const icy = (ibbox[1] + ibbox[3]) / 2;
+      let iat = page.blocks.findIndex((b) => (b.bbox[1] + b.bbox[3]) / 2 > icy);
+      if (iat < 0) iat = page.blocks.length;
+      page.blocks.splice(iat, 0, iblock);
+      report.insert++;
+      if (item.verified !== true) report.unverified.push(idx);
+      return;
+    }
+    const text = (item.text ?? "").trim();
     if (text.length === 0 || !bb || bb.length < 4) {
       report.missed.push(idx);
       return;

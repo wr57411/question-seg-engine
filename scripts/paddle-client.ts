@@ -528,7 +528,7 @@ export function fileSize(path: string): number {
 /* ── CLI ─────────────────────────────────────────────────────────────────
  *   node --import tsx scripts/paddle-client.ts verify
  *   node --import tsx scripts/paddle-client.ts run --doc "物理_教材基础练 电路" \
- *        [--model PP-StructureV3|PaddleOCR-VL-1.6] [--input <pdf|png>] \
+ *        [--model PaddleOCR-VL-1.6|PP-StructureV3] [--input <pdf|png>] \
  *        [--options '{"useChartRecognition":false}'] [--no-save]
  * 凭据只走 env / mcp.json，**本文件任何路径都不打印 token**。
  */
@@ -544,11 +544,11 @@ async function main(argv: string[]): Promise<void> {
     process.exit(c.ok ? 0 : 2);
   }
   if (cmd !== "run") {
-    console.error("用法: paddle-client.ts verify | run --doc <docId> [--model] [--input] [--options] [--no-save]");
+    console.error("用法: paddle-client.ts verify | run --doc <docId> [--model PaddleOCR-VL-1.6|PP-StructureV3] [--input] [--options] [--no-save]");
     process.exit(2);
   }
   const doc = flag("doc") ?? "";
-  const model = (flag("model") ?? "PP-StructureV3") as PaddleModel;
+  const model = (flag("model") ?? "PaddleOCR-VL-1.6") as PaddleModel;
   if (!DOC_PARSING_MODELS.includes(model)) {
     console.error(`模型 ${model} 不返回 layoutParsingResults；可选：${DOC_PARSING_MODELS.join(" / ")}`);
     process.exit(2);

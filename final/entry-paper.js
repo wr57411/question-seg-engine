@@ -81,7 +81,7 @@ export function unionBbox(blocks) {
  * @typedef {{ c: number, box: number[], mine?: boolean, ord?: number }} ColBox
  * @typedef {{ c: number, box: number[], mine: boolean, ord: number }} ScoredBox
  * @typedef {HTMLElement & { foreignBlocks: number, holes: number }} EntryBox
- * @typedef {{ candidateStyle?: boolean, maxFontPx?: number }} EntryCropOpts
+ * @typedef {{ candidateStyle?: boolean, maxFontPx?: number, showOcr?: boolean }} EntryCropOpts
  */
 
 /** 组内空洞阈值（pt）：行距约 16pt，超过 3.5 行的空白说明中间不属于本条目 */
@@ -163,10 +163,11 @@ export function splitSegments(blocks, page) {
  * @param {PageRef} page 整页快照
  * @param {SnapBlock[]} own 本条目的块（已剔除被并集合并掉的）
  * @param {MergeCtx | null} [mergeCtx] 整页并集合并上下文（跳过被合并掉的游离块）
+ * @param {EntryCropOpts} [opts] `{ showOcr }`：关闭时 OCR 注入块不进区域也不画
  * @returns {{items: EntryItem[], foreignBlocks: number, boxes: number[][], holes: Array<{bbox:number[],area:number}>}}
  *          `boxes` = 本条目的**区域矩形集合**（按栏分段，见下）；`holes` = 归属本题但没读出来的洞。
  */
-export function collectEntryItems(page, own, mergeCtx = null) {
+export function collectEntryItems(page, own, mergeCtx = null, opts = {}) {
   const mine = new Set(own.map((b) => b.i));
   /** @type {Set<number>} */
   const assigned = new Set();
@@ -178,6 +179,7 @@ export function collectEntryItems(page, own, mergeCtx = null) {
     for (const i of other.blocks) claimedElsewhere.add(i);
   }
   const dropped = mergeCtx?.drop ?? new Set();
+  const showOcr = opts.showOcr ?? true;
 
   /**
    * ⚠️ 区域是**按栏分开的矩形集合**，不是 own 的外接单矩形。
@@ -213,7 +215,8 @@ export function collectEntryItems(page, own, mergeCtx = null) {
     }
     return out;
   };
-  const myBoxes = colBoxesOf(own);
+  const visibleOwn = showOcr ? own : own.filter((b) => !b.ocr); // OCR 开关关：注入块不进区域也不画
+  const myBoxes = colBoxesOf(visibleOwn);
   const boxes = myBoxes.map((x) => x.box);
 
   /**
@@ -270,9 +273,11 @@ export function collectEntryItems(page, own, mergeCtx = null) {
   const strays = page.blocks.filter(
     (b) => !assigned.has(b.i) && !dropped.has(b.i) && claimable(b.bbox),
   );
-  const cands = (page.ocrFill ?? [])
-    .filter((x) => x.accepted && claimable(ocrRect(x)))
-    .map((it) => ({ bbox: ocrRect(it), ocr: it }));
+  const cands = showOcr
+    ? (page.ocrFill ?? [])
+        .filter((x) => x.accepted && claimable(ocrRect(x)))
+        .map((it) => ({ bbox: ocrRect(it), ocr: it }))
+    : [];
 
   /** 别题的块压在我的区域里 ⇒ 只计数不画（留白必须说清原因）。按块号去重。 */
   const foreign = new Set();
@@ -289,7 +294,7 @@ export function collectEntryItems(page, own, mergeCtx = null) {
   const holes = unfilledContentHoles(page).filter((r) => claimable(r.bbox));
 
   return {
-    items: [...own.map((b) => ({ bbox: b.bbox, blk: b })), ...strays.map((b) => ({ bbox: b.bbox, blk: b })), ...cands],
+    items: [...visibleOwn.map((b) => ({ bbox: b.bbox, blk: b })), ...strays.map((b) => ({ bbox: b.bbox, blk: b })), ...cands],
     foreignBlocks: foreign.size,
     boxes,
     holes,
@@ -367,7 +372,7 @@ function cropPageInto(box, page, blockIdxs, doc, widthPx, opts) {
   const mergeCtx = mergeContext(page); // 整页合并上下文 = 与纸面同一份判定
   const own = blocks.filter((b) => !mergeCtx.drop.has(b.i)); // 被并集合并掉的块纸面也不画
   if (!own.length) return { foreign: 0, holes: 0 };
-  const { items, foreignBlocks, holes } = collectEntryItems(page, own, mergeCtx);
+  const { items, foreignBlocks, holes } = collectEntryItems(page, own, mergeCtx, opts);
   const segs = splitSegments(items, page);
 
   /**
@@ -417,6 +422,7 @@ function cropPageInto(box, page, blockIdxs, doc, widthPx, opts) {
     // 先引擎块、后候选块：与 renderPaper 的绘制顺序一致（候选压在正文之上才看得见角标）
     for (const x of seg) {
       if (!x.blk) continue;
+      if (opts.showOcr === false && x.blk.ocr) continue; // OCR 关：注入块不画
       const node = blockNode(x.blk, page, fullW, baseFont, mergeCtx, doc);
       if (!node) continue;
       if (x.blk.ocr && candidateStyle) node.classList.add("blk-ocr"); // 与 appendBlockNodes 同口径

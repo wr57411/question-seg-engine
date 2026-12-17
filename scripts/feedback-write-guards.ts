@@ -43,7 +43,11 @@ export async function isKnownDoc(root: string, doc: unknown): Promise<boolean> {
   return !!info?.isFile();
 }
 
-export type FeedbackAction = "create" | "supplement" | "update" | "ask" | "answer" | "set-priority";
+export type FeedbackAction = "create" | "supplement" | "update" | "ask" | "answer" | "set-priority" | "set-status";
+
+/** 用户手工可置的状态（2026-12-17）：勾选「已修复」→ fixed，取消勾选 → open（重新打开）。 */
+export const FEEDBACK_USER_STATUSES = ["fixed", "open"] as const;
+export type FeedbackUserStatus = (typeof FEEDBACK_USER_STATUSES)[number];
 
 /** 反馈类型（2026-11-23 泛化）：入口不再只收页面问题。 */
 export type FeedbackKind = "page-issue" | "request" | "bug" | "idea";
@@ -73,7 +77,8 @@ export function parseAction(body: unknown): FeedbackAction | null {
     body.action === "update" ||
     body.action === "ask" ||
     body.action === "answer" ||
-    body.action === "set-priority"
+    body.action === "set-priority" ||
+    body.action === "set-status"
   ) {
     return body.action;
   }
@@ -374,6 +379,19 @@ export function validateSetPriorityPayload(body: Record<string, unknown>): strin
   if (!isFeedbackPriority(body["priority"])) {
     return `priority 必须是 ${FEEDBACK_PRIORITIES.join("/")} 之一，或 null（清除优先级）`;
   }
+  return null;
+}
+
+/**
+ * **set-status 载荷**（用户手工标记已修复 / 重新打开）：status 只能是 fixed 或 open。
+ * 只允许用户置这两个值：working/need-info/wontfix 是处理侧状态，不开放手工勾选。
+ */
+export function validateSetStatusPayload(body: Record<string, unknown>): string | null {
+  const id = body["id"];
+  if (!isStr(id) || !id.length) return "id 必须是非空字符串";
+  if (id.length > ID_MAX_LEN) return "id 超长";
+  const s = body["status"];
+  if (s !== "fixed" && s !== "open") return "status 必须是 fixed 或 open";
   return null;
 }
 

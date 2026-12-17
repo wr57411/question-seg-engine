@@ -462,6 +462,25 @@ export async function convertOxrResponse(
     droppedTotal.push(...deduped.dropped.map((d) => ({ page: pageIdx, ...d })));
     mergedBadgeTotal += deduped.mergedBadge;
 
+    // 本页正文基准字号估计（中位数）：只用于识别「单行选项块 bbox 被图/分式撑大」的异常，
+    // 不参与正常块的字号推算（正常块仍走下方逐块公式）。
+    const pageFontEst: number[] = [];
+    for (const ob of deduped.blocks) {
+      if (String(ob.type ?? "").toLowerCase() !== "text") continue;
+      const obb = ob.bbox;
+      if (!Array.isArray(obb) || obb.length < 4) continue;
+      const content = String(ob.content ?? "").replace(/!\[[^\]]*\]\([^)]*\)/g, "").trim();
+      if (!content) continue;
+      const oh = Math.max(((obb[3] ?? 0) - (obb[1] ?? 0)) * k, 1);
+      const ow = Math.max(((obb[2] ?? 0) - (obb[0] ?? 0)) * k, 1);
+      const em = Math.max(emOf(content.replace(/\s+/g, " ")), 1);
+      pageFontEst.push(Math.min(36, Math.max(5, Math.sqrt((oh * ow) / (LINE_HEIGHT_RATIO * em)))));
+    }
+    pageFontEst.sort((a, b) => a - b);
+    const pageMedianFont = pageFontEst.length
+      ? pageFontEst[Math.floor(pageFontEst.length / 2)] ?? 12
+      : 12;
+
     for (const block of deduped.blocks) {
       const bb = block.bbox;
       if (!Array.isArray(bb) || bb.length < 4) continue;
@@ -470,6 +489,23 @@ export async function convertOxrResponse(
       const type = String(block.type ?? "Text");
       blockTotal++;
       const lower = type.toLowerCase();
+
+      // Chemical Structure 是 OXR 对公式的二次识别；当它的 bbox 完全落在同页某个 Text 块内时，
+      // 是同一段内容的重复（实测第31页题3：重复读成 `$\smiles{C. ...}$` 的选项 C 碎片，渲染成乱码）。
+      // 仅在「被 Text 框包含」时丢弃，保留独立位置的公式型 Chemical Structure（不误删真内容）。
+      if (lower === "chemical structure") {
+        const contained = deduped.blocks.some((ob) => {
+          if (String(ob.type ?? "").toLowerCase() !== "text") return false;
+          const o = ob.bbox;
+          if (!Array.isArray(o) || o.length < 4) return false;
+          const ox0 = (o[0] ?? 0) * k;
+          const oy0 = (o[1] ?? 0) * k;
+          const ox1 = (o[2] ?? 0) * k;
+          const oy1 = (o[3] ?? 0) * k;
+          return bbox[0] >= ox0 - 2 && bbox[1] >= oy0 - 2 && bbox[2] <= ox1 + 2 && bbox[3] <= oy1 + 2;
+        });
+        if (contained) continue;
+      }
 
       // footer 是正式版专有类型（答案册 46 块，如「答案及解析」）。
       // 归入 discarded_blocks：MinerU 同样把页眉页脚放这里；但**必须保留**（不静默删）。
@@ -544,6 +580,59 @@ export async function convertOxrResponse(
       const blockHPt = Math.max(bbox[3] - bbox[1], 1);
       const blockWPt = Math.max(bbox[2] - bbox[0], 1);
       const emTotal = Math.max(emOf(text.replace(/\s+/g, " ").trim()), 1);
+
+      // ── 单行选项块「bbox 被图/分式撑大」的纠正（fb-20261126T022331-q2aa 等）──
+      // OXR 会把「一行四选项」整块输出成一个 Text 块，但 bbox 高度常被同区的配图或分式撑大：
+      //   · 第51/162/206页：选项块 bbox 把上方插图也算进去（高 63~92pt），旧逻辑按面积反推
+      //     字号→ 21~32pt，再按宽度折行，把 A/B/C/D 拆成错位两行并压进图片区域；
+      //   · 第31页：四个 \frac 选项同处一行，分式使 bbox 高 34pt，旧逻辑同样误拆行（D 只剩分式）。
+      // 纠正：这类块保持**单行不拆**，字号封顶到本页正文基准；bbox 含图时把选项行锚到图下方。
+      // 判据保守：文本以 `A.` 开头、单行（无 \n）、含 B/C/D 三个选项标记，且（框内含图 或 含二维分式且异常高）。
+      const rowTrim = text.trim();
+      const isSingleLineOptionRow =
+        inline.urls.length === 0 &&
+        !rowTrim.includes("\n") &&
+        /^A[.．]/.test(rowTrim) &&
+        ["B", "C", "D"].filter((L) => new RegExp(`(?:^|\\s)${L}[.．]`).test(rowTrim)).length >= 2;
+      if (isSingleLineOptionRow) {
+        const has2D = /\\(?:d|t)?frac(?![A-Za-z])|\\sqrt(?![A-Za-z])/.test(text);
+        /** 落在本块 bbox 内（且不越出底边）的图片块 */
+        const imgsInRow: number[][] = [];
+        for (const ob of deduped.blocks) {
+          if (!/^(picture|figure|image)$/i.test(String(ob.type ?? ""))) continue;
+          const o = ob.bbox;
+          if (!Array.isArray(o) || o.length < 4) continue;
+          const ix0 = (o[0] ?? 0) * k;
+          const iy0 = (o[1] ?? 0) * k;
+          const ix1 = (o[2] ?? 0) * k;
+          const iy1 = (o[3] ?? 0) * k;
+          const ox = Math.min(bbox[2], ix1) - Math.max(bbox[0], ix0);
+          const oy = Math.min(bbox[3], iy1) - Math.max(bbox[1], iy0);
+          if (ox > 5 && oy > 5 && iy0 >= bbox[1] - 2 && iy1 <= bbox[3] + 2) {
+            imgsInRow.push([ix0, iy0, ix1, iy1]);
+          }
+        }
+        if (imgsInRow.length > 0 || (has2D && blockHPt > 2.2 * pageMedianFont)) {
+          const emRow = Math.max(emOf(rowTrim.replace(/\s+/g, " ")), 1);
+          let fontSize = Math.min(pageMedianFont, blockWPt / emRow);
+          fontSize = Math.min(36, Math.max(5, fontSize));
+          let y0 = bbox[1];
+          if (imgsInRow.length > 0) {
+            const imgBottom = Math.max(...imgsInRow.map((b) => b[3] ?? 0));
+            y0 = Math.min(bbox[3] - fontSize, imgBottom + 6);
+            if (y0 < bbox[1]) y0 = bbox[1];
+          }
+          const one: [number, number, number, number] = [bbox[0], y0, bbox[2], y0 + fontSize];
+          paraBlocks.push({
+            type: "text",
+            bbox: one,
+            lines: [{ bbox: one, font_size: fontSize, spans: [{ content: text, font_size: fontSize }] }],
+          });
+          lineTotal++;
+          fontSamples.push(fontSize);
+          continue;
+        }
+      }
 
       let fontSize = Math.sqrt((blockHPt * blockWPt) / (LINE_HEIGHT_RATIO * emTotal));
       fontSize = Math.min(36, Math.max(5, fontSize));

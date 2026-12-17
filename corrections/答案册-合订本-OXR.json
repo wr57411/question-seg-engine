@@ -1,0 +1,25 @@
+{
+  "docId": "答案册-合订本-OXR",
+  "generatedAt": "2026-12-16T13:45:00+08:00",
+  "basis": "2023版合订本答案册 OXR 提取：p172（印刷页 171）第2题标题行「2. (1) 竖直 (2) 30 (3) C」被 layout 整行漏掉（OCR 全文有该行但丢了题号）；已回原卷页图 pages/page-172.png 核对",
+  "counts": {
+    "replace": 0,
+    "replace_text": 0,
+    "split": 0,
+    "insert": 1,
+    "body-hole": 1,
+    "total": 1
+  },
+  "items": [
+    {
+      "page": 172,
+      "kind": "insert",
+      "source": "body-hole",
+      "text": "2. (1) 竖直 (2) 30 (3) C",
+      "bbox": [20, 806, 280, 824],
+      "evidence": "pages/page-172.png（印刷页 171）左栏底部明确印「2. (1) 竖直 (2) 30 (3) C」；OXR layout 该处无文本块（右栏直接从【解析】(1)弹簧是竖直的… 开始），OCR 全文有「(1) 竖直 (2) 30 (3) C」但缺题号。缺此行导致答案册第17章 #2 缺失，题册 p254 #2 未配对",
+      "from": "OXR layout 整行漏识",
+      "verified": true
+    }
+  ]
+}

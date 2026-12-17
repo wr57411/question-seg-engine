@@ -6,9 +6,9 @@
     "replace": 0,
     "replaceText": 1,
     "split": 0,
-    "insert": 6,
+    "insert": 7,
     "bodyHole": 6,
-    "total": 7
+    "total": 8
   },
   "items": [
     {
@@ -109,6 +109,20 @@
       "from": "OXR 漏掉行首题号「8」：整块首行只剩「.[河南安阳…」，引擎认不出 #8 ⇒ 该题并入上一题、答案册多出无主「电学实验 #8」",
       "verified": true,
       "evidence": "回原卷页图 pages/page-250.png 左上角核对：印「8. [河南安阳 2025 一模] 当两个电源直接并联在一…」；同页 OCR fullText 也为 `8.[河南安阳2025一模]当两个电源直接并联在一起时…`"
+    },
+    {
+      "page": 36,
+      "kind": "insert",
+      "img": "p036-q1-options.png",
+      "bbox": [
+        54.8,
+        250.9,
+        289.7,
+        330.2
+      ],
+      "from": "OXR 整块漏识：第1题四个图像选项（a-t/a-t/v-t/x-t 与 A-D 标注）在 OXR 响应中无任何块，页面对应区域空白（反馈 #10）",
+      "verified": true,
+      "evidence": "回原卷页图 pages/page-036.png 核对：第1题题干下方、第2题上方为四幅并排图像选项；从页图原样裁出 images/p036-q1-options.png（crop 394x133+92+421），bbox 换算为 pt 后按阅读顺序插回 q1 与 q2 之间"
     }
   ]
 }

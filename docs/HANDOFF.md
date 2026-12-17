@@ -25,6 +25,66 @@
 
 ## 0. 当前交接（2026-12-14 · B-103 组卷页排版与成品页对齐已完成）
 
+**2026-12-17 二次增补（2023 合订本反馈 #24/#25：字号统一 + 整页顺延）**：
+- #24（p17 q5 行字号不一致）：`stages/reconstruct.js#unifiedBodyFonts` —— 题内字号极差 >1.22× 时统一到
+  `min(baseFont, 各行宽度拟合中位数)`（排除图注/标签/单字；原本一致的题零变化），放不下的行自适应换行 +
+  页底裁切安全阀（预测/实测超页高即回退原字号重画）。**按卷规则 `body-font-unify` 先仅 2023 合订本启用**
+  （全量模拟其他书每本 200~490 题会触发，未逐本审板前不全局开）；284 页自动审计裁切块不增（122→122）、重叠 1468→1464。
+- #25（p20 q7 题干压上一题末选项）：`planOverflowShifts` 纯函数 + `applyOverflowShifts` 改为整页分栏扫描
+  （撑高块增量跨题顺延同栏后续块）；`corrections/【4】…-OXR.json` 追加 p20 D 选项两块文本合并（回页图核对）。
+- 单测 `tests/render-feedback-fixes.test.ts` +2；截图复核 p17 q5 全行 14px、p20 无重合；反馈 #24/#25 回写 fixed+reply。
+- 用户优先级规则已记入用户级 `MEMORY.md`（可代码泛化=高优；单页排版修补=低优/可容忍）；既有遗留（行内 `\frac` 超框、
+  OCR 候选碎片叠字）登记 `B-118`。决策 `DECISIONS §140`、`BACKLOG B-117/B-118`。
+
+**2026-12-17 增补（反馈三项增强 + 重点书自动更新/清单/回归检查 + 2023 合订本反馈修复）**：
+- **重点维护书籍清单**：仓库根 `key-books.json`（10 本 = 5 套题册/答案册）唯一真相；`scripts/key-books.ts` 读取；
+  `/api/docs` 增 `keyBooks` 与每册 `keyBook/keySeries/keyTitle/keyRole` 并置顶；final 页书籍切换改为自定义菜单
+  `#doc-pick-btn/#doc-pick-menu`（重点书按系列分组置顶=跳转清单；「其他（历史/实验，43 本）」折叠子目录默认收起），
+  `#doc-pick` 保留为隐藏状态源；反馈面板卷下拉同步分组。
+- **自动更新**：`npm run key-books:update`（`scripts/key-books-update.ts`）：逐册复用 `oxr-response.json` 重转 layout
+  （零 OXR 费用；图片失败整册放弃）+ 当前导出器重导 + `daily --meta-only` + 全部完成后 `bank:all`；报告
+  `data/key-books/report.md`。2026-12-17 实测 10/10 成功，配对无回归（2026 1042/1042、2023 1152/1152、高考 310/310、
+  27版 945/967、教材 597/623）。
+- **回归问题检查清单**：`docs/REGRESSION-CHECKLIST.md` + `npm run regression:check`（`scripts/regression-checks.ts`
+  + `scripts/regression-baseline.json`，8 项数据级检查按册对比基线，已接入 `npm run check` 与 `gates.json`）。
+  既有同类问题（其他书 choice 内嵌图等）如实登记基线，不假装已修；新增修复须收紧基线，禁止 `--update-baseline` 洗白回归。
+- **2023 合订本反馈 #20-#23**：`corrections` 新增 `replace_region`（`src/corrections.ts`+profile），
+  `corrections/【4】…-OXR.json` 三条区域重排（p16 q2/p16 q5/p18 q11，回页图核对）；导出器过滤被原生块覆盖 >50% 的
+  过时 OCR 候选；`reconstruct.js` 增 `correctionStyle`（成品页默认不画琥珀修正框，勾审计标记才显示）；反馈库回写 fixed+reply。
+- **反馈功能**：点击反馈条目自动跳页（成品页滚 `#pg-N` / 对比页触发 `#page-jump` / 跨卷先切卷）；展开体复选框手工
+  标记已修复（新动作 `set-status`，fixed/open 往返）；新建反馈默认当前查看页码（`currentViewPage` + MutationObserver 跟随滚动/翻页）。
+- **未闭合**：`oxr-convert` choice 块内嵌图通用估算未重写（B-116，其余书同类页登记在回归基线）；
+  B-112 未配对 48 条（27版 22、教材 26）仍待逐页治理。依据 `docs/DECISIONS.md §139`、`docs/BACKLOG.md B-113..B-116`。
+
+**2026-12-16 12:11 交班给下一位 Agent（bgx 复查）**：
+- **已落盘/已推送**：`main` HEAD = `77f3e4a`；`npm run check` 退出 0，凭证 `91a5f6193d373982`，
+  `bank:all` 合计 4110 条（唯一键 0 重复、内容尺子全达标）。`docs/DECISIONS.md §133/§134`、
+  `docs/BACKLOG.md B-106..B-112`、`.workbuddy/memory/2026-12-16.md` 是权威记录。
+- **工作区保护**：`git status` 仍有上一会话遗留的展示层未提交文件
+  （`final/*`、`stages/index.html`、`stages/reconstruct.*`、`stages/stages.js`、3 个 `tests/*`、
+  `.agent/specs/unpaired-review.md`），本轮未触碰；下一位也不要顺手提交/清理。
+- **第一优先（P1，B-112）**：27版剩余 83 条未配里约 60 条源自答案册题号徽章漏识别——
+  `layout` 块首丢「题号+答案字母」（如 p11 专题1 `1. B 突破点…` 只剩 `突破点x-t…`，章1 组缺 #1/#5），
+  整页 OCR 全文有原行但 `injectOcrFullTextLines` 按「下一行锚点」找不到落点被跳过（该轮 194 处 skip）。
+  建议：无题号答案块用 OCR 行与块文本尾部归一化对齐做块首补回（可走 `corrections` `replace_text`
+  前缀恢复，避免扩 `matchGluedQuestionNumber` 牵动全库 golden），每次改动后重跑 `bank:all` 看 884→?。
+- **第二优先（用户新提供，未完成）**：用户已开启笔记本并允许局域网使用**本地 PP-StructureV3**，
+  「线上延迟严重时改用本地」。当前状态只到**连通性与环境摸底**：`~/.ssh/config` 有 `Host laptop`
+  → `192.168.2.35`（Windows 主机 `john57411`，用户 `wangw`）；本机 Bash 沙箱直连局域网会被
+  “No route to host”，需用 `dangerouslyDisableSandbox` 或等效非沙箱网络环境；SSH 已验证可登录。
+  笔记本 `Get-NetTCPConnection -State Listen` **没有** OCR/PaddleX 服务在监听（只有 22/SSH、
+  打印/系统服务）；存在 `C:\Users\wangw\{.paddlex,ppenv,ppenv-vl,ppseg,py312}`；无 WSL，docker 无输出。
+  下一步：在笔记本上找到/启动本地 PaddleX `PP-StructureV3` 服务（端口/路径未知），确认 API 契约后再
+  与 `scripts/paddle-client.ts`、`scripts/paddle-structure-audit.ts` 对齐；**不要直接替换**主流 OCR：
+  `BACKLOG N-11` 已定案不同模型行框互不一致、不混用补行链路。可用助手（在 gitignore 的 tmp 下，
+  可能已失效）：`tmp/produce-check/ps-run.mjs` 将 PowerShell 脚本 UTF-16LE base64 经
+  `ssh laptop powershell -NoProfile -EncodedCommand …` 执行，避开 cmd 引号问题。
+- **其它未闭合**：`B-107` 高考基础练缺对应答案册（6维解析册属教材基础练，需用户提供）；
+  `B-109` 大扫描件 OCR 超时（`PADDLE_JOB_TIMEOUT_MS`/`--no-ocr`）；`B-111` produce 跨文件内容去重/
+  引擎新鲜度。`B-110` 面板判定键已修（截图与判定 POST body 已验）；旧无 qid 判定键不兼容留档。
+- **接手动作**：先读本 §0 → `docs/DECISIONS.md §133/§134` → `docs/BACKLOG.md B-107..B-112`，
+  再 `git status`/`npm run check` 确认基线；单步实施、每步证据落盘，勿以聊天作唯一台账。
+
 **2026-12-16 增补（B-107/108/110 配对率修复）**：① **章标题装饰横幅漏识**：答案册章标题被
 OXR 返回成 image 块（无文字）⇒ 后续题沿用上一章、配对按章门控全灭。新增主链/profile 共用
 `scripts/lib/ocr-headings.ts`：从 `ocr-page-fill.json` 页首 1–2 行补章标题（章号去重、
@@ -37,6 +97,14 @@ OXR 返回成 image 块（无文字）⇒ 后续题沿用上一章、配对按�
 待做块首补回。④ `高考基础练` 配对 0 复查为**缺对应答案册**（B-107，6维解析册属教材基础练）。
 ⑤ `npm run produce` 帮助已注明 `PADDLE_JOB_TIMEOUT_MS`（大扫描件 OCR 轮询上限）。
 门禁 `npm run check` 全绿（提交号见 git log 当日）；依据 `DECISIONS §134`。
+
+**2026-12-16 增补（B-112 自动化补回 + `repair:pair`）**：新增共用 `scripts/lib/ocr-answer-repair.ts`
+（OCR 前缀补回 / 幽灵块删除 / 页尾标题规范化注入 / 结构兜底，报告写 `stages.json.ocrAnswerRepairs`），
+主链与 profile 导出器都调用；新增 `scripts/lib/pair-repair.ts` + `scripts/repair-pairing.ts`
+（`npm run repair:pair`：重导缓存 layout → 可选 `--ocr-missing` → 重跑 bank-all → 报告），并接入
+`produce.ts`（配对 <100% 时自动修一次）。实测：`23必刷题 3` 62/63→**62/62（100%）**（旧快照重导消掉
+`1 所示` 假题）；`27版主书×答案解析` 884→**944/967（97.6%）**（答案册 906→977 题；OCR 前缀 221 /
+幽灵 23 / 页尾 8 / 结构 26）；教材基础练仍 598/633（6维解析册框内编号假题）、合订本-OXR **1152/1152（100%）**（p172 第2题标题 corrections 补入）。剩 24 未配见 B-112；依据 `DECISIONS §135`。
 
 **2026-12-16 增补（B-106 一键数字化生产 `npm run produce`）**：新增
 `npm run produce -- <题册.pdf> <答案.pdf>`（或 `--manifest pairs.json`）：文件校验 → 逐册

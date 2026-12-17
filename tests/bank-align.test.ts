@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   alignQuestionSequence,
+  pairResidualByContent,
   contentOverlap,
   normalizeSection,
   orderAnswerQuestions,
@@ -115,4 +116,20 @@ test("对齐：结构（题号+节+顺序）一致时按序配对，内容不改
   ];
   const r = alignQuestionSequence(quiz, ans);
   assert.deepEqual(r.pairs.map((p) => [p.quiz.id, p.ans.id]), [["q1", "a1"], ["q2", "a2"]]);
+});
+
+
+test("残余内容配对：题号/节失配但互为最佳且内容重合 ≥0.25 时配对；不交叉", () => {
+  const quiz = [
+    q("q1", "14", "某同学用图甲所示装置做探究弹力和弹簧伸长量的关系实验钩码质量三十克"),
+    q("q2", "15", "另一个完全不同的题目关于光电效应和遏止电压"),
+  ];
+  const ans = [
+    q("a1", "4", "参考答案 探究弹力和弹簧伸长量的关系 钩码质量三十克 弹簧劲度系数"),
+    q("a2", "9", "其他题目的解析"),
+  ];
+  const r = pairResidualByContent(quiz, ans, 0.25);
+  assert.deepEqual(r.pairs.map((p) => [p.quiz.id, p.ans.id]), [["q1", "a1"]]);
+  assert.deepEqual(r.skippedQuiz.map((x) => x.id), ["q2"]);
+  assert.deepEqual(r.skippedAns.map((x) => x.id), ["a2"]);
 });

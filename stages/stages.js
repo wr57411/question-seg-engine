@@ -38,7 +38,7 @@ import {
  * 类型 import 过去同样拿不到，故先在本文件自带最小 typedef
  * （同 `final/tag-panel.js` 的 G05 处理：在调用点显式收窄，不为过检查写 `any`）。
  * @typedef {{ i: number, type: string, bbox: number[], text: string }} RawBlock
- * @typedef {{ i: number, bbox: number[], text?: string }} Block
+ * @typedef {{ i: number, bbox: number[], text?: string, ocr?: boolean }} Block
  * @typedef {{ id: string, number: string, section?: string, type: string, blocks: number[], confidence: number, status: string, reasons: string[] }} PageQuestion
  * @typedef {{ index: number, width: number, height: number, columns: number, centers: number[], raw: RawBlock[], blocks: Block[], order: number[], questions: PageQuestion[], ocrFullText?: string }} Page
  * @typedef {{ questionId: string, field: string, latex: string, kinds: string[] }} NoiseItem
@@ -111,20 +111,40 @@ const NOISE_KIND_LABEL = {
 };
 
 /**
- * **OCR 候选样式是否开启**（`DECISIONS §89`）：默认**关**。
- *
- * 原来默认打开，成品页/对比页整页文字被染成绿色 + 绿虚线框（`.blk-ocr`），
- * 用户看到的第一反应是「这页面是坏的」。绿色本意是「这一行是 OCR 补的、不是引擎原文」
- * （G1 可追溯），但这个信息不该糊在默认视图上 —— 需要核查时加 `?ocr=1` 或勾 final 页的开关。
+ * **OCR 候选样式是否开启**（`DECISIONS §89`，2026-12-15 用户改口径）：补行默认开，
+ * 绿色即“OCR 补的、不是 OXR 原文”（G1 可追溯）；关掉只看 OXR。
+ * `?ocr=1` 仍可强制绿色（分享/审计链接用）；不带参数时与补行开关同源。
  */
-const CANDIDATE_STYLE = new URLSearchParams(location.search).get("ocr") === "1";
+/**
+ * **候选样式是否开启** 与补行开关同源（2026-12-15 用户定）：补行开则绿色（`.blk-ocr`），
+ * 关则普通正文（`.blk-line`）。`?ocr=1` 仍可单独强制绿色（分享/审计链接用）。
+ */
+function resolveCandidateStyle(/** @type {boolean} */ showFill) {
+  if (new URLSearchParams(location.search).get("ocr") === "1") return true;
+  return showFill === true;
+}
 
 /**
- * **是否把 OCR 补行画到纸面上**（`DECISIONS §91`）：默认 **false**。
- * 整页 OCR 来源没有位置信息，硬配回洞会错位（电路 p1 把表格单元格的文字画到页眉）。
- * `?fill=1` 打开（与 final 页的「显示 OCR 补行」同口径）。
+ * **是否把 OCR 补行画到纸面上**（`DECISIONS §91`，2026-12-15 用户定为默认开）：
+ * 补行以绿色呈现（`.blk-ocr` 青绿虚线框 + 淡底），让用户一眼看清“这是 OCR 补的”
+ * ——关掉只看 OXR（SoMark）原文。三处一致：① `?fill=1/0` 优先级最高；
+ * ② 工具栏复选框；③ localStorage 记忆；无参数无记忆时默认开。
+ * 整页 OCR 来源没有位置信息，硬配回洞会错位（电路 p1 把表格单元格的文字画到页眉）——
+ * 错位风险仍由补行自身的定位/接受判据兜底，这里只管展示开关。
  */
-const SHOW_OCR_FILL = new URLSearchParams(location.search).get("fill") === "1";
+const OCRFILL_KEY = "stages.ocrfill";
+function resolveOcrFill() {
+  const q = new URLSearchParams(location.search).get("fill");
+  if (q === "1") return true;
+  if (q === "0") return false;
+  try {
+    const v = localStorage.getItem(OCRFILL_KEY);
+    if (v === "1") return true;
+    if (v === "0") return false;
+  } catch { /* 隐私模式：按默认开 */ }
+  return true;
+}
+let SHOW_OCR_FILL = resolveOcrFill();
 
 /** 对比视图「解析遗漏」开关的本机记忆键（换视图/重载保持；与 URL 参数同口径）。 */
 const UNCOVERED_KEY = "stages.uncovered";
@@ -152,7 +172,7 @@ function resolveUncovered() {
   }
 }
 
-/** @type {{ doc: string | null, effectiveDoc: string | null, data: Snapshot | null, stage: number, page: number, highlight: string | null, uncovered: boolean, frames: boolean }} */
+/** @type {{ doc: string | null, effectiveDoc: string | null, data: Snapshot | null, stage: number, page: number, highlight: string | null, uncovered: boolean, frames: boolean, ocrFill: boolean }} */
 const state = {
   doc: null,
   effectiveDoc: null,
@@ -161,6 +181,7 @@ const state = {
   page: 0,
   highlight: null,
   uncovered: resolveUncovered(),
+  ocrFill: SHOW_OCR_FILL,
   frames: resolveFrames(new URLSearchParams(location.search).get(FRAMES_PARAM), () =>
     localStorage.getItem(FRAMES_KEY),
   ),
@@ -358,6 +379,18 @@ function initCompareToggle() {
     }
     render();
   });
+  const ofBox = /** @type {HTMLInputElement | null} */ (document.getElementById("ocrfill-check"));
+  if (ofBox) {
+    ofBox.checked = state.ocrFill;
+    ofBox.addEventListener("change", () => {
+      state.ocrFill = ofBox.checked;
+      SHOW_OCR_FILL = ofBox.checked;
+      try {
+        localStorage.setItem(OCRFILL_KEY, ofBox.checked ? "1" : "0");
+      } catch { /* 同上：只本次会话生效 */ }
+      render();
+    });
+  }
 }
 
 /* ── 「其他」快捷入口（设计契约 2026-12-10）：低频功能集中于此菜单 ── */
@@ -478,7 +511,7 @@ function renderRaw(p) {
     node.append(txt, el("span", "tag", TYPE_LABEL_CN(b.type)));
     c.append(node);
   }
-  if (SHOW_OCR_FILL) ocrFillInto(c, p, CANVAS_W, CANDIDATE_STYLE); // 阶段 1 也呈现 OCR 候选补全（先画，标记后画才盖得住）
+  if (SHOW_OCR_FILL) ocrFillInto(c, p, CANVAS_W, resolveCandidateStyle(SHOW_OCR_FILL)); // 阶段 1 也呈现 OCR 候选补全（先画，标记后画才盖得住）
   uncoveredInto(c, p, CANVAS_W); // 阶段 1 也标出解析遗漏（Task 16）
   return c;
 }
@@ -503,10 +536,11 @@ function renderOrder(p) {
   }
   const baseFont = baseFontOfPage(p.blocks, p.width, CANVAS_W);
   // `el`/`appendBlockNodes` 等的返回类型仍被 `reconstruct.d.ts` 写成 any（§6-29 债）⇒ 这里只收窄 doc 实参
-  appendBlockNodes(c, p, CANVAS_W, baseFont, mergeContext(p), /** @type {string} */ (state.effectiveDoc)); // 同页块级重复并集合并（Task 15）
+  appendBlockNodes(c, p, CANVAS_W, baseFont, mergeContext(p), /** @type {string} */ (state.effectiveDoc), resolveCandidateStyle(SHOW_OCR_FILL), SHOW_OCR_FILL); // 同页块级重复并集合并（Task 15）+ OCR开关真隐藏
   p.order.forEach((blockIdx, seq) => {
     const b = p.blocks[blockIdx];
     if (!b) return;
+    if (!SHOW_OCR_FILL && b.ocr) return; // OCR 关：注入块真隐藏，连顺序角标也不挂
     const badge = el("span", "order-badge", String(seq + 1));
     badge.style.left = `${(b.bbox[0] / p.width) * 100}%`;
     badge.style.top = `${(b.bbox[1] / p.height) * 100}%`;
@@ -524,7 +558,7 @@ function renderSeg(p) {
   const c = paperCanvas(p);
   const baseFont = baseFontOfPage(p.blocks, p.width, CANVAS_W);
   // 同页块级重复并集合并（Task 15）：被合并掉的块不渲染 → 节点数组与 p.blocks 按位对齐（null = 未渲染）
-  const blockNodes = appendBlockNodes(c, p, CANVAS_W, baseFont, mergeContext(p), /** @type {string} */ (state.effectiveDoc));
+  const blockNodes = appendBlockNodes(c, p, CANVAS_W, baseFont, mergeContext(p), /** @type {string} */ (state.effectiveDoc), resolveCandidateStyle(SHOW_OCR_FILL), SHOW_OCR_FILL);
 
   /** @type {Set<number>} 被题目圈走的块下标 */
   const covered = new Set();
@@ -535,6 +569,8 @@ function renderSeg(p) {
 
   // 逐块描边（跨栏/跨页题的并集矩形会罩住整页，改按块着色）+ 首块挂牌
   for (const q of p.questions) {
+    // OCR 关：注入题（首块 ocr:true）整题不描边、不挂牌（与纸面 renderPaper 同口径）
+    if (!SHOW_OCR_FILL && q.blocks.map((i) => p.blocks[i]).find(Boolean)?.ocr) continue;
     const colorCls = q.status === "needs_review" ? "needs_review" : q.type;
     for (const bi of q.blocks) {
       const b = p.blocks[bi];
@@ -558,7 +594,7 @@ function renderSeg(p) {
       c.append(chip);
     }
   }
-  if (SHOW_OCR_FILL) ocrFillInto(c, p, CANVAS_W, CANDIDATE_STYLE); // 阶段 3 也呈现 OCR 候选补全
+  if (SHOW_OCR_FILL) ocrFillInto(c, p, CANVAS_W, resolveCandidateStyle(SHOW_OCR_FILL)); // 阶段 3 也呈现 OCR 候选补全
   uncoveredInto(c, p, CANVAS_W); // 阶段 3 也标出解析遗漏（Task 16）
   return c;
 }
@@ -733,8 +769,9 @@ function renderFinal(p) {
       paneW: CANVAS_W,
       diagnostics: false,
       optionLayout: true, // 选项组列还原（4列）：成品视图与对比页同口径
-      candidateStyle: CANDIDATE_STYLE,
+      candidateStyle: resolveCandidateStyle(SHOW_OCR_FILL),
       ocrFill: SHOW_OCR_FILL,
+      showOcr: SHOW_OCR_FILL,
       onChipClick: showDetail,
     }).wrap,
   );
@@ -790,8 +827,9 @@ function renderCompare(p) {
     diagnostics: true,
     uncovered: state.uncovered,
     optionLayout: true, // 选项组列还原：识别 2列/4列 后按栏宽重排（见 option-columns.js）
-    candidateStyle: CANDIDATE_STYLE,
+    candidateStyle: resolveCandidateStyle(SHOW_OCR_FILL),
     ocrFill: SHOW_OCR_FILL,
+    showOcr: SHOW_OCR_FILL,
     onChipClick: showDetail,
   });
   right.append(paper.wrap);
@@ -839,6 +877,8 @@ function render() {
   $("toolbar").hidden = noToolbar;
   $("origin-link").hidden = noToolbar;
   $("uncovered-toggle").hidden = state.stage !== 6;
+  const ofToggle = document.getElementById("ocrfill-toggle");
+  if (ofToggle) ofToggle.hidden = !(state.stage === 1 || state.stage === 3 || state.stage === 6);
   const floatShown = state.stage !== 4;
   const fpFloat = /** @type {HTMLButtonElement | null} */ (document.querySelector(".page-float.prev"));
   const fnFloat = /** @type {HTMLButtonElement | null} */ (document.querySelector(".page-float.next"));

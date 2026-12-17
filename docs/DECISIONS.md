@@ -5289,3 +5289,166 @@ borrowed = 借入豁免块，0.11s 级）；机械门 `picked-layout-parity`（T
 如 p11 专题1 `#1/#5`；OCR 全文有原行但补行按下一行锚点找不到落点被跳过）→ `B-112`；
 `高考基础练` 待用户提供对应答案册（`B-107`）；大扫描件 OCR 超时（`B-109`）、
 produce 边界（`B-111`）仍开。
+
+
+## 135. 答案条目题号前缀/页尾标题自动化补回 + `repair:pair` 修复命令（2026-12-16 · B-112）
+
+**根因（承接 §134，回原卷页图核对）**：答案册的章标题与题目标题行都依赖 OXR `layout` 文本块；
+标题行有三类上游漏识：
+1. **章标题装饰横幅**（§134）：`layout` 只给 `image` 块 ⇒ 引擎读不到 `第N章` ⇒ 后续题沿用上一章章号
+   ⇒ 配对按章门控大面积失败（27版 186/967，仅 4/16 章）。整页 OCR 读到 7 章，但既有注入只补题号行，
+   不补章标题；p42/p304/p316 连 OCR 也没读出（已走 corrections 逐页图核对补入）。
+2. **题目标题行丢前缀**：原生块只剩 `突破点▶…` / `A 考查点·…`，题号+答案字母丢失；OCR 全文有完整行，
+   但 `injectOcrFullTextLines` 按「下一行锚点」找不到落点被跳过；同时 OCR items 补行可能留下
+   `10. BD` / `4. D` 这类截断幽灵块，与原生块抢先把同一题切成碎片。
+3. **页尾标题行整行丢失**：标题印在页底最后一行时 layout 整行漏掉；OCR 最后一行有完整行（如 27版 p1 #4、
+   p70 #10 等），需要按页尾几何补回（不能取页眉家具块当「最右栏末尾」）。
+4. 另：旧引擎产物（如 `23必刷题 3 运动和力的关系` 11-20 旧快照）存在 `1 所示…` 折行碎片被切假题，
+   用当前导出器重导即恢复 62/62（说明「过期快照不是事实」同样适用于配对率）。
+
+**决策**：
+- D-135-1：新增共用模块 `scripts/lib/ocr-answer-repair.ts`（主链/profile 导出器均调用）：
+  ① OCR 行前缀补回（只认答案条目形态，同页已有同号同内容不重复）；
+  ② 幽灵块：`normFull` 前缀比例 <0.5 且带题号的截断块删掉（若无可修复原生块则原地换成完整标题）；
+  ③ 页尾最后一行规范化补回（排除页眉家具，按全页最大 y 定位）；
+  ④ 结构兜底：仅当本册确实发生前缀/页尾补回时启用，OCR 也漏读的页首/页中标题块用前后最近题号
+  推断缺号（下一题号恰为 prev+1 则不补），必须紧跟题图剖析/情境解读/【解析】且上一题已有【解析】。
+  报告写入 `stages.json.ocrAnswerRepairs`（逐条 kind/from/to/source，可审计）。
+- D-135-2：不修改 `rule-engine`/`patterns` 题号守卫；自动补回只恢复题号前缀/标题行，不改正文内容；
+  答案字母 OCR 缺失时只补题号（不猜字母）。
+- D-135-3：新增 `scripts/lib/pair-repair.ts` + `scripts/repair-pairing.ts`（`npm run repair:pair`）：
+  对已绑定书重导快照（复用 `layout.json`，不调 OXR API；自动应用 ocr-headings/ocr-answer-repair/corrections）
+  → 可选 `--ocr-missing` 补跑缺页 OCR → 重跑 `bank-all` → 输出 `data/repair/report.md`。
+- D-135-4：`scripts/produce.ts` 在配对成功但 `matched < total` 时自动触发 `repairPair`（一次）并重评；
+  修复后仍不通过则保留修复前结果（不掩盖失败）。
+
+**实测（2026-12-16，profile 导出器，缓存复用零 OXR 费用；OCR 缺页补跑 12 页后 27版答案解析 OCR 覆盖 328/328）**：
+
+| 对 | 修复前 | 自动修复后 | 说明 |
+|---|---:|---:|---|
+| 23必刷题 3 运动和力的关系 × 第二章相互作用-答案与解析 | 62/63 | **62/62（100%）** | 重导当前引擎消掉 `1 所示` 假题 |
+| 27版主书 × 27版答案解析 | 884/967（91.4%） | **943/967（97.5%）** | 答案册 906→977 题；OCR 前缀 221 + 幽灵 23 + 页尾 8 + 结构兜底 26；尺子 0.208 |
+| 教材基础练 × 6维解析册 | 598/633（94.5%） | 598/633（94.5%） | 该册结构为「教材知识/易错提示」框内编号列表被切假题 + 题册封面/目录假题，非本模块形态 |
+| 2023 合订本-OXR × 答案册-合订本-OXR | 1151/1152 | 1151/1152 | 重导后仍 1 条实验题答案编号/内容错位，待人工核查 |
+
+**未闭合**：27版剩 24 未配（含题册 p11 #3 折行碎片 1 条；其余为答案册 OCR+layout 都漏读的标题行/错位）；
+教材基础练需治理 6维解析册框内编号假题与题册封面假题；合订本-OXR 1 条待人工核对 → 均登记 `docs/BACKLOG.md`。
+
+
+## 136. 重要生产书籍剩余配对治理 + 整页 OCR 局部子集（2026-12-16）
+
+**范围**：按 `books/清单指引 重要生产书籍…sh`，重点书为 2026 新高考版/深度解析、2023 版合订本（PDF/docx/答案）、
+教材基础练、高考基础练、6维解析册、27版主书/答案解析；其余书按实验性质处理。
+
+**本轮处理**：
+- 27版答案解析：页尾标题补回从「只认最后一行」放宽到**最后 3 行**（p250 #5 标题后紧跟解析首行，
+  旧逻辑漏掉）；配对 943→**944/967（97.6%）**。
+- 2023 合订本-OXR：答案册 p172（印刷 171）第2题标题 `2. (1) 竖直 (2) 30 (3) C` 被 layout 整行漏掉，
+  OCR 全文有值但丢了题号；新增 `corrections/答案册-合订本-OXR.json` 的 `insert/body-hole`（回页图核对），
+  配对 1151→**1152/1152（100%）**。
+- 整页 OCR 局部重跑：`scripts/ocr-page-fill.ts` 的 `--pages` 改为用 qpdf 只切选中缺页提交作业
+  （原先为补 1 页也提交整本 187 页，等整本队列）；选中页返回数不符即失败不猜映射。
+  OCR 模型：`ocr-page-fill.ts` **硬编码 PaddleOCR-VL-1.6**（只取 markdown）；`paddle-client.ts run`
+  的 CLI 默认仍是 PP-StructureV3（结构审计需要行级框），两者分工不同。
+
+**重要书当前**：2026 新高考版 1042/1042；2023 合订本-OXR 1152/1152；27版 944/967；教材基础练 598/633；
+高考基础练仍缺对应答案册（B-107）。教材基础练主因：6维解析册把「易错提示/规律总结」框内编号条目切成
+假题，题册封面/目录页也有假题；需规则级治理（暂不自动删块，按红线留人工/规则评审）。
+
+**可固化经验**：OCR 行前缀/幽灵块/页尾多行/结构推断已固化在 `ocr-answer-repair.ts`；缺页 OCR 只切子集
+已固化在 `ocr-page-fill.ts`；OCR 丢题号的答案值行（如 `(1) 竖直 (2) 30 (3) C`）仍需回页图走 corrections，
+不自动猜（避免把解析内 `(1)(2)` 小问误注成题号）。
+
+
+## 137. 高考基础练/教材基础练同答案册拆分 + 非题目守卫 + 残余内容配对（2026-12-16）
+
+- **高考基础练 × 6维解析册**：6维解析册 p83–173 是《高考基础练》答案（原书 p82 起出现第二个
+  「参考答案与解析」被 answer-zone 吞掉，questions.json 只提取了 p2–81 的教材基础练部分）。
+  新增 `scripts/slice-answer-doc.ts`（`npm run answer:slice`）：从源 layout/ocr/PDF 切出页范围、
+  重排 page_idx/page、qpdf 切原卷 PDF、复用 images，生成独立答案册 `物理_高考基础练-答案解析`；
+  corrections 补入 OCR 有而 layout 漏的「专题七 动量守恒定律」标题。绑定后 高考基础练
+  **310/310（100%）**。
+- **非题目守卫**（`scripts/lib/box-note-guard.ts`，主链/profile 共用）：方框注释（关键点拨/易错提示/
+  规律总结/知识归纳/方法技巧/实验攻略等）后的编号条目若不以答案字母/`(`/`$`/`【`/标题标签开头 ⇒
+  改 `· ` 前缀（不删内容）；封面/目录/宣传页整页加 `【非题目】` 前缀；表头参数行（`10 分度 …`）
+  同样中性化。修正了第一版误伤真答案条目的问题（真条目以字母/标签/括号/数字/`$` 开头即退出方框）。
+- **OCR 标题行锚定补回**（`ocr-answer-repair.ts`）：OCR 标题行整行缺失时按下一行归一化锚点插入
+  解析块上方；放宽答案条目标题解析（不再强制「突破点/考查点」标签，支持 6维/高考基础练答案
+  的「2. D 力的平衡条件 + …」）；同页同号但内容不同的块不再阻止补回。
+- **残余内容配对**（`bank-align.ts#pairResidualByContent`）：DP 因题号/节失配跳过的残余里，
+  互为主最佳且内容重合 ≥0.25、且与已有配对不交叉的条目补配（高考基础练 +1 到 100%，
+  教材 +2，27版 +0 因交叉被过滤）。
+- **OCR 局部子集**：`ocr-page-fill.ts --pages` 用 qpdf 只切选中缺页提交作业（不再为 1 页等整本）。
+- **模型默认**：`paddle-client.ts run` CLI 默认改 `PaddleOCR-VL-1.6`（与整页补行一致；结构审计
+  调用处仍显式传 PP-StructureV3 取行框）。
+
+**当前重要书**：2026 新高考版 1042/1042；2023 合订本-OXR 1152/1152；高考基础练 310/310；
+27版 945/967（97.7%）；教材基础练 597/623（95.8%）。剩余未配对主要来自答案册/题册碎片与
+OCR+layout 双漏标题行，需逐页图 corrections 或进一步规则治理（B-112 仍 DOING）。
+
+## 138. 对比页反馈收口（《2026高考必刷题•》新高考版 #8/#9/#10/#11/#14/#15/#17，2026-12-16）
+
+- **#14（p51 q5）/ #9（p31 q3）OXR 单行多选项块被图/分式撑大**：`scripts/oxr-convert.ts` 新增
+  保守分支——文本以 `A.` 开头、单行无 `\n`、含 B/C/D 三个选项标记，且「bbox 内含图片块」或
+  「含 `\frac/\sqrt` 且块高 > 2.2×本页正文基准字号」⇒ 保持单行不拆，字号封顶到本页基准字号，
+  含图时把选项行锚到图下方（图底 + 6pt）。同时丢弃「被同页 Text 块完全包含」的 Chemical
+  Structure 重复块（p31 选项 C 的 `\smiles{...}` 碎片乱码）。layout.json 仅回填受影响页
+  （31/51/162/206），其余页保持原样（避免转换版本漂移带来的空格差异）。
+- **#10（p36 q1 选项图缺失）**：OXR 整块漏识四幅图像选项。`src/corrections.ts`（主链/profile
+  同步）的 `insert` 支持 `img` 字段插入 image 块（按 y 中心插入题块序列）；页图原样裁出
+  `images/p036-q1-options.png`，corrections 登记 page 36 bbox [54.8,250.9,289.7,330.2]。
+- **#17（p50 q13 配图被压小）**：`stages/reconstruct.js#reflowAroundImages` 补回注释里承诺但
+  漏写的 `x0 >= ix0` 排除——图注「汽车前进方向」起点在图内、只擦边 2.8pt，不再触发绕排/缩图。
+- **#15（p12 q2 选项跨中线）**：双栏页选项按 `emWidthOf(renderedTextOf(text)) × 字号` 与栏边界
+  比较，越过中线则允许换行（宽度收到栏边界、`height:auto`），挂载后由
+  `applyOverflowShifts` 按实际高度累积顺延同题后续块。
+- **#11（p40 q5 小图标）**：新增 `stages/doc-layout-rules.js` 按卷规则表，命名
+  `question-marker-icon`（题目标注小图标排版），本书启用：与 `^\d+[.．、]` 题目文本块重叠的
+  小图（≤30×22pt）挪到文本块最左边、垂直居中，文本右移让位（必要时换行顺延），且不参与
+  图片绕排判据。`blockNode` 图片加 `display:block` 消除 inline 基线偏移。
+- **#8（p21 q1）**：既有 optionMiddle `cols2` 判定生效，复核为 2×2 无重叠，反馈状态置已修。
+- 门禁：`npm run check` 全绿（凭证 `6b5b4758fe6433a0`），新增
+  `tests/render-feedback-fixes.test.ts` + corrections/oxr 单测；反馈库 7 条回写 fixed+reply。
+
+
+## 139. 反馈三项增强 + 重点维护书籍自动更新/清单/回归检查 + 2023 合订本反馈修复（2026-12-17）
+
+**用户需求**（本轮）：①《2026 高考必刷题（新高考版）》的反馈修复代码自动更新后应用到所有重点维护书籍；②建立回归问题检查清单（记录已有问题、防止其他书籍回归）；③为重点书提供方便跳转的清单，现有清单区分最新版重点书、非重点书压缩到子目录收起；④解决 2023 版合订本新教材版反馈（#20/#21/#22/#23）；⑤反馈功能：点击某条反馈自动跳转对应页码、已解决问题手工勾选标记已修复、新建反馈默认显示当前查看页码。
+
+**决策**：
+- D-139-1（重点书清单唯一真相）：仓库根 `key-books.json`（5 套 × 题册/答案册 = 10 本：2026 新高考版/深度解析、2023 合订本-OXR/答案册-OXR、教材基础练/6维解析册、高考基础练/高考基础练-答案解析、27版主书/答案解析）。`scripts/key-books.ts` 读取校验；`/api/docs` 返回 `keyBooks` 与每册 `keyBook/keyOrder/keyTitle/keySeries/keyRole/keyPair`，重点书按清单顺序置顶；读不到清单返回空表不阻塞页面。
+- D-139-2（清单 UI 与跳转清单）：final 页 `#doc-pick` 保留为隐藏状态源（feedback.js / loadDoc 仍读它），可见交互改为自定义按钮 `#doc-pick-btn` + 菜单 `#doc-pick-menu`：重点维护按系列分组置顶（题册/答案册徽标，即「方便跳转清单」），「其他（历史 / 实验，N 本）」折叠子目录默认收起（`#doc-other-toggle` 展开）；点外面收起用 `composedPath`；反馈面板卷下拉同样按 `optgroup` 分「重点维护 / 其他」。
+- D-139-3（自动更新 `npm run key-books:update`）：`scripts/key-books-update.ts` 逐册（`--jobs` 默认 3 并行）：①复用 `data/out/<doc>/oxr-response.json` 重转 layout（不调 OXR API；先写临时目录，`imageFail>0` 整册放弃保留旧 layout/images）②当前导出器重导快照（OXR 走 profile，其它走主链）③`daily.ts --meta-only` 刷新 meta ④全部完成后 `bank-all.ts` 重跑配对；报告 `data/key-books/report.md`、`last-run.json`。选项 `--only/--no-convert/--no-bank/--list`。
+- D-139-4（2023 合订本 #20-#23 根因与修法）：OXR 把含内嵌图的 `choice` 块整体返回，旧 `oxr-convert` 按「横向并排 + 块左上角 + 单图 30% 块宽」估算落位且选项行按均分高度拆行 ⇒ p16 q2 的 C 公式图缩成 25.8×16.4pt 叠到 A 行、B/D 标签与分式被拆成两行；p16 q5 管示意图被放到右栏左缘（x=319.3）压字；p18 q11 的 v²-x 图被放到选项块左上角（x=324.6）且缩到 70.2×54pt 压 A/B 选项、B 选项被图截断丢「时」。修法：`src/corrections.ts`（+profile 副本）新增 `replace_region`（按中心命中区域、整体替换为人工核对过的 `blocks`：text/image+bbox，`ApplyReport.replaceRegion`），`corrections/【4】…-OXR.json` 三条区域重排（p16 q2 / p16 q5 / p18 q11，均回 `pages/page-016.png`、`page-018.png` 量墨迹边界，`verified:true`）。不扩 `oxr-convert` 内嵌图估算（避免把图放到错题上，N-11）。
+- D-139-5（导出器 OCR 过时候选过滤 + 成品页修正框口径）：主链与 profile 导出器在组装 `ocrFill` 后，把「证据框 bbox 被非 OCR 原生块覆盖 >50%」的 accepted 候选标 `accepted:false`（布局修正后旧洞不再存在，避免 OCR 碎片叠在修正后的选项上）；`stages/reconstruct.js` 新增 `correctionStyle` 选项（默认跟随 `candidateStyle`；成品页传 `state.audit`：琥珀虚线框属审计标记，成品页默认不画、勾「审计标记」才显示；stages 对比页行为不变）。
+- D-139-6（回归问题检查清单）：`scripts/regression-checks.ts` + `scripts/regression-check.ts`（`npm run regression:check`，接入 `npm run check`）+ `scripts/regression-baseline.json` + `docs/REGRESSION-CHECKLIST.md`。8 项数据级检查：`missing-image` / `option-image-overlap` / `inline-image-at-origin` / `marker-icon-overlap` / `option-cross-midline` / `stale-ocr-fill` / `unpaired` / `stale-snapshot`（`meta.build.builtAt` 早于数据管线源文件 mtime）。按册对比基线：增加=回归（exit 1），减少=改善提示 `--update-baseline` 收紧，既有问题如实登记不假装已修；禁止用更新基线洗白回归。
+- D-139-7（反馈功能三项）：①跳页：`final/feedback.js#jumpToFeedbackPage` —— 成品页滚 `#pg-N`，对比页触发 `#page-jump` change，跨卷先切 `#doc-pick`（等目标页出现）或换 URL；点击条目行头即跳页并展开，展开体「第 N 页 ↗」也可点；非页面问题不跳。②手工标记已修复：新动作 `set-status`（`status: fixed|open`，守卫 `validateSetStatusPayload`；只开放这两个值，处理侧状态不开放手工置）；服务端写 `status`+`updatedAt`；面板展开体复选框 `buildFixedEditor`（勾上=fixed，取消=open），失败回滚勾选并写行内红字。③默认当前页：`prefillPage` 改用 `currentViewPage()`，并加 MutationObserver 监听 `#page-now`/`#page-label`（滚动/翻页/切卷跟随），切回「写反馈」页签也刷新；用户手填不覆盖。
+
+**实测（2026-12-17）**：
+- `npm run key-books:update --jobs 4`：10/10 本成功（重转复用缓存零 OXR 费用，图片下载 0 失败），配对保持：2026 新高考版 **1042/1042**、2023 合订本-OXR **1152/1152**、高考基础练 **310/310**、27版主书 **945/967**、教材基础练 **597/623**；2026 新高考版需校对 18→16。
+- 2023 合订本 p16/p18 截图复核：p16 q2 四选项顺序/公式图正常、p16 q5 示意图在右侧不压选项、p18 q11 图在右侧 105×79pt 且 A/B 选项无遮挡；反馈库 #20-#23 回写 `fixed`+reply（备份 `feedbacks.json.bak-20261217-082643`）。
+- 回归基线（收紧后）：missing-image 0、option-image-overlap 151、inline-image-at-origin 261、marker-icon-overlap 20、option-cross-midline 126、stale-ocr-fill 258、unpaired 48、stale-snapshot 0；既有同类问题（其他书 choice 内嵌图等）已如实登记，见 `docs/REGRESSION-CHECKLIST.md` §2。
+- 浏览器验证（CDP，4173）：重点书 10 本按 5 系列置顶 + 其他 43 本折叠/展开；点重点书切换成功；反馈面板默认页码=当前页 18；点击 #20 跳到第 16 页并展开；取消勾选→open、再勾选→fixed 落盘往返正确。
+- 未闭合：`oxr-convert` 对 choice 块内嵌图的通用估算未重写（其余书同类页登记在回归基线，B-116 待治理）；27版/教材基础练未配对 48 条仍按 B-112 跟踪。
+
+
+## 140. 同一题正文字号统一 + 整页分栏顺延扫描（2023 合订本 #24/#25，2026-12-17）
+
+**反馈**：`fb-20261217T000234-gqpc`（#24，p17 q5：OXR 只有块框没有行高，逐行调字号导致同一段各行字号不一致，问能否改良算法让每行字体大小一致）；`fb-20261217T000713-14yi`（#25，p20 q7：题干与上一题最后选项重合，要求优先做可泛化、可 scale 的代码级修复，而非单页补丁）。用户补充优先级规则已写入用户级 `MEMORY.md`「问题优先级判断」。
+
+**根因**：
+1. OXR 只给块级 bbox；同一段正文不同行的 bbox 高度时紧（墨迹框 ~9.4pt）时松（含行距 ~12.3pt），`fontForBlock` 逐行按 bbox 高定字号 ⇒ 同一题出现 11.6 / 15.2 / 13.1px 三种字号（p17 q5）；p20 q6 选项 B/C/D 含 `$S_0>S_1$` 走 `hasMathSource → baseFont(15.29px)` 而尾行「距最远」短块走 fontH(10.57px) ⇒ 不一致且偏大撑宽折行。
+2. `applyOverflowShifts` 旧实现只顺延「同一题（q.blocks）」的后续块；自适应换行把 D 选项撑高后，下一题（q62，不在 q61 块列表）不移动 ⇒ 第7题题干被压（#25）。
+3. OXR 把 p20 第6题 D 选项第二行前半截并进块2（「…时刻相」）、块3 只剩「距最远」⇒ 断行错位。
+
+**决策**：
+- D-140-1（题内正文字号统一，`stages/reconstruct.js#unifiedBodyFonts`，按卷规则 `body-font-unify`）：按题收集正文块（排除单字/图注/标签/空括号/纯数字等非正文；与页基准字号差距 >1.55× 的标题类不参与）；仅当题内字号极差 >1.22×（明显不一致）时统一到 `target = min(baseFont, 各行宽度拟合字号中位数)` 并夹在 `[minF,maxF]`，整题正文块统一到 target；原本一致的题零变化（1.08 阈值会误伤子问 `(1)(2)` 小字与已一致题，已实测回退到 1.22）。**先只在 2023 合订本启用**（`stages/doc-layout-rules.js` 登记 `body-font-unify`）：全量模拟显示其他重点书每本有 200~490 题会触发（含答案册标题/解析混排），未逐本审板前不全局开启，避免未验证的回归；算法本身通用，逐本验证后加规则名即可启用。
+- D-140-2（统一后放不下的行自适应换行 + 页底裁切安全阀）：统一字号后若 `emWidth × 字号 > 可用宽 × 1.02 + 1`（非二维公式；选项按栏可用宽），沿用自适应换行样式（`white-space:normal; height:auto`）；`unifiedBodyFonts` 先按 1.5× 估算 + 8pt 余量跳过会把栏底推过页高的题，`applyOverflowShifts` 挂载后再实测：若任何块 bottom 超出画布底边则 `renderInto(false)` 回退按原字号重画（宁可不统一，不裁切丢内容）。2023 合订本全 284 页自动审计：开关规则前后裁切块均 122（新增 0），文字重叠 1468→1464。
+- D-140-3（整页分栏顺延扫描，`planOverflowShifts` 纯函数 + `applyOverflowShifts` 应用）：按栏（双栏按中线左右、不分栏整页一组）按原 bbox 顶边排序；只有「实际 offsetHeight − 原 bbox 高 > 0.5px」的块产生增量，按下方第一个横向重叠块的原顶边扣减累计 `extraPx`，同栏排在其后的所有块统一下移 `extraPx`（跨题也顺延）。带单测 `tests/render-feedback-fixes.test.ts`（p20 形态合成）。
+- D-140-4（p20 D 选项文本合并）：`corrections/【4】2023版…-OXR.json` 追加第 4 条 `replace_region`（page 20 区域 [55,70,300,105] → 合并块文本「D. 若乙车在甲车前方且 $S_0=S_1$，甲车追上乙车前，在 $T$ 时刻相距最远」），回 `pages/page-020.png` 核对；渲染层按自适应换行折成原卷两行。
+- D-140-5（既有问题登记不顺手改）：p20 左栏第7题 C/D 选项的 `\frac{\sqrt{29}}{2}` 撑出 bbox 压下一行、右栏/左栏残留 OCR 候选碎片叠字，均为既有通用问题（非本次反馈），登记 `docs/BACKLOG.md B-118`，不在本轮扩大改动面。
+
+**实测（2026-12-17）**：
+- p17 q5：8 行正文全部 14px（原 11.6/15.2/13.1 混排），67/68 行自适应换行后后续块顺延，页底不裁切；p17 其余题（原本一致）无变化。
+- p20：#6 选项 B/C/D 统一 14.3px、D 选项两行完整、第7题题干正常紧随（无重合）；p20 右栏 q9 与 p20 其他块未被误移（阈值 1.22 后不再误触子问统一）。
+- `tests/render-feedback-fixes.test.ts` 6 例全过（新增字号统一、顺延规划 2 例）；`npm run check` 全绿（见下）；反馈库 #24/#25 回写 fixed+reply（备份 `feedbacks.json.bak-20261217-090324`）。

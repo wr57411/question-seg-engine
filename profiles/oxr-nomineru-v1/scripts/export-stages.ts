@@ -6,6 +6,8 @@
 // 原因：重切会改题数/页数，而 meta.json 由 daily 生成；两步分离会留下「摘要与产物不一致」
 // （meta-consistency 实测 4 个目录同时中招）。此处不重算口径，直接复用权威实现，避免两处漂移。
 // 这是包内唯一运行时触碰主仓库的位置（仅调 CLI，不 import 其模块）。
+// 2026-12-16（B-112）：同步调用 scripts/lib/ocr-answer-repair.ts（OCR 答案条目前缀/页尾标题补回），
+// 与主链 export-stages.ts 同口径；属受控差异（共享模块在 scripts/lib/，profile 只 import）。
 // ────────────────────────────────────────────────────────────────
 // scripts/export-stages.ts
 /**
@@ -29,6 +31,8 @@ import { normalizeLayout } from "../src/normalize.js";
 import { detectColumnCenters, detectColumns, layoutPage } from "../src/layout.js";
 import { applyCorrections, type ApplyReport, type CorrectionFile } from "../src/corrections.js";
 import { injectOcrChapterHeadings, type OcrHeadingInjectReport } from "../../../scripts/lib/ocr-headings.js";
+import { repairOcrAnswerEntries, type AnswerRepairReport } from "../../../scripts/lib/ocr-answer-repair.js";
+import { guardNonQuestionContent, type GuardReport } from "../../../scripts/lib/box-note-guard.js";
 import { scanFormulaNoise, type FormulaNoiseReport } from "../src/formula.js";
 import {
   planBlockIndexRebuilds,
@@ -305,6 +309,10 @@ export interface StageSnapshot {
    * `unverified` 非空 = 有未逐条回原卷核对但已应用的条目（不静默，meta 体检会显示）。
    */
   corrections: ApplyReport | null;
+  /** OCR 答案条目补回报告（题号前缀修复 + 页尾标题行注入；null = 未跑） */
+  ocrAnswerRepairs?: AnswerRepairReport | null;
+  /** 非题目内容守卫报告（方框注释编号列表 / 封面目录宣传页；null = 未跑） */
+  boxNoteGuard?: GuardReport | null;
   /**
    * OCR 输入文件解析错误（文件存在但读不动/结构异常；文件缺失不算错误）。
    * 非空 = 题号补行/候选合并可能被跳过，meta 体检会显示。
@@ -508,6 +516,8 @@ export function buildStageSnapshot(
     optionMiddleError: null,
     /** 修正清单应用报告：由 main() 在应用清单后回填 */
     corrections: null,
+    ocrAnswerRepairs: null,
+    boxNoteGuard: null,
     /** OCR 输入解析错误：由 main() 在读取 OCR 产物后回填 */
     ocrInputErrors: [],
     pages,
@@ -1746,6 +1756,21 @@ function main(): void {
   if (isFused) console.log("  OCR 题号补行：融合作品跳过注入（仅展示候选，防重复）");
   else if (injected.injected) console.log(`  OCR 补入题号行 ${injected.injected} 处（上游整行漏识别，展示层以候选样式呈现）`);
   if (injected.errors.length) console.warn(`  ⚠️ OCR 题号补行输入异常：${injected.errors.join("；")}`);
+  // 答案条目补回（同源：整页 OCR 全文，2026-12-16 B-112）：
+  // ① 原生块丢了「题号+答案字母」前缀 ⇒ 用 OCR 行把前缀补回原块；
+  // ② 页尾最后一行标题整行丢失 ⇒ 按页尾几何注入（或替换截断幽灵块）。
+  // 必须放在 injectOcrFullTextLines 之前：补回前缀后该题号已存在，后者不会重复注入。
+  const answerRepairs: AnswerRepairReport = isFused
+    ? { prefixRepaired: 0, titleInjected: 0, tailInjected: 0, skipped: 0, errors: [], items: [] }
+    : repairOcrAnswerEntries(doc, outDir);
+  ocrInputErrors.push(...answerRepairs.errors);
+  if (answerRepairs.prefixRepaired || answerRepairs.titleInjected || answerRepairs.tailInjected) {
+    console.log(
+      `  OCR 答案条目补回：题号前缀 ${answerRepairs.prefixRepaired} 处 · 标题行 ${answerRepairs.titleInjected} 处 · 页尾标题 ${answerRepairs.tailInjected} 处` +
+        (answerRepairs.skipped ? `（另有 ${answerRepairs.skipped} 行找不到落点，已跳过）` : ""),
+    );
+  }
+  if (answerRepairs.errors.length) console.warn(`  ⚠️ OCR 答案条目补回输入异常：${answerRepairs.errors.join("；")}`);
   // 第二来源：整页 OCR 全文（补「墨迹被吞进更宽 bbox、items 看不见」的整行漏识别，见函数注释）
   const full = isFused ? { injected: 0, skipped: 0, errors: [] } : injectOcrFullTextLines(doc, outDir);
   ocrInputErrors.push(...full.errors);
@@ -1778,6 +1803,7 @@ function main(): void {
       `  已核对修正：替换 ${rep.replace} 块` +
         (rep.replaceText > 0 ? ` · 半行修补 ${rep.replaceText} 处` : "") +
         (rep.split > 0 ? ` · 拆块 ${rep.split} 处` : "") +
+        (rep.replaceRegion > 0 ? ` · 区域重排 ${rep.replaceRegion} 处` : "") +
         ` · 补入图注 ${rep.insert} 处` +
         (rep.unverified.length > 0 ? `（其中 ${rep.unverified.length} 条未逐条回原卷核对，已标记）` : "") +
         (rep.disabled.length > 0 ? `；跳过 ${rep.disabled.length} 条已 disabled` : "") +
@@ -1785,6 +1811,14 @@ function main(): void {
     );
   }
 
+  // 非题目内容守卫（方框注释编号列表 / 封面目录宣传页）：只改块文本前缀，不删内容；
+  // 必须在切题之前，否则假题已经产生。
+  const boxGuard: GuardReport = guardNonQuestionContent(doc);
+  if (boxGuard.boxItemsNeutralized || boxGuard.blocksNeutralized) {
+    console.log(
+      `  非题目守卫：方框注释编号 ${boxGuard.boxItemsNeutralized} 条 · 封面/目录/宣传页 ${boxGuard.pagesGuarded} 页/${boxGuard.blocksNeutralized} 块`,
+    );
+  }
   const result = ruleStrategy.segment(doc);
   const snapshot = buildStageSnapshot(doc, result, extractRawBlocks(raw), extractDiscardedBlocks(raw));
   // 版本化 profile：渲染分派靠它（`stages/reconstruct.js` 的 renderPaper）。
@@ -1794,6 +1828,8 @@ function main(): void {
   // 骨架输入溯源（M1）：快照自报喂入的 layout 路径 —— 换源（MinerU→OXR）后可从产物核对来源
   snapshot.layoutInput = layoutPath;
   snapshot.corrections = correctionReport;
+  snapshot.ocrAnswerRepairs = answerRepairs;
+  snapshot.boxNoteGuard = boxGuard;
   // 跨页泄漏记录（B-47）：随快照落盘，逐条可核对；空/缺省 = 无（OXR 整体跳过）。
   snapshot.crossPageLeaks = doc.crossPageLeaks;
   if (titleGuardReport) snapshot.titleGuard = titleGuardReport;
@@ -1865,7 +1901,29 @@ function main(): void {
       const extra = (page?.items ?? [])
         .map(fixShape)
         .filter((x) => x.accepted && !filled.some((f) => hit(f, x.bbox)));
-      pg.ocrFill = crop.concat(extra);
+      // 候选洞已被原生块覆盖（布局修正/重导后洞不再存在）⇒ 候选作废（accepted:false），
+      // 不再叠画在正文上（实测 2023 合订本 p16 第5题修正后，整页 OCR 误配到旧洞的 q6 碎片
+      // 叠在选项上；证据框 bbox 被原生块覆盖 >50% 即判作废）。
+      const nativeBoxes = (pg.blocks ?? [])
+        .filter((b) => !(/** @type {any} */ (b)).ocr && Array.isArray(b.bbox))
+        .map((b) => b.bbox);
+      const holeCovered = (bb: BBox): boolean => {
+        const area = (bb[2] - bb[0]) * (bb[3] - bb[1]);
+        if (area <= 0) return false;
+        for (const nb of nativeBoxes) {
+          const ox = Math.min(bb[2], nb[2]) - Math.max(bb[0], nb[0]);
+          const oy = Math.min(bb[3], nb[3]) - Math.max(bb[1], nb[1]);
+          if (ox > 0 && oy > 0 && (ox * oy) / area > 0.5) return true;
+        }
+        return false;
+      };
+      pg.ocrFill = crop
+        .concat(extra)
+        .map((x) =>
+          x.accepted && holeCovered(x.bbox)
+            ? { ...x, accepted: false, reason: "候选洞已被原生块覆盖（布局修正后不再是洞）" }
+            : x,
+        );
       pg.ocrFullText = page?.fullText ?? "";
       nCrop += filled.length;
       nPage += extra.length;

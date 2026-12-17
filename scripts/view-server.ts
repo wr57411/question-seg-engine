@@ -26,6 +26,7 @@ import {
   validateTeachPayload,
 } from "./teach-write-guards.js";
 import { countTeachUsage, planTeachManage, validateManageRequest } from "./teach-manage.js";
+import { keyBookIndex, readKeyBooks } from "./key-books.js";
 import { runTopicExport } from "./topic-export.js";
 import {
   FEEDBACK_MAX_BODY,
@@ -39,6 +40,7 @@ import {
   validateAskPayload,
   validateAnswerPayload,
   validateSetPriorityPayload,
+  validateSetStatusPayload,
   DEFAULT_FEEDBACK_PRIORITY,
   assignFeedbackNumbers,
   isFeedbackPriority,
@@ -377,6 +379,13 @@ interface DocListItem {
   examined: boolean;
   stats: Record<string, unknown> | null;
   health: { level: string; issues: string[] } | null;
+  /** 重点维护书籍（key-books.json）：置顶分组 + 跳转清单用；非重点书缺省 */
+  keyBook?: boolean;
+  keyOrder?: number;
+  keyTitle?: string;
+  keySeries?: string;
+  keyRole?: "quiz" | "answer";
+  keyPair?: string;
 }
 
 /**
@@ -387,6 +396,7 @@ interface DocListItem {
 async function listDocs(): Promise<DocListItem[]> {
   const outRoot = join(ROOT, "data", "out");
   const entries = await readdir(outRoot, { withFileTypes: true }).catch(() => []);
+  const keyIdx = keyBookIndex(readKeyBooks(ROOT));
   const items: DocListItem[] = [];
   for (const e of entries) {
     if (!e.isDirectory()) continue;
@@ -404,6 +414,7 @@ async function listDocs(): Promise<DocListItem[]> {
     } catch {
       meta = null;
     }
+    const kb = keyIdx.get(e.name);
     items.push({
       id: e.name,
       label: meta?.label ?? e.name,
@@ -413,11 +424,28 @@ async function listDocs(): Promise<DocListItem[]> {
       health: meta?.health ?? null,
       builtAt: meta?.build?.builtAt,
       hasOcrPage: existsSync(join(dir, "ocr-page")),
+      ...(kb
+        ? {
+            keyBook: true,
+            keyOrder: kb.order,
+            keyTitle: kb.book.title,
+            keySeries: kb.book.series,
+            keyRole: kb.book.role,
+            ...(kb.book.pair ? { keyPair: kb.book.pair } : {}),
+          }
+        : {}),
     });
   }
-  // 题册在前、答案册在后，同类按名字（与用户的翻书顺序一致）
+  // 重点维护书籍按清单顺序置顶；其余题册在前、答案册在后，同类按名字（与翻书顺序一致）
+  const keyOrder = (d: DocListItem) => (d.keyBook ? 0 : 1);
   const rank = (d: DocListItem) => (d.kind === "quiz" ? 0 : 1);
-  items.sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id, "zh"));
+  items.sort(
+    (a, b) =>
+      keyOrder(a) - keyOrder(b) ||
+      (a.keyOrder ?? 0) - (b.keyOrder ?? 0) ||
+      rank(a) - rank(b) ||
+      a.id.localeCompare(b.id, "zh"),
+  );
   return items;
 }
 
@@ -580,7 +608,7 @@ async function applyFeedbackWrite(req: IncomingMessage, res: ServerResponse): Pr
   const action = parseAction(payload);
   if (!action) {
     res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
-    res.end(JSON.stringify({ ok: false, error: "action 必须是 create|supplement|update|ask|answer|set-priority" }));
+    res.end(JSON.stringify({ ok: false, error: "action 必须是 create|supplement|update|ask|answer|set-priority|set-status" }));
     return;
   }
   // 库读不出来（坏了 / 读不了）⇒ 这里已经回了 500，下面任何写动作都不会碰到磁盘上的库
@@ -751,6 +779,29 @@ async function applyFeedbackWrite(req: IncomingMessage, res: ServerResponse): Pr
     res.end(
       JSON.stringify({ ok: true, id: payload["id"], no: target["no"] ?? null, priority: target["priority"] ?? null }),
     );
+    return;
+  }
+
+  // set-status：用户手工勾选「已修复」/ 取消勾选重新打开（2026-12-17）
+  if (action === "set-status") {
+    const stErr = validateSetStatusPayload(payload);
+    if (stErr) {
+      res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ ok: false, error: stErr }));
+      return;
+    }
+    const target = items.find((it) => it["id"] === payload["id"]);
+    if (!target) {
+      res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ ok: false, error: `反馈不存在：${String(payload["id"]).slice(0, 80)}` }));
+      return;
+    }
+    target["status"] = payload["status"];
+    target["updatedAt"] = new Date().toISOString();
+    await mkdir(FEEDBACK_DIR, { recursive: true });
+    await atomicWrite(FEEDBACK_FILE, `${JSON.stringify(store, null, 1)}\n`);
+    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+    res.end(JSON.stringify({ ok: true, id: payload["id"], status: target["status"] }));
     return;
   }
 
@@ -954,8 +1005,16 @@ const server = createServer(async (req, res) => {
   try {
     if (req.method === "GET" && url.pathname === "/api/docs") {
       const docs = await listDocs();
+      const keyBooks = readKeyBooks(ROOT).map((b) => ({
+        id: b.id,
+        title: b.title,
+        series: b.series,
+        role: b.role,
+        ...(b.pair ? { pair: b.pair } : {}),
+        present: docs.some((d) => d.id === b.id),
+      }));
       res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
-      res.end(JSON.stringify({ docs }));
+      res.end(JSON.stringify({ docs, keyBooks }));
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/audit-scope") {
