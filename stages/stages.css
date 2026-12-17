@@ -634,7 +634,17 @@ main { max-width: 980px; margin: 0 auto; padding: 12px 20px 40px; }
   display: block;
   padding: 0 0.2em;
 }
+.blk .sqrt {
+  /* 根号内容可能是二维分式（\sqrt{\frac{..}{..}}，fb-20261217T051638-6kcr）：旧的
+     inline .rad 上划线按行高画在**单行**顶部，内嵌 inline-block 的 .frac 比行高多 2 行、
+     向上溢出 ⇒ 横线横穿分子（2023 合订本 p16 题2 D 实测）。inline-flex 把 .rad 块级化，
+     border-top 始终位于内容**整体**顶部；√ 字符取顶对齐，不再被行盒中线带偏。 */
+  display: inline-flex;
+  align-items: flex-start;
+  vertical-align: middle;
+}
 .blk .sqrt .rad {
+  display: inline-block;
   border-top: 1px solid currentColor;
   padding: 0 0.1em;
 }

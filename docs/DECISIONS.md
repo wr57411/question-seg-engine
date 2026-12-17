@@ -5473,3 +5473,28 @@ OCR+layout 双漏标题行，需逐页图 corrections 或进一步规则治理�
 - D-141-3（p16 q5 实测）：补回 A 行（候选两片同 raw 并集 bbox `[324,346,551,369]`，文本 `A. 两者均无初速度且同时释放,小球在空中能穿过管`）→ 该题复查原因清空；2023 合订本重导 1152 题、质检 114 条/26 题（较前减少），p16 候选残留 0 条（A 候选已由补回块消费）。
 - D-141-4（回归锁）：`scripts/regression-checks.ts` 新增 `ocr-fill-false-positive`（accepted `ocrFill` 文本已覆盖或 <3 字碎片命中）；基线修复后收紧为 0；`tests/ocr-fill-guard.test.ts`、`tests/ocr-option-repair.test.ts` 锁守卫与补回/反例（含行序误配反例）。
 - D-141-5（反馈多截图）：`scripts/feedback-write-guards.ts` 新增 `SHOT_MAX_COUNT=6`、`SHOTS_TOTAL_MAX_BYTES=24MB`、`FEEDBACK_MAX_BODY=36MB`、`parseShotDataUrls`、`shotFileName(id,ext,index)`（第 1 张沿用 `shots/<id>.<ext>`，后续 `-2`…）；item 新字段 `shots: string[]`（保留 `shot`=第一张/旧条目兼容），`validateItemShape` 校验 `shots` 为 `shots/` 下安全文件名；`view-server` create 优先 `shotDataUrls[]`（兼容旧 `shotDataUrl`），逐张落盘、失败清理已写文件；`feedback-collect` 逐张打印截图路径。`final/feedback.js`：待提交状态改 `shots[]`，每次粘贴/选文件**追加**（`multiple`，最多 6 张），每张缩略图独立「清除」按钮（可选定清除哪一张），提交同时带 `shotDataUrls` 与首张 `shotDataUrl`（兼容旧服务端进程）；「我的反馈」展示 `shots[]` 全部截图（旧条目回退单张 `shot`），折叠行元信息显示 `截图×N`。
+
+## 142. 选项列布局与顺延几何口径冲突（回归）+ 根号内分式渲染（fb-20261217T051638-6kcr，2026-12-17）
+
+**用户反馈（#27，2023 合订本 p16 第1/2题）**：第1题「选项并没有排在一行上」——怀疑是别的代码更新造成的回归，要求同时给出预防同类回归的办法；第2题「不知道是不是 OCR 识别出了问题，识别出来的样子跟原来的完全不一样」。
+
+**根因**：
+1. **第1题是回归（3e7465d，2026-12-17 09:14 引入）**：该提交把顺延从「同题后续块」扩成 `planOverflowShifts` 整页分栏扫描，但排序/判「下方第一个横向重叠块」仍按 **`p.blocks` 原 bbox**。而选项列还原 `applyOptionLayout`（cols4：4 个选项从原竖排 4 行搬到同一行）改的是 DOM 位置与行高（`layoutOptionGroup` 的 rowH = 2×行距 = 8.63pt，原 bbox 高 5pt）：
+   - DOM 实际高 8.63pt − 原 bbox 高 5pt = 3.6pt 被当成「被撑高」，触发顺延；
+   - 又按原 bbox 的竖排次序（A y=305.0 / B 309.3 / C 313.6 / D 317.9）把同行 B/C/D 当成「下方横向重叠块」逐级 +4.3pt；
+   - 实测 DOM（p16）：top A 37.19% / B 38.21% / C 39.23% / D 40.25%（每级 8.63pt），C 低半行、D 掉到下一行并压住第2题首行。
+   - 全库 `optionMiddle` 有 cols4/cols2 组的页共 385 页，均受此回归影响。
+2. **第2题不是 OCR 识别错**：数据与原卷一致（`corrections` p16 q2 `replace_region` 的 A–D LaTeX 经回页图核对；C 走图片块正常）。错在展示层 `stages.css` 的 `\sqrt`：`.rad` 是行内元素，`border-top` 按 line-height 1.15 画在**单行**顶部；当 `\sqrt{\frac{..}{..}}`（D 选项）内嵌 inline-block 的 `.frac`（高 2.5 行、`vertical-align:middle` 上下溢出）时，行内盒上划线停在首行处 ⇒ 横线横穿分子 `D²v₀`、√ 字小而错位，看着像「识别错乱」。
+
+**决策**：
+- D-142-1（顺延一律吃显示几何）：`planOverflowShifts(p, colCtx, canvasH, heightOf, rectOf = null, boxHeightOf = null)` 增两个可选参数：`rectOf(i)` = 渲染后显示 rect（px、画布内；缺省回退原 bbox）；`boxHeightOf(i)` = 该块「框应得高度」px（选项列布局块传 `optionDisplayBboxes(p)` 的 rowH；缺省原 bbox 高）。`grown = heightOf − boxHeightOf`，分组/排序/横向重叠/top 全用 `rectOf`。
+- D-142-2（`applyOverflowShifts`）：`rectOf` 直接读 DOM `getBoundingClientRect()`（相对 canvas，扣 border）——天然包含选项列布局、绕排缩宽、题目小图标让位、题内字号统一的全部重排结果；`boxHeightOf` 由 `optionDisplayBboxes(p)` 提供，其余回退原 bbox 高。顺延不再拿「原 bbox」冒充显示位置。
+- D-142-3（根号高内容 CSS）：`.blk .sqrt { display:inline-flex; align-items:flex-start; vertical-align:middle; }` + `.blk .sqrt .rad { display:inline-block; border-top:1px solid currentColor; padding:0 .1em; }`。`.rad` 块级化后 border-top 恒在内容整体顶部；`√` 字取顶对齐。`prettifyLatex` 的 HTML 输出一字未改。
+- D-142-4（回归锁 + 预防口径）：
+  - `tests/render-feedback-fixes.test.ts` +2 例：① p16 q1 同形 page（optionMiddle cols4 + 竖排 4 选项 + 下一题 + 右栏块）：断言 `optionDisplayBboxes` 给出 4 个同行显示框；传 `rectOf/boxHeightOf` 调 `planOverflowShifts` 无任何位移；**同测试再断言不传时仍复现阶梯**（锁住参数正是修复点，后续删不掉）；② 读 `stages.css`（剥注释）断言 `.blk .sqrt` 为 inline-flex、`.rad` 为 inline-block。
+  - **新预防口径**：凡会「改写显示位置/大小」的展示层变换（选项列布局、绕排、字号统一、小图标让位），其下游几何消费者（顺延 / 命中 / 裁切）一律消费**渲染后的显示几何**（DOM rect / 同一函数产出的 display bbox），禁止消费 `p.blocks` 原 bbox。既有 `optionDisplayBboxes`（命中用）与本轮 `rectOf`（顺延用）同源。
+- D-142-5（顺带发现，不在本轮扩大）：p16 q1/q2 题干末行渲染出两对括号 `（　）（　）`——OXR 把行尾括号既写进行文本又单独读一块 `()`；全库 `stages.json` 同形（纯括号短块 + 同 y 重叠块 text 含该括号）约千余处。block-dedup 的 `DUP_MIN_COMMON=3` 判据对 2 字符 `()` 不触发。登记 `BACKLOG B-120`（全库影响面，需单独评估显示口径与误伤）。
+
+**实测（2026-12-17）**：
+- 对比页 `?doc=…&stage=5&page=15` 与成品页 `#pg-16` 截图：题1 选项 A.3 B.8 C.9 D.10 同行（DOM rect top 均 456px、宽 74/75px；下一题首块 481px 无重叠）；题3 选项一行回正；题2 D 选项上划线盖在 `D²v₀` 上方不再穿分子，B 分式 / C 图块正常。抽查 `物理_教材基础练` p11（cols2 组）正常。
+- `npm run check` EXIT 0（凭证 `30cc8b7992bcd4c7`；全卷渲染审计 7/7、配对 4481 条、回归 9 项通过）；`tests/render-feedback-fixes.test.ts` 7/7。

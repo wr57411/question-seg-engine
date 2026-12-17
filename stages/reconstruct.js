@@ -1417,42 +1417,62 @@ function reflowAroundImages(p, ignoreIcons = null) {
  * @param {{ twoCol: boolean, mid: number }} colCtx
  * @param {number} canvasH 画布高度（px）
  * @param {(i: number) => number} heightOf 块 i 的实际渲染高度（px）
+ * @param {((i: number) => (number[] | null)) | null} [rectOf] 显示几何（px，画布内坐标）：
+ *   重排后节点实际所在的框；缺省/缺项回退原 bbox。**选项列布局（option-columns.js）之后必须传** ——
+ *   4 个选项已从「被压成一列的四行」搬到同一行，若还拿原 bbox 去判定「下方/横向重叠」，会把
+ *   同行相邻的 B/C/D 当成下方块逐级顺延（fb-20261217T051638-6kcr：A.3/B.8/C.9 一行、D.10 掉下一行压题2）。
+ * @param {((i: number) => number) | null} [boxHeightOf] 块 i 的「框应得高度」（px）；缺省取原 bbox 高。
+ *   选项列布局块的合法行高是 layoutOptionGroup 的 rowH（2×行距，8.63pt > 原 bbox 5pt），
+ *   不传会把这段合法行高当成「被撑高」继续触发顺延。
  * @returns {Map<number, number>} 块下标 → 新的 top 百分比（只含需要移动的块）
  */
-export function planOverflowShifts(p, colCtx, canvasH, heightOf) {
+export function planOverflowShifts(p, colCtx, canvasH, heightOf, rectOf = null, boxHeightOf = null) {
   /** @type {Map<number, number>} */
   const tops = new Map();
   if (!(canvasH > 0)) return tops;
-  /** @type {Block[][]} */
+  const canvasW = (canvasH * p.width) / p.height;
+  /** @param {Block} b @returns {number[]} */
+  const rectOfBlock = (b) => {
+    const r = rectOf ? rectOf(b.i) : null;
+    if (r && r.length === 4) return r;
+    return [
+      (b.bbox[0] / p.width) * canvasW,
+      (b.bbox[1] / p.height) * canvasH,
+      (b.bbox[2] / p.width) * canvasW,
+      (b.bbox[3] / p.height) * canvasH,
+    ];
+  };
+  const midPx = (colCtx.mid / p.width) * canvasW;
+  /** @type {Array<Array<{ b: Block, r: number[] }>>} */
   const groups = colCtx.twoCol ? [[], []] : [[]];
   for (const b of p.blocks ?? []) {
     if (!Array.isArray(b.bbox)) continue;
-    if (!colCtx.twoCol) groups[0].push(b);
-    else {
-      const cx = (b.bbox[0] + b.bbox[2]) / 2;
-      groups[cx < colCtx.mid ? 0 : 1].push(b);
-    }
+    const r = rectOfBlock(b);
+    if (!colCtx.twoCol) groups[0].push({ b, r });
+    else groups[(r[0] + r[2]) / 2 < midPx ? 0 : 1].push({ b, r });
   }
-  /** 两块横向重叠比例（相对较窄者） */
-  const hOverlap = (/** @type {Block} */ a, /** @type {Block} */ b) => {
-    const ox = Math.min(a.bbox[2], b.bbox[2]) - Math.max(a.bbox[0], b.bbox[0]);
-    const minW = Math.max(1, Math.min(a.bbox[2] - a.bbox[0], b.bbox[2] - b.bbox[0]));
+  /** 两块横向重叠比例（相对较窄者）；r 为 [x0,y0,x1,y1] px */
+  const hOverlap = (/** @type {number[]} */ a, /** @type {number[]} */ b) => {
+    const ox = Math.min(a[2], b[2]) - Math.max(a[0], b[0]);
+    const minW = Math.max(1, Math.min(a[2] - a[0], b[2] - b[0]));
     return ox / minW;
   };
   for (const g of groups) {
-    g.sort((x, y) => x.bbox[1] - y.bbox[1] || x.bbox[0] - y.bbox[0]);
+    g.sort((x, y) => x.r[1] - y.r[1] || x.r[0] - y.r[0]);
     let extraPx = 0;
     for (let k = 0; k < g.length; k++) {
-      const b = g[k];
-      const origTopPx = (b.bbox[1] / p.height) * canvasH;
-      const origH = ((b.bbox[3] - b.bbox[1]) / p.height) * canvasH;
+      const { b, r } = g[k];
+      const origTopPx = r[1];
+      const origH = r[3] - r[1];
       const h = heightOf(b.i);
+      const boxH = boxHeightOf ? boxHeightOf(b.i) : 0;
+      const baseH = boxH > 0 ? boxH : (((b.bbox[3] - b.bbox[1]) / p.height) * canvasH);
       if (extraPx > 0.01) tops.set(b.i, ((origTopPx + extraPx) / canvasH) * 100);
-      const grown = h - origH;
+      const grown = h - baseH;
       if (grown <= 0.5) continue;
       for (let j = k + 1; j < g.length; j++) {
-        if (hOverlap(b, g[j]) > 0.5) {
-          const nextTopPx = (g[j].bbox[1] / p.height) * canvasH;
+        if (hOverlap(r, g[j].r) > 0.5) {
+          const nextTopPx = g[j].r[1];
           const need = origTopPx + origH + grown - nextTopPx;
           if (need > 0.5) extraPx += need;
           break;
@@ -1485,7 +1505,30 @@ function applyOverflowShifts(c, p, colCtx, onClip = null) {
       const el = /** @type {HTMLElement | null} */ (c.querySelector(`[data-bi="${b.i}"]`));
       if (el) heights.set(b.i, el.offsetHeight);
     }
-    const tops = planOverflowShifts(p, colCtx, canvasH, (i) => heights.get(i) ?? 0);
+    // 顺延必须按「DOM 渲染后的显示几何」判（fb-20261217T051638-6kcr）：选项列布局把 4 个选项
+    // 从竖排四行搬到同一行、行高由 5pt 变 8.63pt；若还按原 bbox 排顺序/判下方，会把同行的
+    // B/C/D 当上下堆叠逐级顺延（D 掉到下一行压住题 2）。rect 直接读节点真实位置，天然包含
+    // 选项列布局、绕排缩宽、题目标注让位等全部重排结果。
+    const cr = c.getBoundingClientRect();
+    const offL = cr.left + (c.clientLeft || 0);
+    const offT = cr.top + (c.clientTop || 0);
+    /** @type {(i: number) => number[] | null} */
+    const rectOf = (i) => {
+      const el = /** @type {HTMLElement | null} */ (c.querySelector(`[data-bi="${i}"]`));
+      if (!el || typeof el.getBoundingClientRect !== "function") return null;
+      const r = el.getBoundingClientRect();
+      return [r.left - offL, r.top - offT, r.right - offL, r.bottom - offT];
+    };
+    // 选项列布局块的合法行高 = layoutOptionGroup 的 rowH（不是原 bbox 高）；不覆盖会把
+    // 这段合法行高误当「被撑高」再触发顺延。
+    const disp = optionDisplayBboxes(p);
+    /** @type {Map<number, number>} */
+    const boxHeights = new Map();
+    for (const b of p.blocks ?? []) {
+      const d = disp.get(b.i);
+      if (d) boxHeights.set(b.i, ((d[3] - d[1]) / p.height) * canvasH);
+    }
+    const tops = planOverflowShifts(p, colCtx, canvasH, (i) => heights.get(i) ?? 0, rectOf, (i) => boxHeights.get(i) ?? 0);
     for (const [i, top] of tops) {
       const el = /** @type {HTMLElement | null} */ (c.querySelector(`[data-bi="${i}"]`));
       if (el) el.style.top = `${top}%`;

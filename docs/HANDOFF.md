@@ -25,6 +25,11 @@
 
 ## 0. 当前交接（2026-12-14 · B-103 组卷页排版与成品页对齐已完成）
 
+**2026-12-17 反馈 #27 修复（`fb-20261217T051638-6kcr`：p16 题1 选项不在一行【回归】+ 题2 根号套分式渲染错乱）**：
+- 题1 回归根因：3e7465d 新增的 `planOverflowShifts` 按 `p.blocks` 原 bbox 判顺延，而选项列还原已把 4 选项从竖排搬到同行（行高 5→8.63pt）⇒ 同行 B/C/D 被当「下方块」逐级推下，D 压住题2。修：`planOverflowShifts` 增 `rectOf/boxHeightOf`；`applyOverflowShifts` 用 DOM `getBoundingClientRect`（含全部重排结果）+ `optionDisplayBboxes` 的 rowH。
+- 题2 非 OCR：数据与原书一致；`\sqrt` 的 `.rad` 是行内盒、border-top 画在单行顶部，`\sqrt{rac{..}{..}}` 时横线穿分子。修：`.blk .sqrt` → inline-flex，`.rad` → inline-block。
+- 回归锁：`tests/render-feedback-fixes.test.ts` +2 例（cols4 顺延零位移 + 不传参数仍复现阶梯；CSS 断言）；预防口径见 `DECISIONS §142 D-142-4`（下游几何消费者一律用显示几何）。`npm run check` EXIT 0（`30cc8b7992bcd4c7`）。反馈 #27 回写 fixed+reply；既有「重复括号」登记 B-120。
+
 **2026-12-17 二次增补（2023 合订本反馈 #24/#25：字号统一 + 整页顺延）**：
 - #24（p17 q5 行字号不一致）：`stages/reconstruct.js#unifiedBodyFonts` —— 题内字号极差 >1.22× 时统一到
   `min(baseFont, 各行宽度拟合中位数)`（排除图注/标签/单字；原本一致的题零变化），放不下的行自适应换行 +

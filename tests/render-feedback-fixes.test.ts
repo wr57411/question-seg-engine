@@ -203,3 +203,63 @@ test("自适应换行撑高后：页内后续块（含下一题）整体顺延�
   assert.equal(tops.has(0), false, "撑高块之前的块不动");
   assert.equal(tops.has(1), false, "撑高块之前的块不动");
 });
+
+test("选项列布局（cols4）之后顺延按显示几何：同行四个选项不得互推成阶梯压下一题（fb-20261217T051638-6kcr）", async () => {
+  const { planOverflowShifts, optionDisplayBboxes } = await import("../stages/reconstruct.js");
+  // blocks 数组下标 = 块下标 i（optionMiddle.groupStart=16 指向数组第 16 项）
+  const filler = Array.from({ length: 16 }, (_, k) => ({
+    i: k, kind: "text", bbox: [52.7, 60 + k * 15, 296.8, 70 + k * 15], text: `前文行${k}`,
+  }));
+  const page = {
+    index: 15,
+    width: 596,
+    height: 819.9,
+    columns: 2,
+    optionMiddle: { page: 16, groups: [{ page: 16, groupStart: 16, decision: "cols4" }] },
+    blocks: [
+      ...filler,
+      { i: 16, kind: "text", bbox: [62.8, 305, 287.2, 310], text: "A. 3" },
+      { i: 17, kind: "text", bbox: [62.8, 309.3, 287.2, 314.3], text: "B. 8" },
+      { i: 18, kind: "text", bbox: [62.8, 313.6, 287.2, 318.6], text: "C. 9" },
+      { i: 19, kind: "text", bbox: [62.8, 317.9, 287.2, 322.9], text: "D. 10" },
+      { i: 20, kind: "text", bbox: [52.7, 325.6, 296.8, 338.1], text: "2.下一题题干" },
+      { i: 21, kind: "text", bbox: [317.9, 131.4, 555.7, 199.6], text: "右栏块" },
+    ],
+    questions: [],
+  };
+  const disp = optionDisplayBboxes(page as never);
+  assert.equal(disp.size, 4, "应有 4 个选项显示框");
+  assert.equal(new Set([...disp.values()].map((b) => b[1])).size, 1, "4 个选项显示框应同一行");
+  const canvasH = 1000;
+  const ky = canvasH / page.height;
+  const kx = (canvasH * page.width) / page.height / page.width; // 等比缩放，px/pt
+  const toPx = (b: number[]): number[] => [b[0]! * kx, b[1]! * ky, b[2]! * kx, b[3]! * ky];
+  const rectOf = (i: number): number[] | null => {
+    const r = disp.get(i);
+    return r ? toPx(r) : null;
+  };
+  const heightOf = (i: number): number => {
+    const d = disp.get(i);
+    if (d) return (d[3]! - d[1]!) * ky;
+    const b = page.blocks.find((x) => x.i === i)!;
+    return (b.bbox[3]! - b.bbox[1]!) * ky;
+  };
+  const boxHeightOf = (i: number): number => {
+    const d = disp.get(i);
+    return d ? (d[3]! - d[1]!) * ky : 0;
+  };
+  const tops = planOverflowShifts(page as never, { twoCol: true, mid: 298 }, canvasH, heightOf, rectOf, boxHeightOf);
+  assert.equal(tops.size, 0, `选项列布局行高合法（rowH=2×行距），不应顺延任何块：${[...tops.keys()].join(",")}`);
+  // 旧调用（不传显示几何 / 框高）必须能复现阶梯顺延 —— 说明上面的参数才是 bug 的锁
+  const legacy = planOverflowShifts(page as never, { twoCol: true, mid: 298 }, canvasH, heightOf);
+  assert.ok(legacy.size > 0, "未传显示几何时旧调用应复现阶梯（回归锁应保持有效）");
+});
+
+test("根号内是二维分式：.rad 必须块级化（inline-flex），上划线不得横穿分子（fb-20261217T051638-6kcr）", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../stages/stages.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const sqrtRule = css.match(/\.blk \.sqrt\s*\{([^}]*)\}/);
+  assert.ok(sqrtRule && /display:\s*inline-flex/.test(sqrtRule[1] ?? ""), ".blk .sqrt 应为 inline-flex");
+  const radRule = css.match(/\.blk \.sqrt \.rad\s*\{([^}]*)\}/);
+  assert.ok(radRule && /display:\s*inline-block/.test(radRule[1] ?? ""), ".rad 应块级化（border-top 位于内容整体顶部）");
+});

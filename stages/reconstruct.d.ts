@@ -75,10 +75,13 @@ export function legend(items: [string, string][]): any;
 /** 整页重建：返回 `{ wrap, canvas, innerW }`。 */
 export function renderPaper(p: any, opts: PaperOptions): { wrap: any; canvas: any; innerW: number };
 
-/** 自适应换行撑高后的页内顺延规划（纯函数）：返回块下标 → 新的 top 百分比。 */
+/** 自适应换行撑高后的页内顺延规划（纯函数）：返回块下标 → 新的 top 百分比。
+ *  `rectOf`：重排后的显示几何（px，画布内）；`boxHeightOf`：块框应得高度（px，缺省用原 bbox 高）。 */
 export function planOverflowShifts(
   p: any,
   colCtx: { twoCol: boolean; mid: number },
   canvasH: number,
   heightOf: (i: number) => number,
+  rectOf?: ((i: number) => number[] | null) | null,
+  boxHeightOf?: ((i: number) => number) | null,
 ): Map<number, number>;
