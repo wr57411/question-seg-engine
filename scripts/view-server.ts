@@ -15,7 +15,7 @@
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import { isKnownDoc, MAX_BODY, tagFilePath, tagsWriteEnabled, validatePayload } from "./tag-write-guards.js";
@@ -33,6 +33,7 @@ import {
   feedbackWriteEnabled,
   parseAction,
   parseShotDataUrl,
+  parseShotDataUrls,
   shotFileName,
   validateCreatePayload,
   validateMutationPayload,
@@ -659,6 +660,7 @@ async function applyFeedbackWrite(req: IncomingMessage, res: ServerResponse): Pr
       questionNumber: typeof it["questionNumber"] === "string" ? it["questionNumber"] : "",
       comment: (it["comment"] as string).trim(),
       shot: null,
+      shots: [],
       supplements: [],
       questions: [],
       status: "open",
@@ -666,17 +668,42 @@ async function applyFeedbackWrite(req: IncomingMessage, res: ServerResponse): Pr
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
-    const shot = parseShotDataUrl(it["shotDataUrl"]);
-    if (typeof shot === "string") {
-      res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
-      res.end(JSON.stringify({ ok: false, error: shot }));
-      return;
+    // 多截图（2026-12-17）：优先 shotDataUrls；旧客户端只发 shotDataUrl 时按单张处理。
+    let shotList: { ext: "png" | "jpg"; bytes: Buffer }[] = [];
+    if (it["shotDataUrls"] !== undefined && it["shotDataUrls"] !== null) {
+      const parsed = parseShotDataUrls(it["shotDataUrls"]);
+      if (typeof parsed === "string") {
+        res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ ok: false, error: parsed }));
+        return;
+      }
+      shotList = parsed.shots;
+    } else if (it["shotDataUrl"] !== undefined) {
+      const shot = parseShotDataUrl(it["shotDataUrl"]);
+      if (typeof shot === "string") {
+        res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ ok: false, error: shot }));
+        return;
+      }
+      if (shot) shotList = [shot];
     }
-    if (shot) {
-      const rel = shotFileName(id, shot.ext);
-      await mkdir(join(FEEDBACK_DIR, "shots"), { recursive: true });
-      await writeFile(join(FEEDBACK_DIR, rel), shot.bytes);
-      record["shot"] = rel;
+    const written: string[] = [];
+    try {
+      if (shotList.length) await mkdir(join(FEEDBACK_DIR, "shots"), { recursive: true });
+      for (let i = 0; i < shotList.length; i++) {
+        const shot = shotList[i]!;
+        const rel = shotFileName(id, shot.ext, i);
+        await writeFile(join(FEEDBACK_DIR, rel), shot.bytes);
+        written.push(rel);
+      }
+    } catch (e) {
+      // 任一截图落盘失败：清掉已写的文件，不留下半套截图
+      for (const rel of written) await unlink(join(FEEDBACK_DIR, rel)).catch(() => undefined);
+      throw e;
+    }
+    if (written.length) {
+      record["shot"] = written[0]!;
+      record["shots"] = written;
     }
     items.push(record);
     const text = `${JSON.stringify(store, null, 1)}\n`;

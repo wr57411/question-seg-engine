@@ -12,6 +12,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { readKeyBooks } from "./key-books.js";
+import { PageContentIndex, normOcrContent } from "./lib/ocr-fill-guard.js";
 
 export interface RegressionHit {
   doc: string;
@@ -60,7 +61,7 @@ interface StagePageLike {
   height: number;
   columns?: number;
   blocks?: StageBlockLike[];
-  ocrFill?: { accepted?: boolean; bbox?: number[]; text?: string }[];
+  ocrFill?: { accepted?: boolean; bbox?: number[]; text?: string; raw?: string }[];
 }
 
 interface StageSnapLike {
@@ -168,6 +169,13 @@ export function runChecks(root: string = process.cwd()): CheckResult[] {
       id: "stale-ocr-fill",
       title: "OCR 候选不得叠在已覆盖的原生块上",
       description: "accepted 的 ocrFill 证据框 >50% 被原生块覆盖（布局修正后过时的候选，应作废）",
+      hits: [],
+    },
+    {
+      id: "ocr-fill-false-positive",
+      title: "OCR 补行候选不得把已有内容当补行（假阳性）",
+      description:
+        "accepted ocrFill 的 raw/text 归一化后已在本页块文本中（含仅标点/全半角差异），或文本归一化 < 3 字碎片（fb-20261217T041926-o6hu 类）；几何覆盖另由 stale-ocr-fill 判",
       hits: [],
     },
     {
@@ -282,6 +290,23 @@ export function runChecks(root: string = process.cwd()): CheckResult[] {
               push("stale-ocr-fill", doc, pageNo, `OCR 候选「${String(it.text ?? "").slice(0, 20)}」被块 ${b.i ?? "?"} 覆盖`);
               break;
             }
+          }
+        }
+        // ocr-fill-false-positive：内容已在页面块中 / 过短碎片（2026-12-17 假阳性治理回归锁）
+        const contentIdx = new PageContentIndex(blocks.map((b) => String(b.text ?? "")).join(""));
+        for (const it of pg.ocrFill ?? []) {
+          if (!it.accepted) continue;
+          const text = String(it.text ?? "");
+          const raw = String(it.raw ?? "").trim() || text.trim();
+          if (normOcrContent(text).length < 3) {
+            push("ocr-fill-false-positive", doc, pageNo, `OCR 碎片候选「${text.slice(0, 20)}」`);
+            continue;
+          }
+          if (
+            (raw && contentIdx.isCovered(raw, 0.68, 4)) ||
+            (normOcrContent(text).length >= 4 && contentIdx.isCovered(text, 0.78, 4))
+          ) {
+            push("ocr-fill-false-positive", doc, pageNo, `OCR 候选「${text.slice(0, 20)}」内容已在页面块中`);
           }
         }
       }

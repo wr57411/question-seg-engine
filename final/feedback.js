@@ -7,8 +7,10 @@
  * 场景（用户 2026-11-22 需求）：iPad 真机验收成品页，看到错处随手「截图 + 一句话」报上来；
  * 报障格式是「阶段 + 页码 + 现象」。写通道是 `scripts/view-server.ts` 的第三条写路径
  * （POST /api/feedback，守卫见 scripts/feedback-write-guards.ts），本文件只做展示与提交：
- * - 截图：粘贴（paste 事件）或文件选择，预览缩略图，可清除；>6MB 的整屏 Retina 截图
- *   经 canvas 重编码为 JPEG（≤2000px），保证不过服务端 8MB 解码上限；
+ * - 截图（2026-12-17 多张）：粘贴（paste 事件，可一次多张）或文件选择（multiple），追加不覆盖；
+ *   每张缩略图各自带「清除」按钮（可选定清除哪一张）；>6MB 的整屏 Retina 截图
+ *   经 canvas 重编码为 JPEG（≤2000px），保证不过服务端 8MB 解码上限；最多 6 张；
+ *   提交按 `shotDataUrls[]` 上传（同时带 `shotDataUrl=第一张` 兼容旧服务端进程）；
  * - 评语必填（服务端同样校验，≤4000 字）；页码/题号可选，页码预填当前阅读页（`#page-now`）；
  * - doc 的取值跟 final.js 同口径但不碰它的状态：面板内手动选择（会话内最高）>
  *   卷切换按钮上的当前卷（`.fb-docs-label`，切卷不写 URL，它是唯一活信号）>
@@ -31,7 +33,7 @@
  * - 过渡期保护：本文件是静态文件（改完刷新即生效），服务端进程可能还是旧的——此时改优先级 /
  *   新反馈自动编号不可用，面板会明确提示「重启预览服务」，不静默、不假装成功。
  *
- * 截图 URL：item.shot 是相对 `data/out/feedback/` 的路径（`shots/<id>.<ext>`）；
+ * 截图 URL：item.shots[]（或旧条目 item.shot）是相对 `data/out/feedback/` 的路径（`shots/<id>.<ext>` / `shots/<id>-N.<ext>`）；
  * view-server 的静态白名单含 `/data/out` 前缀（view-server.ts 静态读段），故拼
  * `/data/out/feedback/<item.shot>`，已在验收时 curl 实测（见 tmp/feedback-frontend/report.md）。
  */
@@ -40,6 +42,7 @@ import { applyResize, clampPanelRect, parsePanelRect, passedSlop, serializePanel
 const API = "/api/feedback";
 const SHOT_INLINE_MAX = 6 * 1024 * 1024; // 超过就重编码（服务端解码上限 8MB）
 const SHRINK_MAX_SIDE = 2000; // 重编码的最长边（px）
+const MAX_SHOTS = 6; // 与服务端 SHOT_MAX_COUNT 同口径
 
 /** 类型徽标中文（后端 kind 原样存，UI 只做展示映射）。 */
 const KIND_LABEL = {
@@ -95,7 +98,7 @@ const DEFAULT_PRIORITY = "medium";
  * GET /api/feedback 的 item（服务端记录形状见 view-server.ts handleFeedbackWrite；
  * 只声明本文件读过的字段）。kind 缺失=旧条目，按 page-issue 处理；priority 缺失/null 一律按
  * 「中」；no 缺失=还没补号的旧条目（或服务端是旧进程时提交的）。
- * @typedef {{ id: string, no?: number | null, priority?: FeedbackPriority | null, docId: string, kind?: FeedbackKind, questions?: Question[], page?: number | null, questionNumber?: string, comment?: string, shot?: string | null, supplements?: Supplement[], status?: FeedbackStatus, createdAt?: string, updatedAt?: string }} FeedbackItem
+ * @typedef {{ id: string, no?: number | null, priority?: FeedbackPriority | null, docId: string, kind?: FeedbackKind, questions?: Question[], page?: number | null, questionNumber?: string, comment?: string, shot?: string | null, shots?: string[], supplements?: Supplement[], status?: FeedbackStatus, createdAt?: string, updatedAt?: string }} FeedbackItem
  */
 
 /** @type {DocLite[] | null} 文档清单缓存（首次打开面板才拉，不给页面加载加请求） */
@@ -108,8 +111,8 @@ let lastItems = [];
 let listOrdered = false;
 /** 当前展开的反馈 id（""=全收起） */
 let expandedId = "";
-/** @type {{ dataUrl: string, name: string } | null} 待提交截图 */
-let shot = null;
+/** @type {{ dataUrl: string, name: string }[]} 待提交截图（2026-12-17 多张，追加不覆盖） */
+let shots = [];
 
 /* ── 小工具 ── */
 
@@ -366,12 +369,21 @@ body.pick-mode .fbk-fab { bottom: calc(112px + env(safe-area-inset-bottom)); }
   font-family: var(--sans); font-size: 12.5px; cursor: pointer;
 }
 .fbk-zone:hover { color: var(--ink); border-color: var(--ink-soft); }
-.fbk-preview { display: flex; align-items: center; gap: 8px; }
+.fbk-preview { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
 .fbk-preview[hidden] { display: none; }
+.fbk-shot-tile { display: grid; gap: 3px; justify-items: center; width: 96px; }
 .fbk-thumb {
   width: 88px; height: 60px; object-fit: cover;
   border: 1px solid var(--line); border-radius: 3px; background: #fff;
 }
+.fbk-shot-rm {
+  min-height: 28px; padding: 0 8px;
+  border: 1px solid var(--line); border-radius: 3px;
+  background: transparent; color: var(--ink-soft);
+  font-family: var(--sans); font-size: 11.5px; cursor: pointer;
+}
+.fbk-shot-rm:hover { color: var(--cinnabar); border-color: var(--cinnabar); }
+.fbk-shots { display: grid; gap: 6px; }
 .fbk-shot {
   display: block; max-width: 100%; max-height: 260px;
   border: 1px solid var(--line); border-radius: 4px; background: #fff;
@@ -804,20 +816,17 @@ const rowLoc = h("div", "fbk-row");
   rowLoc.append(pLabel, pageInput, qLabel, qnumInput);
 }
 
-const zone = btn("fbk-zone", "选截图（或直接 ⌘V 粘贴）");
+const zone = btn("fbk-zone", "添加截图（可多张，或直接 ⌘V 粘贴）");
 zone.id = "fbk-zone";
 const fileInput = document.createElement("input");
 fileInput.type = "file";
 fileInput.accept = "image/png,image/jpeg";
+fileInput.multiple = true;
 fileInput.hidden = true;
 
 const preview = h("div", "fbk-preview");
 preview.hidden = true;
-const thumb = document.createElement("img");
-thumb.className = "fbk-thumb";
-thumb.alt = "截图预览";
-const clearShotBtn = btn("fbk-ghost", "清除截图");
-preview.append(thumb, clearShotBtn);
+preview.id = "fbk-preview";
 
 const commentArea = document.createElement("textarea");
 commentArea.id = "fbk-comment";
@@ -1075,12 +1084,27 @@ function isResolved(s) {
   return s === "fixed" || s === "wontfix";
 }
 
+/** 一条反馈的全部截图相对路径（新 entries.shots[] 优先，旧条目回退单张 shot）。
+ * @param {FeedbackItem} it
+ * @returns {string[]}
+ */
+function shotsOf(it) {
+  const out = [];
+  if (Array.isArray(it.shots)) {
+    for (const x of it.shots) if (typeof x === "string" && x) out.push(x);
+  }
+  if (out.length) return out;
+  return typeof it.shot === "string" && it.shot ? [it.shot] : [];
+}
+
 /** @param {FeedbackItem} it @returns {string} 折叠行右侧元信息（补充条数 / 截图） */
 function rowMeta(it) {
   const n = (it.supplements ?? []).length;
   const parts = [];
   if (n) parts.push(`补充×${n}`);
-  if (it.shot) parts.push("截图");
+  const sc = shotsOf(it).length;
+  if (sc === 1) parts.push("截图");
+  else if (sc > 1) parts.push(`截图×${sc}`);
   return parts.join(" · ");
 }
 
@@ -1466,13 +1490,18 @@ function buildRow(it) {
   if (metaParts.length || it.page != null) itemBody.append(metaEl);
   if (!hasNo(it)) itemBody.append(h("p", "fbk-hint", NO_MISSING_HINT)); // iPad 点不出 title ⇒ 直接写出来
   itemBody.append(h("p", "fbk-loc", `反馈 ID ${it.id}`));
-  if (it.shot) {
-    const img = document.createElement("img");
-    img.className = "fbk-shot";
-    img.src = shotUrl(it.shot);
-    img.alt = "反馈截图";
-    img.loading = "lazy";
-    itemBody.append(img);
+  const shotRels = shotsOf(it);
+  if (shotRels.length) {
+    const shotBox = h("div", "fbk-shots");
+    shotRels.forEach((rel, idx) => {
+      const img = document.createElement("img");
+      img.className = "fbk-shot";
+      img.src = shotUrl(rel);
+      img.alt = shotRels.length > 1 ? `反馈截图 ${idx + 1}` : "反馈截图";
+      img.loading = "lazy";
+      shotBox.append(img);
+    });
+    itemBody.append(shotBox);
   }
   for (const s of it.supplements ?? []) {
     const p = h("p", "fbk-sup", `${fmtTime(s.at)} 补充：${String(s.text ?? "")}`);
@@ -1559,25 +1588,59 @@ function buildRow(it) {
 
 /* ── 提交 / 截图事件 ── */
 
-function clearShot() {
-  shot = null;
-  thumb.removeAttribute("src");
-  preview.hidden = true;
+/** 重建待提交截图预览：每张缩略图各带自己的「清除」按钮（可选定清除哪一张）。 */
+function renderShotPreview() {
+  preview.replaceChildren();
+  shots.forEach((s, i) => {
+    const tile = h("div", "fbk-shot-tile");
+    const img = document.createElement("img");
+    img.className = "fbk-thumb";
+    img.alt = `截图 ${i + 1}`;
+    img.src = s.dataUrl;
+    const rm = btn("fbk-shot-rm", "清除");
+    rm.title = `清除第 ${i + 1} 张截图`;
+    rm.setAttribute("aria-label", `清除第 ${i + 1} 张截图`);
+    rm.addEventListener("click", () => {
+      shots.splice(i, 1);
+      renderShotPreview();
+      setMsg(shots.length ? `还剩 ${shots.length} 张截图` : "截图已清除", false);
+    });
+    tile.append(img, rm);
+    preview.append(tile);
+  });
+  preview.hidden = shots.length === 0;
+}
+
+function clearShots() {
+  shots = [];
+  renderShotPreview();
 }
 
 /**
- * @param {File[]} files 只取第一张（服务端一条反馈只存一张截图，多余忽略不假装收下）
+ * 追加多张截图（不再覆盖之前的）；超过 MAX_SHOTS 时明确提示不假装收下。
+ * @param {File[]} files
  */
 async function takeFiles(files) {
-  const file = files[0];
-  if (!file) return;
+  if (!files.length) return;
   setMsg("截图处理中…", false);
+  let added = 0;
   try {
-    const dataUrl = await readImageDataUrl(file);
-    shot = { dataUrl, name: file.name || "截图" };
-    thumb.src = dataUrl;
-    preview.hidden = false;
-    setMsg("截图已就绪", false);
+    for (const file of files) {
+      if (shots.length >= MAX_SHOTS) {
+        setMsg(`最多添加 ${MAX_SHOTS} 张截图（多出的未收）`, true);
+        break;
+      }
+      try {
+        const dataUrl = await readImageDataUrl(file);
+        shots.push({ dataUrl, name: file.name || `截图${shots.length + 1}` });
+        added++;
+      } catch (e) {
+        setMsg(msgOf(e), true);
+        break;
+      }
+    }
+    if (added) renderShotPreview();
+    if (added && shots.length <= MAX_SHOTS) setMsg(`截图已就绪（${shots.length} 张）`, false);
   } catch (e) {
     setMsg(msgOf(e), true);
   }
@@ -1597,7 +1660,7 @@ async function submitCreate() {
     setMsg(KIND_HINT[kind].empty, true);
     return;
   }
-  /** @type {{ kind: FeedbackKind, priority: FeedbackPriority, docId?: string, comment: string, page?: number, questionNumber?: string, shotDataUrl?: string }} */
+  /** @type {{ kind: FeedbackKind, priority: FeedbackPriority, docId?: string, comment: string, page?: number, questionNumber?: string, shotDataUrl?: string, shotDataUrls?: string[] }} */
   const item = { kind, priority: toPriority(prioSel.value), comment };
   if (isPage) item.docId = doc;
   if (isPage) {
@@ -1613,7 +1676,10 @@ async function submitCreate() {
     const qnum = qnumInput.value.trim();
     if (qnum) item.questionNumber = qnum;
   }
-  if (shot) item.shotDataUrl = shot.dataUrl;
+  if (shots.length) {
+    item.shotDataUrls = shots.map((x) => x.dataUrl);
+    item.shotDataUrl = shots[0]?.dataUrl; // 兼容尚未重启的旧服务端进程（只认单张字段）
+  }
 
   sendBtn.disabled = true;
   setMsg("提交中…", false);
@@ -1635,7 +1701,7 @@ async function submitCreate() {
     qnumInput.value = "";
     pageInput.value = "";
     prioSel.value = DEFAULT_PRIORITY; // 优先级是「这一条」的判断，不沿用到下一条（类型下拉沿用是旧行为）
-    clearShot();
+    clearShots();
     prefillPage(); // 还停在同一页，顺手把页码补回去
     await refreshList();
   } catch (e) {
@@ -1883,7 +1949,6 @@ fileInput.addEventListener("change", () => {
   void takeFiles(Array.from(fileInput.files ?? []));
   fileInput.value = ""; // 允许重复选同一张
 });
-clearShotBtn.addEventListener("click", clearShot);
 sendBtn.addEventListener("click", () => void submitCreate());
 
 // 粘贴：面板开着时，往面板任何地方（含评语框）贴图都收；纯文本粘贴不拦

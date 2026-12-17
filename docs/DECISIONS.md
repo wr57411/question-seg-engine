@@ -5452,3 +5452,24 @@ OCR+layout 双漏标题行，需逐页图 corrections 或进一步规则治理�
 - p17 q5：8 行正文全部 14px（原 11.6/15.2/13.1 混排），67/68 行自适应换行后后续块顺延，页底不裁切；p17 其余题（原本一致）无变化。
 - p20：#6 选项 B/C/D 统一 14.3px、D 选项两行完整、第7题题干正常紧随（无重合）；p20 右栏 q9 与 p20 其他块未被误移（阈值 1.22 后不再误触子问统一）。
 - `tests/render-feedback-fixes.test.ts` 6 例全过（新增字号统一、顺延规划 2 例）；`npm run check` 全绿（见下）；反馈库 #24/#25 回写 fixed+reply（备份 `feedbacks.json.bak-20261217-090324`）。
+
+
+## 141. OCR 补行假阳性治理 + 选择题缺选项自动补回 + 反馈多截图（fb-20261217T041926-o6hu，2026-12-17）
+
+**用户反馈（#26，高优）**：2023 合订本 p16 第5题这类选择题四个选项没有全部出现在结果中，希望脚本能自动发现并补上而不是人工审查才发现；OCR 补行「确实补上了但有很多假阳性——明明有内容也补上去」，关掉会丢行、打开导出又有很多假阳性（重点）；反馈页截图只支持一张，添加第二张会覆盖第一张，清除截图也应能选定清除哪一张。
+
+**根因**：
+1. `ocr-page-fill` 按「未覆盖墨迹洞」把整页 OCR 文本按锚点对齐到块；上游块与 OCR 输出仅标点/全半角/个别数字不同时锚点匹配失败，已覆盖行被当作漏读片段分配给其它洞 → 展示层（对比页/成品页）把已存在的行再叠画一遍（假阳性）。导出器旧守卫只检查「证据框被原生块几何覆盖 >50%」，未检查文本重复，也未过滤过短碎片。
+2. p16 q5 的选项 A 被上游 OXR 整行漏识（layout 只有 B/C/D，整页 OCR 的 `raw` 与 `fullText` 里 A 行完整）；引擎已标 `选项缺键/选项组数量异常` 但只进人工复核，没有自动补回。同类缺 A–D 键需脚本化处理。
+3. 反馈截图在前后端都是单值：`feedback.js` 只保存一个 `shot`（`takeFiles` 只取第一张、新文件覆盖旧值），`view-server` 一个 `shotDataUrl`、记录单个 `shot` 字段。
+
+**决策**：
+- D-141-1（共用候选守卫 `scripts/lib/ocr-fill-guard.ts`，主链/profile 导出器同口径）：对合并后的 OCR 候选逐条守卫（幂等）：
+  ① 证据框被非 OCR 原生块覆盖 >50% → `accepted:false`（原逻辑迁入共用）；
+  ② 候选 `raw`（无则 `text`）与 `text` 经 `normOcrContent`（去空白/LaTeX 记号/全半角标点，小写）后，已出现在该页**全部块文本**（含 OCR 注入块/修复块）拼接串中（`raw` 3-gram 覆盖 ≥0.68 或整串子串；`text` 长度≥4 且覆盖 ≥0.78）→ 判重复候选作废；
+  ③ `text` 归一化长度 <3（如 `（）`/`示，`/`增大`）→ 碎片作废。真正缺失行（如 p16 选项 A）保留。
+  导出日志输出守卫否掉计数（覆盖/重复/碎片）。2023 合订本：accepted 1661→43（整页 OCR 假阳性 1622 条作废）。
+- D-141-2（`scripts/lib/ocr-option-repair.ts`，主链/profile 导出器在切题后调用，补回后重跑切题）：仅处理 `type="choice"`、现有 `options` 键全在 A–D 且已见 ≥2 个的题；缺键优先用同页 OCR 候选按 `raw` 整行分组的几何并集（经守卫、内容未覆盖、同栏且距该题现有选项块 bbox ≤120pt 匹配）；无候选时退回 `fullText` **唯一**未覆盖同键行，且必须通过行序归属守门（缺 A 在该题下一选项行之前、缺 D 在最后选项行之后、缺中间键夹在前后选项行之间，间隔 ≤3 行；找不到同题现有选项块或行序不符一律跳过，避免把别题选项贴过来——实测 p89 q5 原书只有 A/B/C 三选项，同页 q2 的 D 行行序在其前十几行，必须拒绝）。注入块带 `fromOcr:true` + `ocrRepair:true`，报告写 `stages.json.ocrOptionRepairs`；`ocrRepair` 块在展示层（`stages/reconstruct.js`、`stages/stages.js`、`final/final.js`、`final/entry-paper.js`）即使关闭 OCR 补行提示也保留（样式随开关变为普通正文），避免「关掉补行内容就没了」。
+- D-141-3（p16 q5 实测）：补回 A 行（候选两片同 raw 并集 bbox `[324,346,551,369]`，文本 `A. 两者均无初速度且同时释放,小球在空中能穿过管`）→ 该题复查原因清空；2023 合订本重导 1152 题、质检 114 条/26 题（较前减少），p16 候选残留 0 条（A 候选已由补回块消费）。
+- D-141-4（回归锁）：`scripts/regression-checks.ts` 新增 `ocr-fill-false-positive`（accepted `ocrFill` 文本已覆盖或 <3 字碎片命中）；基线修复后收紧为 0；`tests/ocr-fill-guard.test.ts`、`tests/ocr-option-repair.test.ts` 锁守卫与补回/反例（含行序误配反例）。
+- D-141-5（反馈多截图）：`scripts/feedback-write-guards.ts` 新增 `SHOT_MAX_COUNT=6`、`SHOTS_TOTAL_MAX_BYTES=24MB`、`FEEDBACK_MAX_BODY=36MB`、`parseShotDataUrls`、`shotFileName(id,ext,index)`（第 1 张沿用 `shots/<id>.<ext>`，后续 `-2`…）；item 新字段 `shots: string[]`（保留 `shot`=第一张/旧条目兼容），`validateItemShape` 校验 `shots` 为 `shots/` 下安全文件名；`view-server` create 优先 `shotDataUrls[]`（兼容旧 `shotDataUrl`），逐张落盘、失败清理已写文件；`feedback-collect` 逐张打印截图路径。`final/feedback.js`：待提交状态改 `shots[]`，每次粘贴/选文件**追加**（`multiple`，最多 6 张），每张缩略图独立「清除」按钮（可选定清除哪一张），提交同时带 `shotDataUrls` 与首张 `shotDataUrl`（兼容旧服务端进程）；「我的反馈」展示 `shots[]` 全部截图（旧条目回退单张 `shot`），折叠行元信息显示 `截图×N`。

@@ -80,6 +80,7 @@ import {
  * @property {string} [img]
  * @property {string} [html]
  * @property {boolean} [ocr]
+ * @property {boolean} [ocrRepair]
  *
  * @typedef {Object} SnapOcrItem 一条 OCR 候选补行（`text` 取必填，与 entry-paper.js:50 OcrItem 对齐）
  * @property {string} text
@@ -466,7 +467,7 @@ function sameParagraph(prevBlk, prevText, blk, text) {
 function flowPaper(p) {
   const wrap = el("div", "flow-page");
   const ctx = mergeContext(p);
-  const blocks = state.ocrFill ? p.blocks : p.blocks.filter((b) => !b.ocr); // OCR 关：注入块真隐藏（与纸面同口径）
+  const blocks = state.ocrFill ? p.blocks : p.blocks.filter((b) => !b.ocr || b.ocrRepair); // OCR 关：注入块真隐藏；自动补回缺失选项保留
   for (const item of groupParagraphs(blocks, ctx)) {
     const blk = item.blk;
     if (item.kind === "text") {

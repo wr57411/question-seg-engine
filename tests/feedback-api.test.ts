@@ -602,3 +602,32 @@ apiTest("其余动作经串行锁后行为不变：supplement / update / ask / a
     assert.equal(byId(c.disk(), ID).no, 1, "这些动作不动编号");
   }, signal);
 });
+
+apiTest("多截图 create：shotDataUrls 两张都落盘并保存 shots[]，shot 仍指向第一张；GET 可读回", async (signal) => {
+  const DOC = "册多图";
+  await withServer(async (c) => {
+    mkdirSync(join(c.cwd, "data", "out", DOC), { recursive: true });
+    writeFileSync(join(c.cwd, "data", "out", DOC, "stages.json"), "{}");
+    seed(c.cwd, [legacy()]);
+    const r = await c.post({
+      action: "create",
+      item: { kind: "page-issue", docId: DOC, page: 16, questionNumber: "5", comment: "多图反馈", shotDataUrls: [PNG_1PX, PNG_1PX] },
+    });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const id = str(r.body, "id") ?? "";
+    const store = JSON.parse(c.diskText()) as { items: Record<string, unknown>[] };
+    const rec = store.items.find((x) => x.id === id);
+    assert.ok(rec, "记录已落盘");
+    const shots = rec["shots"];
+    assert.ok(Array.isArray(shots) && shots.length === 2, "两张截图都在 shots[]");
+    assert.equal(rec["shot"], shots[0], "兼容字段 shot = 第一张");
+    assert.equal(shots[0], `shots/${id}.png`);
+    assert.equal(shots[1], `shots/${id}-2.png`);
+    assert.ok(existsSync(join(c.cwd, "data", "out", "feedback", String(shots[0]))), "第一张落盘");
+    assert.ok(existsSync(join(c.cwd, "data", "out", "feedback", String(shots[1]))), "第二张落盘");
+    const list = await c.list(DOC);
+    const row = rowsOf(list.body["items"]).find((x) => x.id === id);
+    assert.ok(row, "GET 能读回新形状（validateStoreShape 通过）");
+    assert.equal(row!.no, 2, "多图不影响发号");
+  }, signal);
+});

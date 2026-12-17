@@ -27,7 +27,8 @@
 | `inline-image-at-origin` | 内嵌图不得被估到选项块左上角 | 图片块与文本块 bbox 左上角重合（±3pt）且相交 | fb #20（2023 合订本 p16 q2 C 公式图叠到 A 行）；`oxr-convert` 内嵌图估算缺陷 |
 | `marker-icon-overlap` | 题目标注小图标不得压题号行 | 小图（≤30×22pt）与题号开头文本块重叠 | fb #11（2026 新高考版 p40 q5）；`question-marker-icon` 规则（仅按卷启用） |
 | `option-cross-midline` | 双栏页选项不得越过栏中线 | 双栏页选项块右缘越过栏中线 >1cm | fb #15（2026 新高考版 p12 q2）；渲染层自适应换行 |
-| `stale-ocr-fill` | OCR 候选不得叠在已覆盖的原生块上 | accepted 的 `ocrFill` 证据框 >50% 被原生块覆盖 | 布局修正后过时的 OCR 候选（2023 合订本 p16 修正后 q6 碎片叠在选项上） |
+| `stale-ocr-fill` | OCR 候选不得叠在已覆盖的原生块上 | accepted 的 `ocrFill` 证据框 >50% 被原生块覆盖 | 布局修正后过时的 OCR 候选（2023 合订本 p16 修正后 q6 碎片叠在选项上）；2026-12-17 收尾守卫覆盖 table-v3 后插块后为 0 |
+| `ocr-fill-false-positive` | OCR 补行候选不得把已有内容当补行（假阳性） | accepted `ocrFill` 的 `raw`/`text` 归一化（去空白/LaTeX/全半角标点）后已在本页块文本中（3-gram 覆盖 ≥0.68 / 整串子串），或文本归一化 <3 字碎片 | fb #26（`fb-20261217T041926-o6hu` p16 q5 同页假阳性候选）；`scripts/lib/ocr-fill-guard.ts` |
 | `unpaired` | 重点题册配对不得倒退 | `bank/<quiz>.unpaired.json` 的 `total - matched`；增加=回归 | 配对率回退（B-112 等）；当前既有未配：教材基础练 26、27版主书 22 |
 | `stale-snapshot` | 重点书快照必须是当前数据管线版本 | `meta.build.builtAt` 早于最新数据管线源文件 mtime（`src/**`、`scripts/lib/**`、`oxr-convert.ts`、`export-stages.ts`、`ocr-page-fill.ts`、`profiles/oxr-nomineru-v1/**`、`corrections/<doc>.json`） | fb #19「算法更新了但旧渲染内容不更新」；修完数据管线没重导重点书 |
 
@@ -39,7 +40,7 @@
 > 基线 = 「**已知但尚未/暂不处理**的既有命中」的如实登记（不是已修复）。
 > 下面数字由 `npm run regression:check` 在 2026-12-17 重点书全量更新后生成；**以文件为准**，改代码/数据后看检查输出。
 
-基线生成时间：2026-12-17T00:40:20.721Z（`npm run regression:check -- --update-baseline`）。
+基线生成时间：2026-12-17T05:06:32.651Z（`npm run regression:check -- --update-baseline`，收紧 `stale-ocr-fill` 258→0）。
 
 | 检查项 | 当前命中 | 分册分布（既有问题登记） |
 |---|---:|---|
@@ -48,7 +49,8 @@
 | `inline-image-at-origin`（内嵌图不得被估到选项块左上角） | 261 | 【4】2023版《高考必刷题合订本（新教材版）》-物理-OXR 90；物理-高考必刷题合订本27版- 主书 83；物理_教材基础练 44；物理_高考基础练 32；2026《高考必刷题•》新高考版 5；物理_教材基础连答案6维解析册 4；物理_高考基础练-答案解析 2；答案册-合订本-OXR 1 |
 | `marker-icon-overlap`（题目标注小图标不得压题号行） | 20 | 2026《高考必刷题•》新高考版 19；物理-高考必刷题合订本27版-答案解析 1 |
 | `option-cross-midline`（双栏页选项不得越过栏中线） | 126 | 【4】2023版《高考必刷题合订本（新教材版）》-物理-OXR 65；物理-高考必刷题合订本27版- 主书 24；物理_教材基础练 16；物理_高考基础练 16；物理_教材基础连答案6维解析册 3；物理_高考基础练-答案解析 1；物理-高考必刷题合订本27版-答案解析 1 |
-| `stale-ocr-fill`（OCR 候选不得叠在已覆盖原生块上） | 258 | 物理_教材基础连答案6维解析册 191；2026《高考必刷题•》深度解析 49；2026《高考必刷题•》新高考版 18 |
+| `stale-ocr-fill`（OCR 候选不得叠在已覆盖原生块上） | 0 | 修复后收紧（原 258：6维解析册 191、深度解析 49、新高考版 18） |
+| `ocr-fill-false-positive`（OCR 候选不得把已有内容当补行） | 0 | 新增守卫后为 0（假阳性候选在导出期 `accepted:false`；历史 1661 条 accepted 2023 合订本降至 43） |
 | `unpaired`（重点题册配对不得倒退） | 48 | 物理_教材基础练 26；物理-高考必刷题合订本27版- 主书 22 |
 | `stale-snapshot`（重点书快照必须是当前数据管线版本） | 0 | 0（全部重点书通过） |
 
@@ -59,7 +61,7 @@
 - **`marker-icon-overlap`**：`question-marker-icon` 规则目前只对 2026 新高考版启用；其它书的小徽标仍可能压题号行（既有）。
 - **`option-cross-midline`**：数据侧只标出「选项块 bbox 越中线」，渲染层会在双栏页按渲染宽度自适应换行（fb #15）；
   数据侧计数用于发现**新增**越界块，既有数量登记在基线。
-- **`stale-ocr-fill`**：导出器已过滤「证据框被原生块覆盖 >50%」的过时候选；仍少量存在的为未被覆盖但可能错配的 OCR 碎片（既有，待逐页核）。
+- **`stale-ocr-fill` / `ocr-fill-false-positive`**：导出器（主链/profile 共用 `scripts/lib/ocr-fill-guard.ts`）在候选合并与快照落盘前各跑一次守卫：几何覆盖 >50% / 文本已在页面块中 / <3 字碎片一律 `accepted:false`；2026-12-17 收紧基线为 0。
 - **`unpaired`**：教材基础练 26 条（6维解析册框内编号假题/双漏标题）、27版主书 22 条（答案册 OCR+layout 双漏标题）——见 `docs/BACKLOG.md` B-112。
 
 ## 3. 已修问题记录（修复 → 回归锁）
@@ -75,6 +77,9 @@
 | 2026-12-17 | fb #21/#22 2023 合订本 p18 q11 图太小/遮挡 A 选项 | v²-x 内嵌图被放到选项块左上角且缩到 70×54pt；B 选项丢「时」 | 同上 `replace_region`（图回到右侧 105×79pt，A/B 选项重排） | `option-image-overlap` + 截图审板 |
 | 2026-12-17 | fb #23 2023 合订本 p16 q5 图遮挡选项 | 管示意图被放到右栏左缘；选项行均分错位 | 同上 `replace_region` + 导出器 OCR 过时候选过滤 | `option-image-overlap` + `stale-ocr-fill` + 截图审板 |
 | 2026-12-17 | fb #19 重点书随算法自动更新 | 旧快照不随算法更新；清单平铺难找 | `key-books.json` + `scripts/key-books-update.ts` + `/api/docs` 分组 + final 页跳转清单 | `stale-snapshot` + `tests/key-books.test.ts` |
+| 2026-12-17 | fb #26（`fb-20261217T041926-o6hu`）OCR 补行大量假阳性（已有内容也补上去） | `ocr-page-fill` 锚点对标点/全半角差异敏感 ⇒ 已覆盖整行被当漏读片段分配给洞；导出器旧守卫只看几何覆盖 | `scripts/lib/ocr-fill-guard.ts`（几何+内容+碎片三守卫，主链/profile 导出器合并与落盘前各跑一次） | `tests/ocr-fill-guard.test.ts` + `ocr-fill-false-positive` + `stale-ocr-fill` 基线 0 |
+| 2026-12-17 | fb #26 同反馈：选择题缺选项（2023 合订本 p16 q5 缺 A）需脚本自动发现并补上 | 选项 A 上游 OXR 整行漏识；引擎只标 `选项缺键` 进人工复核；fullText 兜底若验行序会把别题选项贴过来（p89 q5 三选项反例） | `scripts/lib/ocr-option-repair.ts` + 导出器切题后调用重跑；注入块 `ocrRepair` 关闭 OCR 补行提示仍保留（4 处渲染层同步） | `tests/ocr-option-repair.test.ts`（含行序误配反例）+ `stages.json.ocrOptionRepairs` |
+| 2026-12-17 | fb #26 同反馈：反馈截图只支持一张、添加第二张覆盖第一张、清除不能选张 | 前后端单值 `shot` / `shotDataUrl`；`takeFiles` 只取第一张 | `scripts/feedback-write-guards.ts`（`shots[]`、`SHOT_MAX_COUNT=6`、`parseShotDataUrls`、`shotFileName` 序号）+ `scripts/view-server.ts` 多张落盘/失败清理 + `final/feedback.js` 追加多张+逐张清除+列表多图展示 | `tests/feedback-write.test.ts` + `tests/feedback-api.test.ts` 多截图用例 |
 
 ## 4. 重点维护书籍自动更新（`npm run key-books:update`）
 
@@ -91,8 +96,9 @@
 选项：`--only <docId>[,<docId>]`（只更新指定册）、`--no-convert`（只重导快照）、`--no-bank`（不重跑配对）、`--list`（列清单与新鲜度）。
 
 ## 5. 相关单测与门禁
-- `tests/key-books.test.ts`：清单结构、8 项检查防死门（合成数据种问题必命中）、基线对比（增加=回归/减少=改善/持平=通过）。
+- `tests/key-books.test.ts`：清单结构、9 项检查防死门（合成数据种问题必命中，含 `ocr-fill-false-positive`）、基线对比（增加=回归/减少=改善/持平=通过）。
 - `tests/corrections.test.ts`：`replace_region` 结构与命中、全部 corrections 干跑 0 未命中。
-- `tests/feedback-write.test.ts` / `tests/feedback-api.test.ts`：`set-status` 载荷、服务端往返（fixed/open/非法 400/不存在 404）。
+- `tests/feedback-write.test.ts` / `tests/feedback-api.test.ts`：`set-status` 载荷、服务端往返（fixed/open/非法 400/不存在 404）；多截图 `parseShotDataUrls` / `shots[]` 落盘 / 旧单张兼容。
+- `tests/ocr-fill-guard.test.ts` / `tests/ocr-option-repair.test.ts`：OCR 候选三类假阳性守卫；缺选项候选/fullText 补回与反例。
 - `tests/render-feedback-fixes.test.ts`：图注绕排 / 选项跨中线换行 / 题目标注小图标（渲染层）。
 - `npm run check`：T3 末段包含 `npm run regression:check`。

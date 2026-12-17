@@ -36,6 +36,12 @@
 - 用户优先级规则已记入用户级 `MEMORY.md`（可代码泛化=高优；单页排版修补=低优/可容忍）；既有遗留（行内 `\frac` 超框、
   OCR 候选碎片叠字）登记 `B-118`。决策 `DECISIONS §140`、`BACKLOG B-117/B-118`。
 
+**2026-12-17 反馈 #26 修复（`fb-20261217T041926-o6hu`：OCR 假阳性 + 缺失选项 + 反馈多截图）**：
+- OCR 候选守卫 `scripts/lib/ocr-fill-guard.ts`（主链/profile 共用，合并后与落盘前各跑一次）：几何覆盖 >50% / 文本已在页面块中（含仅标点全半角差异）/ <3 字碎片 → `accepted:false`；2023 合订本 accepted 1661→43。
+- 缺失选项自动补回 `scripts/lib/ocr-option-repair.ts`：choice 题缺 A–D 键时按 OCR 候选同 raw 并集几何或 fullText 唯一未覆盖行（并守行序归属）注入块（`fromOcr+ocrRepair`，重跑切题）；2023 合订本 p16 q5 补回 A 后质检原因清空；2026 新高考版 p150 q3 兜底补回 A（回页图核对正确）。p89 q5 原书只有 A/B/C，已被行序守门拒绝（防误配）。
+- 反馈多截图：`shots[]`（最多 6 张，`FEEDBACK_MAX_BODY=36MB`）、逐张清除按钮与追加不覆盖；旧 `shot` / 单张请求兼容。
+- 回归基线：`stale-ocr-fill` 258→0（收尾守卫覆盖 table-v3 后插块），新增 `ocr-fill-false-positive`=0；`npm run key-books:update -- --no-convert` 重导 + meta-only + bank:all 4481 条通过。
+
 **2026-12-17 增补（反馈三项增强 + 重点书自动更新/清单/回归检查 + 2023 合订本反馈修复）**：
 - **重点维护书籍清单**：仓库根 `key-books.json`（10 本 = 5 套题册/答案册）唯一真相；`scripts/key-books.ts` 读取；
   `/api/docs` 增 `keyBooks` 与每册 `keyBook/keySeries/keyTitle/keyRole` 并置顶；final 页书籍切换改为自定义菜单
@@ -46,7 +52,7 @@
   `data/key-books/report.md`。2026-12-17 实测 10/10 成功，配对无回归（2026 1042/1042、2023 1152/1152、高考 310/310、
   27版 945/967、教材 597/623）。
 - **回归问题检查清单**：`docs/REGRESSION-CHECKLIST.md` + `npm run regression:check`（`scripts/regression-checks.ts`
-  + `scripts/regression-baseline.json`，8 项数据级检查按册对比基线，已接入 `npm run check` 与 `gates.json`）。
+  + `scripts/regression-baseline.json`，9 项数据级检查按册对比基线，已接入 `npm run check` 与 `gates.json`）。
   既有同类问题（其他书 choice 内嵌图等）如实登记基线，不假装已修；新增修复须收紧基线，禁止 `--update-baseline` 洗白回归。
 - **2023 合订本反馈 #20-#23**：`corrections` 新增 `replace_region`（`src/corrections.ts`+profile），
   `corrections/【4】…-OXR.json` 三条区域重排（p16 q2/p16 q5/p18 q11，回页图核对）；导出器过滤被原生块覆盖 >50% 的

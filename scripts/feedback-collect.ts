@@ -192,7 +192,12 @@ function printEntry(it: Item): void {
   console.log(entryLine(it));
   const comment = typeof it["comment"] === "string" ? it["comment"] : "";
   console.log(`  现象: ${comment.slice(0, COMMENT_CLIP)}${comment.length > COMMENT_CLIP ? "…" : ""}`);
-  if (typeof it["shot"] === "string" && it["shot"]) console.log(`  截图: data/out/feedback/${it["shot"]}`);
+  const shotRels: string[] = [];
+  if (Array.isArray(it["shots"])) {
+    for (const s of it["shots"] as unknown[]) if (typeof s === "string" && s) shotRels.push(s);
+  }
+  if (!shotRels.length && typeof it["shot"] === "string" && it["shot"]) shotRels.push(it["shot"]);
+  for (const rel of shotRels) console.log(`  截图: data/out/feedback/${rel}`);
   console.log(`  id: ${String(it["id"])}`); // 完整 id 仍然给出：中台规则按 id 匹配，#编号只是给人看的
 }
 

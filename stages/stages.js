@@ -38,7 +38,7 @@ import {
  * 类型 import 过去同样拿不到，故先在本文件自带最小 typedef
  * （同 `final/tag-panel.js` 的 G05 处理：在调用点显式收窄，不为过检查写 `any`）。
  * @typedef {{ i: number, type: string, bbox: number[], text: string }} RawBlock
- * @typedef {{ i: number, bbox: number[], text?: string, ocr?: boolean }} Block
+ * @typedef {{ i: number, bbox: number[], text?: string, ocr?: boolean, ocrRepair?: boolean }} Block
  * @typedef {{ id: string, number: string, section?: string, type: string, blocks: number[], confidence: number, status: string, reasons: string[] }} PageQuestion
  * @typedef {{ index: number, width: number, height: number, columns: number, centers: number[], raw: RawBlock[], blocks: Block[], order: number[], questions: PageQuestion[], ocrFullText?: string }} Page
  * @typedef {{ questionId: string, field: string, latex: string, kinds: string[] }} NoiseItem
@@ -540,7 +540,7 @@ function renderOrder(p) {
   p.order.forEach((blockIdx, seq) => {
     const b = p.blocks[blockIdx];
     if (!b) return;
-    if (!SHOW_OCR_FILL && b.ocr) return; // OCR 关：注入块真隐藏，连顺序角标也不挂
+    if (!SHOW_OCR_FILL && b.ocr && !b.ocrRepair) return; // OCR 关：注入块真隐藏；自动补回选项保留
     const badge = el("span", "order-badge", String(seq + 1));
     badge.style.left = `${(b.bbox[0] / p.width) * 100}%`;
     badge.style.top = `${(b.bbox[1] / p.height) * 100}%`;
@@ -569,8 +569,8 @@ function renderSeg(p) {
 
   // 逐块描边（跨栏/跨页题的并集矩形会罩住整页，改按块着色）+ 首块挂牌
   for (const q of p.questions) {
-    // OCR 关：注入题（首块 ocr:true）整题不描边、不挂牌（与纸面 renderPaper 同口径）
-    if (!SHOW_OCR_FILL && q.blocks.map((i) => p.blocks[i]).find(Boolean)?.ocr) continue;
+    // OCR 关：注入题（首块 ocr:true）整题不描边、不挂牌；ocrRepair 选项补回保留
+    if (!SHOW_OCR_FILL && (() => { const fb = q.blocks.map((i) => p.blocks[i]).find(Boolean); return !!fb && fb.ocr && !fb.ocrRepair; })()) continue;
     const colorCls = q.status === "needs_review" ? "needs_review" : q.type;
     for (const bi of q.blocks) {
       const b = p.blocks[bi];

@@ -82,6 +82,9 @@ function seedSyntheticRoot(): string {
     ocrFill: [
       // 过时 OCR 候选：证据框被选项块完全覆盖（stale-ocr-fill）
       { accepted: true, bbox: [45, 100, 250, 112], text: "重复候选" },
+      // 假阳性：整行已有内容（标点差异）与过短碎片（ocr-fill-false-positive）
+      { accepted: true, bbox: [700, 100, 900, 112], text: "微小差异", raw: "A. 选项文字很长很长" },
+      { accepted: true, bbox: [700, 200, 720, 202], text: "（）", raw: "（）" },
     ],
   };
   writeFileSync(join(out, "stages.json"), JSON.stringify({ pages: [page] }));
@@ -111,6 +114,7 @@ test("回归检查：合成数据里种下的每类问题都被命中（防死�
     assert.equal(count("marker-icon-overlap"), 1, "小图标压题号行应命中");
     assert.equal(count("option-cross-midline"), 1, "选项越中线应命中");
     assert.equal(count("stale-ocr-fill"), 1, "过时 OCR 候选应命中");
+    assert.equal(count("ocr-fill-false-positive"), 2, "内容重复 + 过短碎片应各命中 1");
     assert.equal(count("unpaired"), 2, "未配对 10-8=2 应命中");
     assert.equal(count("stale-snapshot"), 0, "未来 builtAt 不应触发过期");
   } finally {

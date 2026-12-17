@@ -24,7 +24,10 @@ import {
   nextFeedbackNo,
   parseAction,
   parseShotDataUrl,
+  parseShotDataUrls,
   shotFileName,
+  SHOT_MAX_COUNT,
+  SHOTS_TOTAL_MAX_BYTES,
   sortFeedbackQueue,
   validateCreatePayload,
   validateItemShape,
@@ -115,12 +118,39 @@ test("item/store 形状：status 域受限，shot 类型校验", () => {
   assert.equal(validateStoreShape({ version: 2, items: [] }), "version 必须为 1");
 });
 
-test("文件名：id 已过字符校验后拼相对路径", () => {
+test("文件名：id 已过字符校验后拼相对路径；多张第 1 张沿用旧名、后续加序号", () => {
   assert.equal(shotFileName("fb-20261122-abc", "png"), "shots/fb-20261122-abc.png");
+  assert.equal(shotFileName("fb-20261122-abc", "jpg", 1), "shots/fb-20261122-abc-2.jpg");
+  assert.equal(shotFileName("fb-20261122-abc", "png", 5), "shots/fb-20261122-abc-6.png");
 });
 
-test("上限常量：body 12MB / 截图 8MB（防无界输入）", () => {
-  assert.equal(FEEDBACK_MAX_BODY, 12 * 1024 * 1024);
+test("parseShotDataUrls：多张 dataURL 全通过；非数组/非字符串/超张数/超单张/超总量拒绝", () => {
+  const ok = parseShotDataUrls([PNG_DATAURL, PNG_DATAURL]);
+  assert.ok(ok && typeof ok === "object" && ok.shots.length === 2);
+  assert.ok(parseShotDataUrls(null) && typeof parseShotDataUrls(null) === "object");
+  assert.equal(parseShotDataUrls("x"), "shotDataUrls 必须是数组");
+  assert.equal(parseShotDataUrls([123]), "第 1 张截图必须是 dataURL 字符串");
+  assert.match(String(parseShotDataUrls(Array.from({ length: SHOT_MAX_COUNT + 1 }, () => PNG_DATAURL))), /最多/);
+  assert.match(String(parseShotDataUrls(["data:text/html;base64,AAAA"])), /第 1 张/);
+  const big = "data:image/png;base64," + Buffer.alloc(SHOT_MAX_BYTES + 1).toString("base64");
+  assert.match(String(parseShotDataUrls([big])), /超过/);
+  assert.equal(SHOTS_TOTAL_MAX_BYTES, 24 * 1024 * 1024);
+});
+
+test("create 载荷与 item 形状：shotDataUrls 数组校验 + shots 相对路径校验", () => {
+  assert.equal(validateCreatePayload({ comment: "x", shotDataUrls: [PNG_DATAURL] }), null);
+  assert.equal(validateCreatePayload({ comment: "x", shotDataUrls: [] }), null);
+  assert.equal(validateCreatePayload({ comment: "x", shotDataUrls: "abc" }), "shotDataUrls 必须是数组");
+  assert.equal(validateCreatePayload({ comment: "x", shotDataUrls: [1] }), "shotDataUrls[0] 必须是非空字符串");
+  assert.match(String(validateCreatePayload({ comment: "x", shotDataUrls: Array(SHOT_MAX_COUNT + 1).fill(PNG_DATAURL) })), /最多/);
+  const good = { id: "fb-20261217-1", docId: "册", comment: "c", status: "open", createdAt: "t", updatedAt: "t", supplements: [] };
+  assert.equal(validateItemShape({ ...good, shot: "shots/fb-1.png", shots: ["shots/fb-1.png", "shots/fb-1-2.jpg"] }), null);
+  assert.equal(validateItemShape({ ...good, shots: "shots/fb-1.png" }), "item.shots 必须是数组");
+  assert.equal(validateItemShape({ ...good, shots: ["../evil.png"] }), "item.shots 每项必须是 shots/ 下的安全文件名");
+});
+
+test("上限常量：body 36MB（多截图）/ 单张截图 8MB（防无界输入）", () => {
+  assert.equal(FEEDBACK_MAX_BODY, 36 * 1024 * 1024);
   assert.equal(SHOT_MAX_BYTES, 8 * 1024 * 1024);
 });
 

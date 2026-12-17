@@ -15,9 +15,13 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 
-/** 反馈载荷上限（base64 截图是大头）：原始 body ≤ 12MB。 */
-export const FEEDBACK_MAX_BODY = 12 * 1024 * 1024;
-/** 解码后的截图上限：8MB（超出拒绝——截图工具不至于产 8MB PNG）。 */
+/** 一条反馈最多几张截图（2026-12-17 多截图支持）。 */
+export const SHOT_MAX_COUNT = 6;
+/** 单条反馈全部截图解码后的总大小上限：24MB（防无界输入）。 */
+export const SHOTS_TOTAL_MAX_BYTES = 24 * 1024 * 1024;
+/** 反馈载荷上限（base64 截图是大头，支持多张）：原始 body ≤ 36MB。 */
+export const FEEDBACK_MAX_BODY = 36 * 1024 * 1024;
+/** 解码后的单张截图上限：8MB（超出拒绝——截图工具不至于产 8MB PNG）。 */
 export const SHOT_MAX_BYTES = 8 * 1024 * 1024;
 const DOC_MAX_LEN = 120;
 const ID_MAX_LEN = 80;
@@ -85,6 +89,33 @@ export function parseAction(body: unknown): FeedbackAction | null {
   return null;
 }
 
+/**
+ * 解析多张 dataURL 截图（create.shotDataUrls）：数组、最多 SHOT_MAX_COUNT 张、单张 ≤ SHOT_MAX_BYTES、
+ * 总计 ≤ SHOTS_TOTAL_MAX_BYTES。返回 {shots} 或错误说明。空数组合法（无截图）。
+ */
+export function parseShotDataUrls(
+  value: unknown,
+): { shots: { ext: "png" | "jpg"; bytes: Buffer }[] } | string {
+  if (value === null || value === undefined) return { shots: [] };
+  if (!Array.isArray(value)) return "shotDataUrls 必须是数组";
+  if (value.length > SHOT_MAX_COUNT) return `截图最多 ${SHOT_MAX_COUNT} 张（收到 ${value.length} 张）`;
+  const shots: { ext: "png" | "jpg"; bytes: Buffer }[] = [];
+  let total = 0;
+  for (let i = 0; i < value.length; i++) {
+    const item = value[i];
+    if (typeof item !== "string" || !item) return `第 ${i + 1} 张截图必须是 dataURL 字符串`;
+    const parsed = parseShotDataUrl(item);
+    if (typeof parsed === "string") return `第 ${i + 1} 张：${parsed}`;
+    if (!parsed) continue;
+    total += parsed.bytes.length;
+    if (total > SHOTS_TOTAL_MAX_BYTES) {
+      return `截图总大小超过 ${Math.round(SHOTS_TOTAL_MAX_BYTES / 1024 / 1024)}MB 上限`;
+    }
+    shots.push(parsed);
+  }
+  return { shots };
+}
+
 /** 解析 dataURL 截图：只收 png/jpeg；返回 {ext, bytes} 或错误说明。 */
 export function parseShotDataUrl(
   dataUrl: unknown,
@@ -140,6 +171,13 @@ export function validateItemShape(it: unknown): string | null {
   }
   if (it["shot"] !== undefined && it["shot"] !== null && !isStr(it["shot"])) {
     return "item.shot 必须是字符串";
+  }
+  if (it["shots"] !== undefined && it["shots"] !== null) {
+    if (!Array.isArray(it["shots"])) return "item.shots 必须是数组";
+    if ((it["shots"] as unknown[]).length > SHOT_MAX_COUNT) return "item.shots 超出上限";
+    for (const s of it["shots"] as unknown[]) {
+      if (!isStr(s) || !/^shots\/[A-Za-z0-9._-]+$/.test(s)) return "item.shots 每项必须是 shots/ 下的安全文件名";
+    }
   }
   if (it["kind"] !== undefined && it["kind"] !== null) {
     if (!isStr(it["kind"]) || !FEEDBACK_KINDS.includes(it["kind"] as FeedbackKind)) {
@@ -331,6 +369,14 @@ export function validateCreatePayload(item: unknown): string | null {
   if (item["priority"] !== undefined && item["priority"] !== null && !isFeedbackPriority(item["priority"])) {
     return `priority 必须是 ${FEEDBACK_PRIORITIES.join("/")} 之一`;
   }
+  if (item["shotDataUrls"] !== undefined && item["shotDataUrls"] !== null) {
+    const arr = item["shotDataUrls"];
+    if (!Array.isArray(arr)) return "shotDataUrls 必须是数组";
+    if (arr.length > SHOT_MAX_COUNT) return `截图最多 ${SHOT_MAX_COUNT} 张（收到 ${arr.length} 张）`;
+    for (let i = 0; i < arr.length; i++) {
+      if (!isStr(arr[i]) || !(arr[i] as string)) return `shotDataUrls[${i}] 必须是非空字符串`;
+    }
+  }
   return null;
 }
 
@@ -409,7 +455,7 @@ export function validateMutationPayload(
   return null;
 }
 
-/** 落盘文件名（id 已过 BAD_ID_CHARS 校验）。 */
-export function shotFileName(id: string, ext: "png" | "jpg"): string {
-  return `shots/${id}.${ext}`;
+/** 落盘文件名（id 已过 BAD_ID_CHARS 校验）：第 1 张保持旧名 `shots/<id>.<ext>`，后续加序号。 */
+export function shotFileName(id: string, ext: "png" | "jpg", index = 0): string {
+  return index <= 0 ? `shots/${id}.${ext}` : `shots/${id}-${index + 1}.${ext}`;
 }

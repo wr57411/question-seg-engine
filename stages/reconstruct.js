@@ -30,7 +30,7 @@ import { hasLayoutRule } from "./doc-layout-rules.js";
  * - `PageQuestion` 是页内 `questions[]`（`blocks` 是块下标，不是块对象）；
  * - `RenderOpts` 是 `renderPaper` 的选项。
  * @typedef {[number, number, number, number]} Rect
- * @typedef {{ i: number, kind?: string, bbox: number[], text?: string, html?: string, img?: string, crop?: string, tableClass?: string, dtype?: string, ocr?: boolean, correction?: boolean }} Block
+ * @typedef {{ i: number, kind?: string, bbox: number[], text?: string, html?: string, img?: string, crop?: string, tableClass?: string, dtype?: string, ocr?: boolean, ocrRepair?: boolean, correction?: boolean }} Block
  * @typedef {{ bbox: number[], area: number, kind?: string }} Uncovered
  * @typedef {{ bbox: number[], win?: number[], text?: string, source?: string, accepted?: boolean, ratio?: number, crop?: string, raw?: string }} OcrItem
  * @typedef {{ id: string, number: string, blocks: number[], startsHere?: boolean }} PageQuestion
@@ -586,7 +586,7 @@ export function appendBlockNodes(c, p, canvasW, baseFont, mergeCtx, doc = "", ca
   /** @type {Set<number>} */
   const wrappedOptions = new Set();
   const nodes = p.blocks.map((b) => {
-    if (!showOcr && b.ocr) return null; // OCR 补入行（injectOcrQuestionLines 注入）：开关关则真隐藏，只看 OXR 原文
+    if (!showOcr && b.ocr && !b.ocrRepair) return null; // OCR 补入行：开关关则隐藏；自动补回的缺失选项(ocrRepair)必须保留，否则关掉就丢内容
     if (coveredByTable.has(b.i) || duplicateText.has(b.i)) return null;
     if (b.kind === "table" && (b.crop || b.html)) {
       const tn = tableNode(b, p, canvasW, baseFont, doc);
@@ -1089,8 +1089,8 @@ export function renderPaper(p, opts = {}) {
   p.questions.forEach((q, k) => {
     const f = firsts[k];
     if (!f) return;
-    // OCR 注入题（首块 ocr:true）：开关关时整题隐藏，不挂号牌（与块真隐藏同口径）
-    if (!showOcr && f.ocr) return;
+    // OCR 注入题（首块 ocr:true）：开关关时整题隐藏，不挂号牌；ocrRepair 选项补回不隐藏
+    if (!showOcr && f.ocr && !f.ocrRepair) return;
     // 跨页题的**续段**不挂号牌：那一页的原卷上本来就没有题号，
     // 挂了会让用户看到「不属于这页的题号」（实测第 17 页顶部挂 `第8题`，而该页题号是 9/2/3/4/5/6）。
     if (q.startsHere === false) return;

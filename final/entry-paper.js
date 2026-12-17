@@ -47,6 +47,7 @@ export function unionBbox(blocks) {
  * @property {string} [kind]
  * @property {string} [img]
  * @property {boolean} [ocr]
+ * @property {boolean} [ocrRepair]
  *
  * @typedef {Object} OcrItem 一条 OCR 候选补入
  * @property {string} text
@@ -215,7 +216,7 @@ export function collectEntryItems(page, own, mergeCtx = null, opts = {}) {
     }
     return out;
   };
-  const visibleOwn = showOcr ? own : own.filter((b) => !b.ocr); // OCR 开关关：注入块不进区域也不画
+  const visibleOwn = showOcr ? own : own.filter((b) => !b.ocr || b.ocrRepair); // OCR 关闭：注入块不画；自动补回缺失选项保留
   const myBoxes = colBoxesOf(visibleOwn);
   const boxes = myBoxes.map((x) => x.box);
 
@@ -422,7 +423,7 @@ function cropPageInto(box, page, blockIdxs, doc, widthPx, opts) {
     // 先引擎块、后候选块：与 renderPaper 的绘制顺序一致（候选压在正文之上才看得见角标）
     for (const x of seg) {
       if (!x.blk) continue;
-      if (opts.showOcr === false && x.blk.ocr) continue; // OCR 关：注入块不画
+      if (opts.showOcr === false && x.blk.ocr && !x.blk.ocrRepair) continue; // OCR 关：注入块不画；ocrRepair 保留
       const node = blockNode(x.blk, page, fullW, baseFont, mergeCtx, doc);
       if (!node) continue;
       if (x.blk.ocr && candidateStyle) node.classList.add("blk-ocr"); // 与 appendBlockNodes 同口径

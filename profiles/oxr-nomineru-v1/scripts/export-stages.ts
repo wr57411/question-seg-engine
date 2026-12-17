@@ -32,6 +32,8 @@ import { detectColumnCenters, detectColumns, layoutPage } from "../src/layout.js
 import { applyCorrections, type ApplyReport, type CorrectionFile } from "../src/corrections.js";
 import { injectOcrChapterHeadings, type OcrHeadingInjectReport } from "../../../scripts/lib/ocr-headings.js";
 import { repairOcrAnswerEntries, type AnswerRepairReport } from "../../../scripts/lib/ocr-answer-repair.js";
+import { guardOcrFillPage } from "../../../scripts/lib/ocr-fill-guard.js";
+import { repairMissingChoiceOptions, type OptionRepairReport } from "../../../scripts/lib/ocr-option-repair.js";
 import { guardNonQuestionContent, type GuardReport } from "../../../scripts/lib/box-note-guard.js";
 import { scanFormulaNoise, type FormulaNoiseReport } from "../src/formula.js";
 import {
@@ -108,6 +110,8 @@ export interface StageBlock {
   html?: string;
   /** OCR 补入行标记（injectOcrQuestionLines / injectOcrFullTextLines） */
   ocr?: boolean;
+  /** OCR 自动补回的缺失选项（内容级修复，关闭 OCR 补行提示时仍显示） */
+  ocrRepair?: boolean;
   /** 人工已核对修正标记（corrections/） */
   correction?: boolean;
   /* ── S2 放置新增字段（spec 2026-11-13 §5.1，只增不改旧字段；产物缺失时不产出 ⇒ 旧快照逐字节兼容） ── */
@@ -311,6 +315,8 @@ export interface StageSnapshot {
   corrections: ApplyReport | null;
   /** OCR 答案条目补回报告（题号前缀修复 + 页尾标题行注入；null = 未跑） */
   ocrAnswerRepairs?: AnswerRepairReport | null;
+  /** OCR 自动补回选择题缺失选项报告（2026-12-17） */
+  ocrOptionRepairs?: OptionRepairReport | null;
   /** 非题目内容守卫报告（方框注释编号列表 / 封面目录宣传页；null = 未跑） */
   boxNoteGuard?: GuardReport | null;
   /**
@@ -484,6 +490,7 @@ export function buildStageSnapshot(
         text: clip(b.kind === "image" ? "[图片]" : b.kind === "formula" ? b.latex : b.text, BLOCK_TEXT_LIMIT),
         ...(b.kind === "image" ? { img: b.path } : {}),
         ...(b.kind === "text" && b.fromOcr ? { ocr: true } : {}),
+        ...(b.kind === "text" && b.ocrRepair ? { ocrRepair: true } : {}),
         // 人工已核对的上游错误修正（corrections/<docId>.json，见 DECISIONS §47）：
         // 快照带 `correction` 标记，展示层用**琥珀虚线框**区分 —— 审阅者要能一眼看出
         // "这块不是上游原文，是被改过的"（与 OCR 候选的青绿框区分开）。
@@ -517,6 +524,7 @@ export function buildStageSnapshot(
     /** 修正清单应用报告：由 main() 在应用清单后回填 */
     corrections: null,
     ocrAnswerRepairs: null,
+    ocrOptionRepairs: null,
     boxNoteGuard: null,
     /** OCR 输入解析错误：由 main() 在读取 OCR 产物后回填 */
     ocrInputErrors: [],
@@ -1819,11 +1827,27 @@ function main(): void {
       `  非题目守卫：方框注释编号 ${boxGuard.boxItemsNeutralized} 条 · 封面/目录/宣传页 ${boxGuard.pagesGuarded} 页/${boxGuard.blocksNeutralized} 块`,
     );
   }
-  const result = ruleStrategy.segment(doc);
+  let result = ruleStrategy.segment(doc);
+  const optionRepairs = isFused
+    ? { repaired: 0, skipped: 0, errors: [], items: [] }
+    : repairMissingChoiceOptions(doc, outDir, result);
+  ocrInputErrors.push(...optionRepairs.errors);
+  if (optionRepairs.repaired) {
+    console.log(
+      `  OCR 自动补回选择题缺失选项 ${optionRepairs.repaired} 处：` +
+        optionRepairs.items.map((x) => `p${x.pageNo} q${x.questionId.match(/:q(\d+)$/)?.[1] ?? "?"} 缺 ${x.key}（${x.source}）`).join("；"),
+    );
+    result = ruleStrategy.segment(doc);
+  }
+  if (optionRepairs.skipped) {
+    console.log(`  OCR 缺失选项未补 ${optionRepairs.skipped} 处（无唯一/可靠 OCR 依据，保留人工核查）`);
+  }
+  if (optionRepairs.errors.length) console.warn(`  ⚠️ OCR 缺失选项输入异常：${optionRepairs.errors.join("；")}`);
   const snapshot = buildStageSnapshot(doc, result, extractRawBlocks(raw), extractDiscardedBlocks(raw));
   // 版本化 profile：渲染分派靠它（`stages/reconstruct.js` 的 renderPaper）。
   // 快照与逐页都写：消费者把 page 对象直接交给 renderPaper，页上缺字段就分派不到。
   snapshot.profile = PROFILE_ID;
+  snapshot.ocrOptionRepairs = optionRepairs;
   for (const pg of snapshot.pages) pg.profile = PROFILE_ID;
   // 骨架输入溯源（M1）：快照自报喂入的 layout 路径 —— 换源（MinerU→OXR）后可从产物核对来源
   snapshot.layoutInput = layoutPath;
@@ -1894,44 +1918,32 @@ function main(): void {
     let nCrop = 0;
     let nPage = 0;
     let nShape = 0;
+    let nCovered = 0;
+    let nDup = 0;
+    let nTiny = 0;
     for (const pg of snapshot.pages) {
-      const crop = (cropByPage.get(pg.index) ?? []).map(fixShape);
+      const crop = guardOcrFillPage(pg.blocks, (cropByPage.get(pg.index) ?? []).map(fixShape));
       const page = pageByPage.get(pg.index);
-      const filled = crop.filter((x) => x.accepted).map((x) => x.bbox);
+      const filled = crop.items.filter((x) => x.accepted).map((x) => x.bbox);
       const extra = (page?.items ?? [])
         .map(fixShape)
         .filter((x) => x.accepted && !filled.some((f) => hit(f, x.bbox)));
-      // 候选洞已被原生块覆盖（布局修正/重导后洞不再存在）⇒ 候选作废（accepted:false），
-      // 不再叠画在正文上（实测 2023 合订本 p16 第5题修正后，整页 OCR 误配到旧洞的 q6 碎片
-      // 叠在选项上；证据框 bbox 被原生块覆盖 >50% 即判作废）。
-      const nativeBoxes = (pg.blocks ?? [])
-        .filter((b) => !(/** @type {any} */ (b)).ocr && Array.isArray(b.bbox))
-        .map((b) => b.bbox);
-      const holeCovered = (bb: BBox): boolean => {
-        const area = (bb[2] - bb[0]) * (bb[3] - bb[1]);
-        if (area <= 0) return false;
-        for (const nb of nativeBoxes) {
-          const ox = Math.min(bb[2], nb[2]) - Math.max(bb[0], nb[0]);
-          const oy = Math.min(bb[3], nb[3]) - Math.max(bb[1], nb[1]);
-          if (ox > 0 && oy > 0 && (ox * oy) / area > 0.5) return true;
-        }
-        return false;
-      };
-      pg.ocrFill = crop
-        .concat(extra)
-        .map((x) =>
-          x.accepted && holeCovered(x.bbox)
-            ? { ...x, accepted: false, reason: "候选洞已被原生块覆盖（布局修正后不再是洞）" }
-            : x,
-        );
+      // OCR 候选守卫（共用 lib）：① 证据框被原生块覆盖 >50% ⇒ 作废；② 文本已在页面块中 ⇒ 作废；
+      // ③ 文本过短碎片 ⇒ 作废（2026-12-17 假阳性治理，见 scripts/lib/ocr-fill-guard.ts）。
+      const guarded = guardOcrFillPage(pg.blocks, crop.items.concat(extra));
+      pg.ocrFill = guarded.items;
       pg.ocrFullText = page?.fullText ?? "";
       nCrop += filled.length;
       nPage += extra.length;
-      nShape += crop.concat(extra).filter((x) => !x.accepted && (x.reason ?? "").startsWith("洞不是横向")).length;
+      nCovered += crop.removedCovered + guarded.removedCovered;
+      nDup += crop.removedDuplicate + guarded.removedDuplicate;
+      nTiny += crop.removedTiny + guarded.removedTiny;
+      nShape += crop.items.concat(guarded.items).filter((x) => !x.accepted && (x.reason ?? "").startsWith("洞不是横向")).length;
     }
     console.log(
       `  OCR 候选补全：裁图 ${nCrop} 条 + 整页补 ${nPage} 条（整页只补裁图没补上的洞）` +
-        (nShape ? `；形状前置条件否掉 ${nShape} 条` : ""),
+        (nShape ? `；形状前置条件否掉 ${nShape} 条` : "") +
+        (nCovered + nDup + nTiny ? `；守卫否掉 ${nCovered + nDup + nTiny} 条（覆盖 ${nCovered}/重复 ${nDup}/碎片 ${nTiny}）` : ""),
     );
   }
   // ── S2 放置上游透传（spec 2026-11-13 §5.1）：只消费产物、只增新字段，缺失=逐字节不变 ──
@@ -2025,6 +2037,9 @@ function main(): void {
   // 教辅栏目板块条目（`DECISIONS §78`）单独落一份，供 viewer 直接 fetch：
   // stages.json 有 700KB 量级，为几十条板块去拖整份快照不值当。
   writeFileSync(join(outDir, "bands.json"), JSON.stringify(result.bands ?? [], null, 2));
+  // 收尾再跑一次候选守卫：table-v3 等后续阶段可能向页内插入块（如整表截图块），
+  // 晚于首次候选合并的块也要参与「已覆盖/重复/碎片」判定，保证快照自身自洽（假阳性回归锁）。
+  for (const pg of snapshot.pages) pg.ocrFill = guardOcrFillPage(pg.blocks, pg.ocrFill).items;
   writeFileSync(join(outDir, "stages.json"), JSON.stringify(snapshot, null, 1));
 
   // 原卷 PDF 一并复制到 data/out/<docId>/，供展示层「原卷对照」内嵌浏览；
@@ -2192,6 +2207,9 @@ function main(): void {
   const totalBlocks = snapshot.pages.reduce((a, p) => a + p.blocks.length, 0);
   const flagged = result.questions.filter((q) => q.status === "needs_review").length;
   snapshot.originPages = originPages;
+  // 收尾再跑一次候选守卫：table-v3 等后续阶段可能向页内插入块（如整表截图块），
+  // 晚于首次候选合并的块也要参与「已覆盖/重复/碎片」判定，保证快照自身自洽（假阳性回归锁）。
+  for (const pg of snapshot.pages) pg.ocrFill = guardOcrFillPage(pg.blocks, pg.ocrFill).items;
   writeFileSync(join(outDir, "stages.json"), JSON.stringify(snapshot, null, 1));
   console.log(`阶段快照已写入 ${join(outDir, "stages.json")}`);
   if (originPdf) console.log(`原卷 PDF 已复制 ${join(outDir, "origin.pdf")}`);

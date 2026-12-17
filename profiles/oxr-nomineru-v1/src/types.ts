@@ -47,6 +47,8 @@ export type ParsedBlock =
        * `injectOcrQuestionLines`）。展示层以**候选**样式呈现，绝不当作引擎原文（G1）。
        */
       fromOcr?: boolean;
+      /** OCR 自动补回的缺失选项（2026-12-17）：内容级修复，展示层关闭 OCR 补行提示时仍保留 */
+      ocrRepair?: boolean;
       /**
        * 该块经**人工已核对的上游错误修正**（`corrections/<docId>.json`）改动或补入。
        * 与 `fromOcr` 同思路但不同来源：来自两源交叉核对 + 逐条回原卷核对，
