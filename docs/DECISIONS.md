@@ -5537,3 +5537,36 @@ OCR+layout 双漏标题行，需逐页图 corrections 或进一步规则治理�
 - 成品页 `#pg-16` 截图：题2 D 选项现为大根号 `\sqrt{\frac{D²v₀}{\sqrt{v₀²+2gH}}}` 完整原貌（与原书一致）；B 分式、A、C 图块正常；题1 四选项同行仍保持。
 - 抽页 8/10/85/139 截图：分式/根号/公式与正文协调，无叠字；整册加载 ready 2.4s→3.2s（+0.55s，19903 块、5357 公式）；DOM 体积由 ~5.4MB →（未逐字节记录）。
 - `npm run check` EXIT 0（凭证 `30cc8b7992bcd4c7`）；`npm test` 883→890 例全过。`tests/katex-display.test.ts` 7/7。
+
+## 144. 系统性回归预防：真实浏览器显示几何不变量 + 属性测试 + 变异自检（2026-12-17）
+
+**用户要求**：现有回归测试只覆盖细节层面，无法有效预防未知回归；重新审视覆盖范围与设计思路，给出系统性方案并现在落地。
+
+**第一性原理分析（为什么案例测试防不了未知回归）**：
+- example-based 测试的保护范围 = 写测试时枚举过的输入；未知回归必发生在未枚举处。
+- 3e7465d 回归时门禁全绿（870 测试 + audit:render 数据审计 + regression:check 数据检查）：它破坏的是**两个组件的几何契约**（选项列布局改 DOM 位置；整页顺延仍读 `p.blocks` 原 bbox）。既有门禁没有「真实布局几何」这一层 —— stub DOM 无布局、数据审计只读 JSON、审板靠人眼抽样。
+- 要防未知回归只能补：①**不变量**（任何输入都必须成立的性质，不依赖案例）；②**全量输入**（全部重点书所有页、真实浏览器渲染）；③**独立 oracle**（性质 + 原 bbox 期望，不复算布局公式，避免循环论证）；④**基线 + 变异自检**（新增即红、检查器坏掉自身红）；⑤**变换函数的属性测试**（随机输入批量验证恒等律/单调性）。
+
+**落地**：
+- D-144-1 `scripts/lib/geometry-invariants.ts`（纯函数，无 DOM）：`checkPageGeometry(page)` 输入「stages.json 原 bbox + 浏览器显示 rect(pt) + optionMiddle 组声明」，规则：
+  `option-rows`（cols4 四块同行、x 递增、互不重叠；cols2 A/B 同 top、C/D 同 top、A/C 同 left、B/D 同 left、第二行不低于第一行）、
+  `option-missing`（组内成员未渲染）、
+  `no-upward-shift`（非选项块显示 top 不得比原 bbox 上移 >1.5pt；按卷 `question-marker-icon` 规则的小图例外——合法垂直居中）、
+  `x-shift-without-resize`（text 块宽未变却横移 >1.5pt ⇒ 未声明横向重排；图片绕排缩图/让位豁免）、
+  `order-monotonic`（同栏按原 top 以 4pt 聚行；**不同原始行之间**显示 top 不得回退 >1.5pt；行内兄弟不比较）、
+  `new-overlap`（原 bbox 不重叠（>40%）而显示框重叠宽高均 >50%）。
+  依赖块级重复合并时把 keep 块 bbox 用 `mergePlan` 的并集当基准（放在审计输入侧）。
+- D-144-2 `scripts/audit-geometry.ts`（真实浏览器全量审计，零依赖 CDP：node 22 原生 WebSocket/fetch；缺 Chrome/服务 exit 2，不静默绿；可自起临时 view-server）：
+  打开每本重点书 `final/?doc=…` 整册成品页（与 renderPaper/最终 CSS/KaTeX 同源），采集全部 `.blk[data-bi]` 显示框（DOM rect 相对 canvas → 归一化 → pt），逐页跑检查器；对 `scripts/geometry-baseline.json` 比较：**新增违规 = exit 1**（列前 40 条与 report `tmp/geometry-audit/report.json`），减少 = 提示可 `--update-baseline`（不允许不查明原因洗白）。
+  内置**变异自检**（每次运行先跑，失败 exit 3）：合成干净页 → 依次注入 5 类已知违规（选项阶梯 8.63pt×k / 上移 5pt / 横移 10pt / 行 5 倒序 / 新重叠），检查器必须逐一报出对应规则，否则视为死门中止。
+  覆盖当前 10 本重点书 **2106 页 / 约 15.9 万块 / 592 个选项组**，顺序跑约 48s（启动 1 次 Chrome + 每册一次 navigate）。
+- D-144-3 `tests/geometry-invariants.test.ts`（8 例）：
+  检查器自检（清白零违规；5 类注入必抓；容差边界与 cols2 列对齐；marker 小图豁免/普通图仍报）；**属性测试**（固定种子 mulberry32 可复现）：`layoutOptionGroup` 40 组随机宽度/步长/栏位 ⇒ 同行、同行不重叠、行数正确；`planOverflowShifts` **恒等律** 60 组随机显示几何（height==框高 ⇒ 零位移）、撑高只等量下推同栏后续块（不推前块、不越栏）；p16 阶梯形态 ⇒ `option-rows` 且 `violationKey` 稳定。
+- D-144-4 接入门禁：`npm run audit:geometry`；`npm run check` 末段（check-stamp 之前）加 `&& npm run audit:geometry`；`scripts/gates.json` 登记 `geometry-invariants`（T3）；`scripts/geometry-baseline.json` 当前为空（`docs:{}`，0 违规）。
+- D-144-5 首轮基线收敛（审计第一次跑发现并修的既有问题）：计出 86 条 → 逐类处置：36 图片是合法让位/标注图标（缩窄规则范围）；其余为合并并集/ KaTeX 字体异步问题。**KaTeX 字体就绪时序**：`applyOverflowShifts` 在字体加载前算完，KaTeX woff2 到达后 `height:auto` 折行块变高（2023 p38 角公式行 1→2 行）造成 2 处 new-overlap（p38 i37/38、p177 i21/22）。修：`stages/reconstruct.js` 给每块记 `dataset.baseTop`（顺延前基准；`applyOptionLayout` 同步更新），`applyOverflowShifts.run()` 每次先复位到 baseTop 再重算（幂等），并挂 `document.fonts.ready` / `loadingdone` 重算一次。修后基线归 **0**。
+
+**验证（2026-12-17）**：
+- 当前全量审计：**10 本 / 2106 页 / 0 违规**（`npm run audit:geometry` exit 0）。
+- 端到端变异证明：临时把 `applyOverflowShifts` 改回旧调用（不传 `rectOf/boxHeightOf`，即 3e7465d 回归形态）→ 审计红（2023 合订本多页 `option-rows`，含 p16；exit 1）；恢复即绿。
+- `tests/geometry-invariants.test.ts` 8/8；`tests/katex-display.test.ts` 7/7；`npm run check` EXIT 0（898 例全过；含 `npm run audit:geometry` 2106 页通过；凭证 `ac7c27415847545d`，全量约 75s）。
+- 局限：只覆盖「块级显示框几何」，不管字形/像素级观感（公式形状等仍靠 `tests/katex-display` 与截图审板）；只覆盖 key-books（新重点书自动纳入）；依赖本机 Chrome（可用 `CHROME_PATH`）；未来新增合法重排源会先判违规，需在该检查器按规则登记豁免（默认拒绝未知变化即设计目的）。

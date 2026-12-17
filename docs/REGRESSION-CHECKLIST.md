@@ -102,3 +102,20 @@
 - `tests/ocr-fill-guard.test.ts` / `tests/ocr-option-repair.test.ts`：OCR 候选三类假阳性守卫；缺选项候选/fullText 补回与反例。
 - `tests/render-feedback-fixes.test.ts`：图注绕排 / 选项跨中线换行 / 题目标注小图标（渲染层）。
 - `npm run check`：T3 末段包含 `npm run regression:check`。
+
+
+## 6. 显示几何不变量（真实浏览器，防未知回归，2026-12-17）
+
+数据级检查看不到「DOM 真实布局」——2026-12-17 回归（整页顺延按原 bbox 判，选项列已把 4 选项搬同行）在数据层/单测全绿的情况下让成品页 D 选项掉行压题。补上几何层：
+- **命令**：`npm run audit:geometry`（已并入 `npm run check` 末段；全重点书全页，~48s）。
+- **规则**（`scripts/lib/geometry-invariants.ts`，独立性质 oracle，不复算布局公式）：
+  `option-rows` / `option-missing`（选项组按 cols4/cols2 成行成列）、
+  `no-upward-shift`（非选项块不得整体上移；按卷 marker 小图标例外）、
+  `x-shift-without-resize`（text 块未改宽不得横移；图片绕排让位豁免）、
+  `order-monotonic`（不同原始行之间显示 top 不得回退）、
+  `new-overlap`（原 bbox 不重叠而显示框大面积重叠）。
+- **基线**：`scripts/geometry-baseline.json`（当前空，0 违规）。新增违规 = exit 1（列出前 40 条 + `tmp/geometry-audit/report.json`）；违规减少 = 提示用 `--update-baseline` 收紧；**不得**未查明原因直接洗白。
+- **自检防死门**：每次审计先跑内置变异自检（合成页注入 5 类违规，逐一必须被抓；否则 exit 3）。
+- **属性测试**：`tests/geometry-invariants.test.ts`（`layoutOptionGroup` 40 随机组同行/不重叠；`planOverflowShifts` 恒等律 60 随机组零位移、撑高只等量下推同栏后续块；检查器 5 类注入必抓/容差边界/cols2 对齐/marker 豁免）。
+- **环境**：需要本机 Chrome（`CHROME_PATH` 可指定）；无 Chrome 或服务起不来 exit 2（显式红，不静默绿）。
+- **边界**：管块级显示框几何，不管字形观感（公式外观等仍靠 `tests/katex-display.test.ts` 与截图审板）；只覆盖 `key-books.json` 内的书（新重点书自动纳入）。

@@ -1,0 +1,6 @@
+{
+ "version": 1,
+ "updatedAt": "2026-12-17T06:00:54.415Z",
+ "note": "展示层真实浏览器显示几何不变量基线（scripts/audit-geometry.ts 生成）。docs[docId]=违规稳定键；新增=回归红，减少=可收紧。禁止不查明原因直接洗白。",
+ "docs": {}
+}

@@ -91,6 +91,14 @@
       "fast": false
     },
     {
+      "id": "geometry-invariants",
+      "tier": "T3",
+      "rule": "真实浏览器显示几何不变量（重点书全页）：选项组同行/不上移/未改宽不横移/同栏顺序单调/无新重叠；新增违规=红（scripts/geometry-baseline.json）；内置变异自检防死门",
+      "enforcedBy": "scripts/audit-geometry.ts + scripts/lib/geometry-invariants.ts（npm run audit:geometry，已接入 npm run check）",
+      "test": "tests/geometry-invariants.test.ts",
+      "fast": false
+    },
+    {
       "id": "full-suite",
       "tier": "T3",
       "rule": "全量测试 + 渲染/题号/锚点/可疑/配对审计 + check-stamp",

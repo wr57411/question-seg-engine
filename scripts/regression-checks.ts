@@ -119,7 +119,12 @@ function pipelineSourceMtimes(root: string, doc: string): { file: string; mtime:
     }
   };
   walk("src", [".ts"]);
+  // 展示层显示几何不变量（纯审计/测试用，不产出快照数据）：不计入管线新鲜度，
+  // 否则只改审计规则也会要求重导全部重点书快照。
   walk("scripts/lib", [".ts"]);
+  // 从清单中剔除审计专用文件（保持 walk 简洁；如需排除更多审计文件在此列出）
+  const AUDIT_ONLY = new Set(["scripts/lib/geometry-invariants.ts"]);
+  for (let i = out.length - 1; i >= 0; i--) if (AUDIT_ONLY.has(out[i]?.file ?? "")) out.splice(i, 1);
   walk("profiles/oxr-nomineru-v1/src", [".ts"]);
   walk("profiles/oxr-nomineru-v1/scripts", [".ts"]);
   addFile("scripts/export-stages.ts");

@@ -25,6 +25,11 @@
 
 ## 0. 当前交接（2026-12-14 · B-103 组卷页排版与成品页对齐已完成）
 
+**2026-12-17 系统性回归预防落地（用户要求：现有回归测试只覆盖细节，需防未知回归）**：
+- 三层防护：`scripts/lib/geometry-invariants.ts`（6 条显示几何不变量，独立 oracle：原 bbox 期望 + 性质，不复算布局公式）+ `scripts/audit-geometry.ts`（无头 Chrome CDP 打开 key-books 10 本全部 2106 页 final 成品页，采所有 `.blk` 真实显示 rect → 判违规 → 对比 `scripts/geometry-baseline.json` 新增=红；内置 5 类注入变异自检防死门）+ `tests/geometry-invariants.test.ts`（检查器自检 + layoutOptionGroup/planOverflowShifts 随机属性测试，含恒等律 60 组）。
+- 已接入 `npm run check`（`&& npm run audit:geometry`，~48s）与 `scripts/gates.json`（`geometry-invariants` T3）。基线当前 0 违规（`docs:{}`）。
+- 端到端验证：临时把 `applyOverflowShifts` 改回旧调用（3e7465d 形态）→ 审计红多页 `option-rows`（含 p16）；恢复即绿。首轮审计还揪出 KaTeX 字体异步导致 auto-height 折行变高、顺延算早了的 2 处重叠（p38/p177），已修：`applyOverflowShifts` 以 `dataset.baseTop` 复位实现幂等 + `document.fonts.ready/loadingdone` 重算。决策 `DECISIONS §144`，`BACKLOG B-122`。
+
 **2026-12-17 反馈 #27 二轮（`fb-20261217T051638-6kcr`：公式改用 KaTeX）**：
 - 用户反馈 D 选项大根号仍不像原书，要求用成熟 LaTeX 渲染方案。落地：`stages/vendor/katex/`（KaTeX 0.19.1 MIT，`katex.js`+`katex.min.css`+20 woff2+LICENSE，920KB，离线无 CDN）；`stages/latex-display.js` 新增 `prettifyLatexForDisplay`（`$...$`→`katex.renderToString`，失败回退旧 desugar；旧 `prettifyLatex` 保持为宽度/审计模型口径不动）；展示 4 处调用点（reconstruct/stages/final/picked）切换 + 4 页 CSS 链接；`.blk .katex{font-size:1em}` 压回原卷字号（越界块 133→138，对比 1.21em 的 169）。锁：`tests/katex-display.test.ts` 7 例。`npm run check` EXIT 0。
 - 详见 `DECISIONS §143`。

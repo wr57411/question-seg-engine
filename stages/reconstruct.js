@@ -300,6 +300,10 @@ export function blockNode(b, p, canvasW = CANVAS_W, baseFont = null, mergeCtx = 
   const isReflowed = typeof /** @type {any} */ (b).__forceFontPx === "number";
   const blk = m && !isReflowed ? { ...b, text: m.text, bbox: m.bbox } : b;
   const node = posStyle(el("div", `blk blk-line kind-${blk.kind}`), blk.bbox, p.width, p.height);
+  // 基准 top（顺延前）：applyOverflowShifts 可重复执行 — 每次先复位到此再算位移
+  // （web 字体 KaTeX 异步就绪会改变折行高度，须在 fonts.ready 后重算；见下方）。
+  // （测试 stub DOM 可能没有 dataset：可选写入）
+  if (node.dataset) node.dataset.baseTop = node.style.top;
   node.title = m ? `${blk.text} ｜（上游把本行读成两个重叠块，已合并）` : (blk.text ?? "");
   if (blk.kind === "image" && blk.img) {
     const img = /** @type {HTMLImageElement} */ (el("img"));
@@ -1211,6 +1215,7 @@ function applyOptionLayout(c, p) {
       const node = /** @type {HTMLElement | null} */ (c.querySelector(`[data-bi="${i}"]`));
       if (!node) continue;
       posStyle(node, bbox, p.width, p.height);
+      if (node.dataset) node.dataset.baseTop = node.style.top; // 选项列还原后的位置才是「顺延前」基准
       node.style.whiteSpace = "normal"; // 列变窄：允许折行，否则会被裁掉
       node.style.overflow = "visible"; // 分式/上标可能超出墨迹框，别裁（高度已按行距给足）
     }
@@ -1520,14 +1525,25 @@ export function planOverflowShifts(p, colCtx, canvasH, heightOf, rectOf = null, 
  */
 function applyOverflowShifts(c, p, colCtx, onClip = null) {
   if (typeof requestAnimationFrame !== "function") return;
+  let fontsHooked = false;
   const run = (/** @type {number} */ tries = 0) => {
     if (!c.isConnected || !c.clientHeight) {
       if (tries < 30) requestAnimationFrame(() => run(tries + 1));
       return;
     }
     const canvasH = c.clientHeight;
+    // 每次重算先复位到「顺延前基准 top」：使本函数可重复执行（幂等）——web 字体（KaTeX）
+    // 异步就绪后会改变折行高度（实测 2023 p38 角公式行从 1 行折成 2 行），必须在字体就绪后重算。
     /** @type {Map<number, number>} */
     const heights = new Map();
+    for (const b of p.blocks ?? []) {
+      if (!Array.isArray(b.bbox)) continue;
+      const el = /** @type {HTMLElement | null} */ (c.querySelector(`[data-bi="${b.i}"]`));
+      if (!el) continue;
+      if (!el.dataset) continue; // stub DOM 无 dataset（无布局也无顺延）
+      if (el.dataset.baseTop === undefined) el.dataset.baseTop = el.style.top;
+      else el.style.top = el.dataset.baseTop;
+    }
     for (const b of p.blocks ?? []) {
       if (!Array.isArray(b.bbox)) continue;
       const el = /** @type {HTMLElement | null} */ (c.querySelector(`[data-bi="${b.i}"]`));
@@ -1560,6 +1576,16 @@ function applyOverflowShifts(c, p, colCtx, onClip = null) {
     for (const [i, top] of tops) {
       const el = /** @type {HTMLElement | null} */ (c.querySelector(`[data-bi="${i}"]`));
       if (el) el.style.top = `${top}%`;
+    }
+    // 字体（KaTeX woff2）异步加载完成后折行高度会变：重算一次（reset + plan，幂等）。
+    if (!fontsHooked && typeof document !== "undefined" && /** @type {any} */ (document).fonts) {
+      fontsHooked = true;
+      const fonts = /** @type {any} */ (document).fonts;
+      const rerun = () => {
+        if (c.isConnected) run();
+      };
+      if (fonts.ready && typeof fonts.ready.then === "function") fonts.ready.then(rerun, () => {});
+      if (typeof fonts.addEventListener === "function") fonts.addEventListener("loadingdone", rerun);
     }
     if (onClip) {
       // 安全阀：字号统一导致任何块被画布底边裁切 ⇒ 回退重画（按原字号，不丢内容）
