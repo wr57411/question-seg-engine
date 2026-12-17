@@ -11,6 +11,7 @@
  *   每张缩略图各自带「清除」按钮（可选定清除哪一张）；>6MB 的整屏 Retina 截图
  *   经 canvas 重编码为 JPEG（≤2000px），保证不过服务端 8MB 解码上限；最多 6 张；
  *   提交按 `shotDataUrls[]` 上传（同时带 `shotDataUrl=第一张` 兼容旧服务端进程）；
+ *   悬停/点按截图缩略图（及「我的反馈」里的截图）浮出大图预览（2026-12-17：核对截图是否合适）；
  * - 评语必填（服务端同样校验，≤4000 字）；页码/题号可选，页码预填当前阅读页（`#page-now`）；
  * - doc 的取值跟 final.js 同口径但不碰它的状态：面板内手动选择（会话内最高）>
  *   卷切换按钮上的当前卷（`.fb-docs-label`，切卷不写 URL，它是唯一活信号）>
@@ -189,6 +190,113 @@ function isImage(f) {
 function shotUrl(rel) {
   return `/data/out/feedback/${rel}`;
 }
+
+/* ── 悬浮大图预览（2026-12-17 用户需求）──
+   贴图后缩略图只有 88×60，看不清截得合不合适；悬停/点按缩略图浮出大图。 */
+/** @type {{ box: HTMLElement, img: HTMLImageElement } | null} */
+let shotPop = null;
+/** 被点按「钉住」的预览源元素（触屏没有 hover：点一下看大图，再点/点别处收起）。 @type {HTMLElement | null} */
+let shotPopPinned = null;
+/** 浮层当前锚定的元素（图片加载完重定位用）。 @type {HTMLElement | null} */
+let shotPopAnchor = null;
+
+/** @returns {{ box: HTMLElement, img: HTMLImageElement }} */
+function ensureShotPop() {
+  if (shotPop) return shotPop;
+  const box = h("div", "fbk-shot-pop");
+  box.id = "fbk-shot-pop";
+  box.hidden = true;
+  box.setAttribute("aria-hidden", "true");
+  const img = document.createElement("img");
+  img.alt = "截图放大预览";
+  box.append(img);
+  document.body.append(box);
+  shotPop = { box, img };
+  return shotPop;
+}
+
+/** 浮层定位：优先在锚点上方，放不下放下方；横向居中并夹在视口内（不被边缘裁掉）。
+ * @param {HTMLElement} anchor */
+function placeShotPop(anchor) {
+  if (!shotPop) return;
+  const { box } = shotPop;
+  const r = anchor.getBoundingClientRect();
+  const w = box.offsetWidth;
+  const hgt = box.offsetHeight;
+  const gap = 8;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  let top = r.top - hgt - gap;
+  if (top < gap) top = r.bottom + gap;
+  top = Math.max(gap, Math.min(top, vh - hgt - gap));
+  let left = r.left + r.width / 2 - w / 2;
+  left = Math.max(gap, Math.min(left, vw - w - gap));
+  box.style.left = `${Math.round(left)}px`;
+  box.style.top = `${Math.round(top)}px`;
+}
+
+/** @param {HTMLElement} anchor @param {string} src */
+function showShotPop(anchor, src) {
+  const { box, img } = ensureShotPop();
+  if (img.getAttribute("src") !== src) {
+    img.src = src;
+    img.onload = () => {
+      if (shotPop && shotPopAnchor === anchor && !box.hidden) placeShotPop(anchor);
+    };
+  }
+  box.hidden = false;
+  shotPopAnchor = anchor;
+  placeShotPop(anchor);
+}
+
+function hideShotPop() {
+  if (shotPop) shotPop.box.hidden = true;
+  shotPopAnchor = null;
+}
+
+/** 给截图挂悬浮/点按大图预览。清除按钮与图片是兄弟节点，互不影响。
+ * @param {HTMLImageElement} img @param {string} src */
+function attachShotHover(img, src) {
+  img.classList.add("fbk-shot-hoverable");
+  img.addEventListener("mouseenter", () => {
+    if (shotPopPinned && shotPopPinned !== img) return; // 已钉住别的图时不抢焦点
+    showShotPop(img, src);
+  });
+  img.addEventListener("mouseleave", () => {
+    if (shotPopPinned !== img) hideShotPop();
+  });
+  img.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (shotPopPinned === img) {
+      shotPopPinned = null;
+      hideShotPop();
+    } else {
+      shotPopPinned = img;
+      showShotPop(img, src);
+    }
+  });
+}
+// 点别处 / 滚动 / 改窗口尺寸 / Esc 都收起（滚动后固定定位的浮层会错位）
+document.addEventListener("click", () => {
+  if (shotPopPinned) {
+    shotPopPinned = null;
+    hideShotPop();
+  }
+});
+window.addEventListener("scroll", () => {
+  shotPopPinned = null;
+  hideShotPop();
+}, true);
+window.addEventListener("resize", () => {
+  shotPopPinned = null;
+  hideShotPop();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && shotPop && !shotPop.box.hidden) {
+    shotPopPinned = null;
+    hideShotPop();
+  }
+});
 
 /** @param {string | undefined} [c] @returns {string} 折叠行第二行的摘要（超出部分交给 CSS 省略号） */
 function summarize(c) {
@@ -387,6 +495,19 @@ body.pick-mode .fbk-fab { bottom: calc(112px + env(safe-area-inset-bottom)); }
 .fbk-shot {
   display: block; max-width: 100%; max-height: 260px;
   border: 1px solid var(--line); border-radius: 4px; background: #fff;
+}
+/* 悬浮大图预览（2026-12-17）：悬停/点按截图缩略图时浮出，核对截图是否合适；不拦截指针事件 */
+.fbk-shot-pop {
+  position: fixed; z-index: 9999; pointer-events: none;
+  padding: 4px; border: 1px solid var(--line); border-radius: 4px;
+  background: var(--paper-card); box-shadow: 0 8px 28px rgba(0, 0, 0, .28);
+}
+.fbk-shot-hoverable { cursor: zoom-in; }
+.fbk-shot-pop[hidden] { display: none; }
+.fbk-shot-pop img {
+  display: block; width: auto; height: auto;
+  max-width: min(560px, 78vw); max-height: 68vh;
+  object-fit: contain; background: #fff;
 }
 .fbk-comment {
   min-height: 72px; padding: 8px 10px; resize: vertical;
@@ -1499,6 +1620,7 @@ function buildRow(it) {
       img.src = shotUrl(rel);
       img.alt = shotRels.length > 1 ? `反馈截图 ${idx + 1}` : "反馈截图";
       img.loading = "lazy";
+      attachShotHover(img, shotUrl(rel));
       shotBox.append(img);
     });
     itemBody.append(shotBox);
@@ -1590,6 +1712,8 @@ function buildRow(it) {
 
 /** 重建待提交截图预览：每张缩略图各带自己的「清除」按钮（可选定清除哪一张）。 */
 function renderShotPreview() {
+  shotPopPinned = null;
+  hideShotPop();
   preview.replaceChildren();
   shots.forEach((s, i) => {
     const tile = h("div", "fbk-shot-tile");
@@ -1597,6 +1721,7 @@ function renderShotPreview() {
     img.className = "fbk-thumb";
     img.alt = `截图 ${i + 1}`;
     img.src = s.dataUrl;
+    attachShotHover(img, s.dataUrl);
     const rm = btn("fbk-shot-rm", "清除");
     rm.title = `清除第 ${i + 1} 张截图`;
     rm.setAttribute("aria-label", `清除第 ${i + 1} 张截图`);

@@ -263,3 +263,44 @@ test("根号内是二维分式：.rad 必须块级化（inline-flex），上划�
   const radRule = css.match(/\.blk \.sqrt \.rad\s*\{([^}]*)\}/);
   assert.ok(radRule && /display:\s*inline-block/.test(radRule[1] ?? ""), ".rad 应块级化（border-top 位于内容整体顶部）");
 });
+
+test("图片绕排行约束下题内字号仍一致（fb-20261217T052418-y0da：p22 第5题 A/B 绕图压小）", () => {
+  // 真实 p22 q5 块（2023 合订本）：图 [468,436,553,494] 与 A/B/A尾行 横向重叠 ⇒ reflowAroundImages 把它们压到 9pt；
+  // 旧 unifiedBodyFonts 目标只看原 bbox 宽/中位数且下夹 mn，统一目标大于 9pt 又被顶回 ⇒ A/B 10.81px、C/D 15.06px。
+  const page = {
+    index: 21,
+    width: 596,
+    height: 822.8,
+    columns: 2,
+    // 块下标 i 必须与数组位置一致（与真实快照同形；data-bi 取的是数组位置）
+    blocks: [
+      { i: 0, kind: "text", bbox: [307.8, 365.4, 552.8, 380], text: "5.[黑龙江双鸭山一中2022期末]一质点" },
+      { i: 1, kind: "text", bbox: [307.8, 386.6, 552.8, 401.3], text: "沿x轴正方向做直线运动,通过坐标原点" },
+      { i: 2, kind: "text", bbox: [307.8, 407.9, 552.8, 422.5], text: "时开始计时,其$\\frac{x}{t}-t$图像如图所示,则()" },
+      { i: 3, kind: "text", bbox: [316, 431.5, 496.7, 441.2], text: "A. 质点做匀加速直线运动，加速度为 " },
+      { i: 4, kind: "text", bbox: [316, 454, 496.7, 463.6], text: "$0.75 \\, m/s^2$" },
+      { i: 5, kind: "image", bbox: [468, 435.9, 552.8, 494.3], img: "x.png" },
+      { i: 6, kind: "text", bbox: [316, 476.4, 496.7, 486.1], text: "B. 质点做匀速直线运动，速度为 $3 \\, m/s$" },
+      { i: 7, kind: "text", bbox: [316, 498.9, 496.7, 508.5], text: "C. 质点在第 4 s 末速度为 $6 \\, m/s$" },
+      { i: 8, kind: "text", bbox: [316, 521.3, 496.7, 531], text: "D. 质点在前 4 s 内的位移为 $24 \\, m$" },
+    ],
+    questions: [{ id: "q5", number: "5", blocks: [0, 1, 2, 3, 4, 5, 6, 7, 8], startsHere: true }],
+    discarded: [],
+    uncovered: [],
+    ocrFill: [],
+  };
+  const { wrap } = renderPaper(page as never, {
+    paneW: 760,
+    doc: "【4】2023版《高考必刷题合订本（新教材版）》-物理-OXR",
+  } as never);
+  const fonts = [0, 1, 2, 3, 4, 6, 7, 8].map((bi) => {
+    const node = findBlk(wrap as never, (n) => n.dataset.bi === String(bi))[0]!;
+    const span = node.children.find((c) => c.tagName === "span");
+    assert.equal(node.style.whiteSpace, undefined, `块 ${bi} 不应新增自适应换行`);
+    return span?.style.fontSize ?? "";
+  });
+  const uniq = [...new Set(fonts)];
+  assert.equal(uniq.length, 1, `同一题内正文/选项字号应一致，实际：${fonts.join(" / ")}`);
+  const fs = parseFloat(uniq[0] ?? "0");
+  assert.ok(fs > 9 && fs < 12, `统一字号应落在绕排行上限附近（约 10.8px），实际 ${fs}`);
+});

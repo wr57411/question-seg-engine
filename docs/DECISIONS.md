@@ -5498,3 +5498,22 @@ OCR+layout 双漏标题行，需逐页图 corrections 或进一步规则治理�
 **实测（2026-12-17）**：
 - 对比页 `?doc=…&stage=5&page=15` 与成品页 `#pg-16` 截图：题1 选项 A.3 B.8 C.9 D.10 同行（DOM rect top 均 456px、宽 74/75px；下一题首块 481px 无重叠）；题3 选项一行回正；题2 D 选项上划线盖在 `D²v₀` 上方不再穿分子，B 分式 / C 图块正常。抽查 `物理_教材基础练` p11（cols2 组）正常。
 - `npm run check` EXIT 0（凭证 `30cc8b7992bcd4c7`；全卷渲染审计 7/7、配对 4481 条、回归 9 项通过）；`tests/render-feedback-fixes.test.ts` 7/7。
+
+## 143. 图片绕排行纳入题内字号统一 + 反馈截图悬浮预览（fb-20261217T052418-y0da，2026-12-17）
+
+**用户反馈（#28，2023 合订本 p22 第5题，中优）**：选项 A、B 的字明显比 C、D 小（怀疑之前「字体大小不一」是否没解决/没重导）；另要求反馈粘贴图片后增加悬浮预览，便于确认截图是否截得合适。
+
+**根因（实测 2023 合订本 p22 q5，成品页 paneW=760 / 画布宽 716px）**：
+1. 字号是展示层运行时算的，**无需重导**（也确实已重导）。q5 混合字号来自两条叠加路径：
+   - 图片块 63 `[468, 435.9, 553, 494.3]` 与 A 行/续行/B 行横向重叠 ⇒ `reflowAroundImages` 把这三块缩窄到 ~145–148pt 并把字号压到 9pt（`MIN_BODY_FS_PT`），渲染循环再按 `__forceFontPx=min(unified ?? F, wl.fs)` 强制 ⇒ A/B/续行 10.81px；
+   - C/D 不与图重叠，走选项页基准（`optionBase`，因它们含 `$...$` → `fontForBlock` 取页基准 baseFont）15.06px；题干三行因 bbox 高 14.66pt 走行高模型 18.14/17.65px。⇒ 同一题出现 10.81 / 15.06 / 18.14px 三种字号。
+2. D-140 `unifiedBodyFonts` 没覆盖 q5：目标 `min(baseFont, 各行宽度拟合中位数)` = 15.17px（拟合只按原 bbox 宽），下夹 `mn`=11.97px 又把目标顶回；即使统一，绕排块仍被 `min(统一字号, wl.fs)` 压回 9pt。安全阀也按原 bbox 宽估出 growthPt≈41pt、`41×1.5+8 > 页底余量 49pt` ⇒ 整题跳过统一。
+3. 反馈缩略图只有 88×60，且无放大预览 ⇒ 截图是否截合适无法回看。
+
+**决策**：
+- D-143-1（`stages/reconstruct.js#unifiedBodyFonts` 接入绕排约束）：签名增 `reflow = null`（`appendBlockNodes` 传入已算好的 `reflowAroundImages` 输出）。正文块记录 `capPx`（绕排块 `min(wl.fs→px, 绕排框宽/em)`，其余 `fit`）与 `netPx`（绕排块 `min(F, wl.fs→px)`）。目标 `target` 额外受 **绕排块可容纳字号** 上限约束（只取 `em ≥ 6` 的实质文本行，排除「B.」这类窄标签把整题拖小；cap ≤ 0.45×baseFont 视为病态忽略），下夹改为 `lo = min(原 mn, 绕排块 net 最小值)`（不被顶回）。目标 ≤ cap ⇒ 该题 `growthPt=0`，不新增折行、不触发安全阀；渲染循环不改（其 `min(unified, wl.fs)` 与目标自洽）。
+- D-143-2（实测与边界）：
+  - 离线全册（284 页，stub DOM，对比 current vs 新算法）：**仅 5 题变化**（p22 q5、p35 q6、p59 q7、p111 q1、p185 q4），40 块全部为统一后减小、0 增大/0 新增折行，最大缩小 1.68×。
+  - 真实浏览器（成品页）：p22 q5 八块全部 `10.8121px`（`white-space:nowrap`，无换行）；p59 q7 / p111 q1 / p185 q4 同题全部统一到 `10.81px`，无块越画布。p35 q6 仍不统一：该页有无关块 80/81 本就顺延到画布底外（bottom +3/+37px）⇒ `onUnifyClip` 触发整页 `renderInto(false)` 回退按原字号重画（既有超底问题，非本轮引入，如需修归顺延/裁切治理）。
+  - 回归锁：`tests/render-feedback-fixes.test.ts` 新增 p22 q5 真实块夹具用例（断言 8 块 `.txt` 字号相等、落在绕排上限附近 9–12px、无块被挂 `white-space:normal`）。
+- D-143-3（反馈截图悬浮大图预览，`final/feedback.js`）：单例 `#fbk-shot-pop`（`position:fixed; pointer-events:none`，图片最大 `min(560px,78vw) × 68vh`），悬停（`mouseenter/mouseleave`）显示/隐藏，点按缩略图可钉住/再点取消（触屏无 hover 可用），点别处 / 滚动 / 改窗 / Esc 收起；锚点优先上方，放不下放下方，横向夹在视口内；图片加载完重定位；挂到待提交缩略图 `.fbk-thumb` 与「我的反馈」`.fbk-shot`，加 `cursor: zoom-in`；不挡「清除」按钮。实测 CDP：88×60 缩略图悬停浮出 570px 宽 800×500 大图且在视口内、移开隐藏、点按钉住、点外/Esc 收起、列表截图悬停同样生效；多截图 2→清除首张 1→再追加 2 行为不变。

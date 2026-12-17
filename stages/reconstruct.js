@@ -379,12 +379,21 @@ export function mergeContext(p) {
  * 统一后若某行在 target 下宽度放不下，走自适应换行（高度撑开 + 页内后续块整体顺延）。
  *
  * 只对「字号本来就不一致」的题生效 ⇒ 原本一致的页面零变化（控制影响面）。
+ *
+ * 图片绕排约束（fb-20261217T052418-y0da，p22 q5 A/B 选项比 C/D 小）：`reflowAroundImages`
+ * 会把与插图横向重叠的行缩窄、把字号压到 `wl.fs`（渲染循环按 `min(统一字号, wl.fs)` 强制），
+ * 目标若只按原 bbox 宽/中位数选（且下夹 mn 顶回），这些行仍是小字 ⇒ 题内依旧参差。
+ * 修：把绕排块（仅 em ≥ 6 的实质文本行，避免「B.」这类窄标签把整题拖小）的可容纳字号
+ * 作为目标上限，且下夹同步取 min(原 mn, 绕排净字号)；目标 ≤ 可容纳字号 ⇒ 不新增折行
+ * （growthPt=0，不触发安全阀），2023 合订本全册仅 5 题受影响、全部为统一后减小且 0 增长。
  * @param {Page} p
  * @param {number | null} baseFont
  * @param {number} canvasW
+ * @param {Map<number, { bbox: number[], fs: number, autoHeight?: boolean, image?: boolean }> | null} [reflow]
+ *        `reflowAroundImages` 输出（块下标 → 绕排框/字号）；无绕排传 null/空 Map。
  * @returns {Map<number, number>} 块下标 → 统一后的字号（px）
  */
-function unifiedBodyFonts(p, baseFont, canvasW) {
+function unifiedBodyFonts(p, baseFont, canvasW, reflow = null) {
   /** @type {Map<number, number>} */
   const out = new Map();
   if (!baseFont || !Array.isArray(p.questions)) return out;
@@ -416,7 +425,7 @@ function unifiedBodyFonts(p, baseFont, canvasW) {
   }
   const growthUsed = [0, 0];
   for (const q of p.questions) {
-    /** @type {{ idx: number, b: Block, F: number, em: number, fit: number }[]} */
+    /** @type {{ idx: number, b: Block, F: number, em: number, fit: number, capPx: number, netPx: number, wl: boolean }[]} */
     const body = [];
     for (const idx of q.blocks ?? []) {
       const b = p.blocks[idx];
@@ -428,7 +437,16 @@ function unifiedBodyFonts(p, baseFont, canvasW) {
       const em = emWidthOf(renderedTextOf(b.text));
       const bw = ((b.bbox[2] - b.bbox[0]) / p.width) * canvasW;
       const fit = em > 0 && bw > 0 ? bw / em : F;
-      body.push({ idx, b, F, em, fit });
+      const wl = reflow?.get(b.i);
+      let capPx = fit;
+      let netPx = F;
+      if (wl) {
+        const wlPx = (wl.fs / p.width) * canvasW;
+        const wlW = ((wl.bbox[2] - wl.bbox[0]) / p.width) * canvasW;
+        capPx = em > 0 && wlW > 0 ? Math.min(wlPx, wlW / em) : wlPx;
+        netPx = Math.min(F, wlPx);
+      }
+      body.push({ idx, b, F, em, fit, capPx, netPx, wl: !!wl });
     }
     if (body.length < 2) continue;
     const fs = body.map((x) => x.F);
@@ -439,7 +457,17 @@ function unifiedBodyFonts(p, baseFont, canvasW) {
       .filter((x) => x.em >= 6 && x.fit > 0 && x.fit < baseFont * 2)
       .map((x) => x.fit);
     let target = Math.min(baseFont, fits.length ? median(fits) : Infinity);
-    target = Math.min(Math.max(target, mn), mx);
+    // 绕排行可容纳字号 ≤ 目标 ⇒ 整题统一被压到下限，和绕排行保持同号（见函数头）。
+    const wlCaps = body
+      .filter((x) => x.wl && x.em >= 6)
+      .map((x) => x.capPx)
+      .filter((c) => c > baseFont * 0.45);
+    let lo = mn;
+    if (wlCaps.length) {
+      target = Math.min(target, ...wlCaps);
+      lo = Math.min(mn, ...body.filter((x) => x.wl).map((x) => x.netPx));
+    }
+    target = Math.min(Math.max(target, lo), mx);
     if (!(target > 0)) continue;
     // 安全阀：估算统一后需要折行的块会撑高多少；若会把该栏底边推过页高（画布裁切），本题放弃统一
     const targetPt = (target / canvasW) * p.width;
@@ -507,7 +535,7 @@ export function appendBlockNodes(c, p, canvasW, baseFont, mergeCtx, doc = "", ca
   // 同一题内正文字号统一（fb-20261217T000234-gqpc）：按卷启用（doc-layout-rules `body-font-unify`），
   // 且只对「题内字号本来不一致」的题生效 —— 先在 2023 合订本逐页审板验证，确认后再逐本开启。
   const unifiedFonts =
-    allowFontUnify && hasLayoutRule(doc, "body-font-unify") ? unifiedBodyFonts(p, baseFont, canvasW) : new Map();
+    allowFontUnify && hasLayoutRule(doc, "body-font-unify") ? unifiedBodyFonts(p, baseFont, canvasW, reflow) : new Map();
   const tableBlocks = p.blocks.filter((b) => b.kind === "table" && (b.html || b.crop));
   /** @type {Set<number>} */
   const coveredByTable = new Set();

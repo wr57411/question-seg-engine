@@ -25,6 +25,12 @@
 
 ## 0. 当前交接（2026-12-14 · B-103 组卷页排版与成品页对齐已完成）
 
+**2026-12-17 反馈 #28 修复（`fb-20261217T052418-y0da`：p22 第5题 A/B 比 C/D 字小 + 反馈截图悬浮预览）**：
+- 字号非「没重导」（展示层运行时算）：p22 q5 A/B 与图 overlap → `reflowAroundImages` 压到 9pt（10.81px），C/D 走选项基准 15.06px；D-140 题内字号统一目标只看原 bbox 宽/中位数且下夹 mn 顶回，非绕排行没纳入。
+- 修：`stages/reconstruct.js#unifiedBodyFonts` 接 `reflow`，目标受绕排块可容纳字号上限（仅 em≥6 实质行）约束、下夹取 min(mn, 绕排净字号) ⇒ 目标≤cap 不新增折行（growth=0）。全册模拟仅 5 题受影响（p22q5/p35q6/p59q7/p111q1/p185q4）全部减小；浏览器复核 p22q5 全题 10.8121px、p59/p111/p185 统一 10.81px；p35 因页内既有块 80/81 超底触发整页回退未带入（既有问题）。
+- 反馈截图悬浮预览：`final/feedback.js` `#fbk-shot-pop`（悬停/点按放大、点外/滚动/Esc 收起），待提交缩略图 + 我的反馈截图均生效。
+- 回归锁：`tests/render-feedback-fixes.test.ts` +1（p22 q5 真实块夹具）；`DECISIONS §143`。
+
 **2026-12-17 反馈 #27 修复（`fb-20261217T051638-6kcr`：p16 题1 选项不在一行【回归】+ 题2 根号套分式渲染错乱）**：
 - 题1 回归根因：3e7465d 新增的 `planOverflowShifts` 按 `p.blocks` 原 bbox 判顺延，而选项列还原已把 4 选项从竖排搬到同行（行高 5→8.63pt）⇒ 同行 B/C/D 被当「下方块」逐级推下，D 压住题2。修：`planOverflowShifts` 增 `rectOf/boxHeightOf`；`applyOverflowShifts` 用 DOM `getBoundingClientRect`（含全部重排结果）+ `optionDisplayBboxes` 的 rowH。
 - 题2 非 OCR：数据与原书一致；`\sqrt` 的 `.rad` 是行内盒、border-top 画在单行顶部，`\sqrt{rac{..}{..}}` 时横线穿分子。修：`.blk .sqrt` → inline-flex，`.rad` → inline-block。
