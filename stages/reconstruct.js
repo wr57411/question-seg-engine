@@ -686,6 +686,9 @@ export function appendBlockNodes(c, p, canvasW, baseFont, mergeCtx, doc = "", ca
     // 仅在未参与图片绕排、且不是二维公式（分式/根号线性宽度不可靠）时启用。
     if (node && !wl && !hasTwoDimensionalMath(b.text ?? "")) {
       let availPt = 0;
+      // 「右栏选项/非选项」装不下一点时可以就缩字号，避免折行顺延；
+      // 左栏跨中线的长选项仍走原「自适应换行」设计（fb #15/#27：允许越过栏中线换行）。
+      let canShrinkToFit = unifiedPx === undefined;
       if (markerShift > 0) {
         availPt = renderBase.bbox[2] - renderBase.bbox[0];
       } else if (isOption && colCtx.twoCol) {
@@ -693,6 +696,7 @@ export function appendBlockNodes(c, p, canvasW, baseFont, mergeCtx, doc = "", ca
         const bx1 = b.bbox[2];
         const inRight = (bx0 + bx1) / 2 >= colCtx.mid;
         availPt = (inRight ? colCtx.bounds.rightEdge : colCtx.bounds.midEdge) - bx0;
+        if (!inRight) canShrinkToFit = false;
       } else if (unifiedPx !== undefined) {
         availPt = b.bbox[2] - b.bbox[0];
       }
@@ -700,19 +704,30 @@ export function appendBlockNodes(c, p, canvasW, baseFont, mergeCtx, doc = "", ca
         const fontPx = /** @type {any} */ (renderBase).__forceFontPx ?? fontForBlock(b, p.width, canvasW, baseFont, p.blocks);
         const fsPt = (fontPx / canvasW) * p.width;
         const em = emWidthOf(renderedTextOf(b.text ?? ""));
-        if (em > 0 && em * fsPt > availPt * 1.02 + 1) {
-          node.style.width = `${(availPt / p.width) * 100}%`;
-          node.style.height = "auto";
-          node.style.whiteSpace = "normal";
-          node.style.overflow = "visible";
-          const tspan = /** @type {HTMLElement | null} */ (typeof node.querySelector === "function" ? node.querySelector(".txt") : null);
-          if (tspan) {
-            tspan.style.width = "100%";
-            tspan.style.whiteSpace = "normal";
-            tspan.style.wordBreak = "break-all";
-            tspan.style.overflowWrap = "anywhere";
+        const needPt = em * fsPt;
+        if (em > 0 && needPt > availPt * 1.02 + 1) {
+          // 轻微超出（≤15%）：就地缩一点字号装进一行，不折行、不顺延。
+          // 为什么不能一律折行（反馈 #30，2026-12-17）：KaTeX 公式比旧渲染略宽 1~3%，
+          // 折行会把同栏后续块整体推下（p16 q4 D 选项 → q5/q6 阶梯下移 → q6 被页底裁掉）。
+          // 折行只留给真正放不下的长行（如跨栏长选项）。
+          const fitPx = (availPt * 0.985 * fontPx) / needPt;
+          if (canShrinkToFit && fitPx >= fontPx * 0.85) {
+            const tspanFit = /** @type {HTMLElement | null} */ (typeof node.querySelector === "function" ? node.querySelector(".txt") : null);
+            if (tspanFit) tspanFit.style.fontSize = `${fitPx}px`;
+          } else {
+            node.style.width = `${(availPt / p.width) * 100}%`;
+            node.style.height = "auto";
+            node.style.whiteSpace = "normal";
+            node.style.overflow = "visible";
+            const tspan = /** @type {HTMLElement | null} */ (typeof node.querySelector === "function" ? node.querySelector(".txt") : null);
+            if (tspan) {
+              tspan.style.width = "100%";
+              tspan.style.whiteSpace = "normal";
+              tspan.style.wordBreak = "break-all";
+              tspan.style.overflowWrap = "anywhere";
+            }
+            wrappedOptions.add(b.i);
           }
-          wrappedOptions.add(b.i);
         }
       }
     }
@@ -1361,9 +1376,17 @@ function findMarkerIcons(p) {
 function reflowAroundImages(p, ignoreIcons = null) {
   /** @type {Map<number, { bbox: number[], fs: number, autoHeight?: boolean, availPx?: number, image?: boolean }>} */
   const layout = new Map();
-  const imgs = (p.blocks ?? []).filter(
-    (b) => b.kind === "image" && Array.isArray(b.bbox) && !(ignoreIcons && ignoreIcons.has(b.i)),
-  );
+  const imgs = (p.blocks ?? []).filter((b) => {
+    if (b.kind !== "image" || !Array.isArray(b.bbox)) return false;
+    if (ignoreIcons && ignoreIcons.has(b.i)) return false;
+    // 小徽标/图标（≤30×22pt，与 findMarkerIcons 同尺寸阈值）是随文装饰，不是绕排插图：
+    // 原卷逻辑上文字可贴着它排；若当绕排对象会把文字收窄到图左缘（p283 公众号小徽标贴文字
+    // 右侧 ⇒ 文字被收成 20pt 宽折成 7 行，整页顺延错位）。重定位后的内嵌小图同理。
+    const bw = (b.bbox[2] ?? 0) - (b.bbox[0] ?? 0);
+    const bh = (b.bbox[3] ?? 0) - (b.bbox[1] ?? 0);
+    if (bw <= 30 && bh <= 22) return false;
+    return true;
+  });
   if (!imgs.length) return layout;
   const CM = 28.35; // 1cm = 28.35pt（A4 宽 596pt / 21cm）
 
@@ -1375,6 +1398,11 @@ function reflowAroundImages(p, ignoreIcons = null) {
     // 一直压在图上）。图注仍靠下面的 x0 >= ix0 排除。
     const [x0, y0, x1, y1] = b.bbox;
     const fs = Math.max(6, y1 - y0); // 字号≈行高
+    const ems0 = emForReflow(t);
+    // 非正文短标签（"A B" / "C D" / 图注一角等 em<4）：OXR 常把多列图下的标签合进一个宽块，
+    // 它覆盖图位不是「文字绕图」——参与绕排会被收窄到 ~16pt 折成多行（27版主书 p91/p191 实测
+    // 图块真位后触发 order-monotonic / new-overlap）。跳过。
+    if (ems0 < 4) continue;
 
     for (const im of imgs) {
       const [ix0, iy0, ix1, iy1] = im.bbox;
@@ -1398,14 +1426,28 @@ function reflowAroundImages(p, ignoreIcons = null) {
       // 做法：从「一行放下」的字号起，按 em 估算行数迭代缩小，直到 n 行 × 行高 装进原框高。
       // 迭代能自动吸收 em 估算误差（中文/公式估偏 10% 也收敛）。
       const boxH = Math.max(1, y1 - y0);
-      const ems0 = emForReflow(t);
       // ── 字号下限（用户 2026-12-07 定案）──────────────────────────────────
       // 2026-11-26 的「宁可缩字」被推翻：缩到 4~5pt 的正文看不清。
       // 用户指定以正文正常行作为阈值（实测《磁场》正文行高 9.4pt，见第 2 页
       // 「整个装置处于垂直 ab 方向的匀强磁场中…」那行）⇒ 下限取 9pt。
-      // 规则：**字号不低于该阈值，宽度不够就把图缩小让位**（图可小，字不可小）。
+      // 规则：**字号不低于该阈值**；图是否让位见下方 placed 分支。
       // 若该行本来字号就低于阈值（如页眉/图注），则以其原字号为限，不放大。
       const MIN_BODY_FS_PT = 9;
+      // ── 已按原卷页图校准的内嵌图（imgPlaced，反馈 #29，2026-12-17）───────────────
+      // 用户定案：「图片的大小和位置都要跟原图保持一致」「文本该换行的地方就换行」。
+      // 原 bbox 是相位/尺寸标定后的真实原卷几何 ⇒ **不缩图**；文字收窄到图左缘并按原
+      // 卷方式换行（autoHeight 撑开），再由 applyOverflowShifts 把同栏后续块顺延。
+      // （此前「图让位」策略针对的是估算错位的图：图在块左上角压字，只能缩图腾宽。）
+      if (/** @type {any} */ (im).imgPlaced === true) {
+        // 图左缘几乎与文字起点重合（<24pt）：不是并排关系（多列图组/图下方标签），不绕排。
+        if (ix0 - x0 < 24) continue;
+        // 字号取 min(原行高, 9pt 下限)：p26 实测 10.5/10/9.5pt 都会把 q10 末块推出页底
+        // （maxBottom 848.8/838.8/828.6 > 820.4），9pt 时 maxBottom=814 且不裁切。
+        // 间隙 4pt（原卷文字贴图较近）：多给文字 8pt 宽，仍保持 2 行不涨高度。
+        const rightPlaced = Math.max(x0 + 16, ix0 - 4);
+        layout.set(b.i, { bbox: [x0, y0, rightPlaced, y1], fs: Math.min(fs, MIN_BODY_FS_PT), autoHeight: true });
+        break;
+      }
       const floorFs = Math.min(fs, MIN_BODY_FS_PT);
       // 要保住 floorFs 字号：框高 boxH 内最多放 maxLines 行，每行需 ems0/maxLines 个 em
       const maxLinesForFs = Math.max(1, Math.floor(boxH / (floorFs * 1.15)));

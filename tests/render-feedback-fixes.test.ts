@@ -304,3 +304,35 @@ test("图片绕排行约束下题内字号仍一致（fb-20261217T052418-y0da：
   const fs = parseFloat(uniq[0] ?? "0");
   assert.ok(fs > 9 && fs < 12, `统一字号应落在绕排行上限附近（约 10.8px），实际 ${fs}`);
 });
+
+test("已按原卷页图校准的内嵌图（imgPlaced）：不缩图，文字收窄换行绕排（反馈 #29 p26 q7）", () => {
+  const page = {
+    index: 25,
+    width: 596,
+    height: 820.4,
+    columns: 2,
+    blocks: [
+      { i: 0, kind: "text", bbox: [61.4, 92.1, 300.6, 105], text: "A. 第 1 张白纸受到滚轮的摩擦力向左" },
+      { i: 1, kind: "image", bbox: [165.01, 94.08, 297.49, 160.32], img: "x.png", inline: true, imgPlaced: true },
+      { i: 2, kind: "text", bbox: [61.4, 113.5, 300.6, 126.4], text: "B. 最后一张白纸受到纸槽底座的摩擦力向" },
+      { i: 3, kind: "text", bbox: [61.4, 199.3, 300.6, 212.2], text: "D. 正常情况下单张纸打印必须满足 $\\mu_1>\\mu_2$" },
+    ],
+    questions: [{ id: "q7", number: "7", blocks: [0, 1, 2, 3], startsHere: true }],
+    discarded: [],
+    uncovered: [],
+    ocrFill: [],
+  };
+  const { wrap } = renderPaper(page as never, {
+    paneW: 760,
+    doc: "【4】2023版《高考必刷题合订本（新教材版）》-物理-OXR",
+  } as never);
+  const img = findBlk(wrap as never, (n) => n.dataset.bi === "1")[0]!;
+  const origLeft = (165.01 / 596) * 100;
+  const origWidth = ((297.49 - 165.01) / 596) * 100;
+  assert.ok(Math.abs(parseFloat(img.style.left ?? "0") - origLeft) < 0.01, `校准图不得被挪动：${img.style.left}`);
+  assert.ok(Math.abs(parseFloat(img.style.width ?? "0") - origWidth) < 0.01, `校准图不得被缩图：${img.style.width}`);
+  const a = findBlk(wrap as never, (n) => n.dataset.bi === "0")[0]!;
+  assert.equal(a.style.whiteSpace, "normal", "压图文字应换行绕排（收窄 + 撑高）");
+  assert.ok(parseFloat(a.style.width ?? "0") < (300.6 - 61.4) / 5.96, `文字应被收窄到图左缘：${a.style.width}`);
+  assert.equal(a.style.height, "auto", "绕排行高度让内容撑开，由顺延处理后续块");
+});

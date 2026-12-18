@@ -285,3 +285,28 @@ test("回归形态（p16 q1）：选项四块被顺延成阶梯 ⇒ option-rows 
   assert.ok(vs.length >= 1);
   assert.equal(vs[0] ? violationKey(vs[0]) : "", `option-rows|p1|i1|j-`);
 });
+
+test("新增规则：单行块折成多行 wrap-growth 与块越出页底 page-overflow 必被抓（反馈 #30）", () => {
+  const p = cleanPage();
+  // 干净页不应命中新规则
+  assert.equal(checkPageGeometry(p).length, 0);
+  // p16 回归形态：D 选项原单行高 12pt → 折成 30pt（宽未收窄）
+  const m1 = cloneRender(p.rendered);
+  const r1 = m1.get(6)!;
+  r1[3] = (r1[1] ?? 0) + 30;
+  const wg = checkPageGeometry({ ...p, rendered: m1 }).filter((v) => v.rule === "wrap-growth");
+  assert.ok(wg.length >= 1, "单行块未收窄却折成多行必须命中 wrap-growth");
+  // 正确收窄后的换行（autoHeight 绕排）不算回归
+  const m2 = cloneRender(p.rendered);
+  const r2 = m2.get(6)!;
+  r2[2] = (r2[0] ?? 0) + 100;
+  r2[3] = (r2[1] ?? 0) + 30;
+  assert.equal(checkPageGeometry({ ...p, rendered: m2 }).filter((v) => v.rule === "wrap-growth").length, 0, "收窄换行属合法绕排");
+  // 顺延把后续块推出页底（p16 q6 被裁形态）
+  const m3 = cloneRender(p.rendered);
+  const r3 = m3.get(6)!;
+  r3[1] = 790;
+  r3[3] = 802;
+  const ov = checkPageGeometry({ ...p, rendered: m3 }).filter((v) => v.rule === "page-overflow");
+  assert.ok(ov.length >= 1, "显示框越过页高必须命中 page-overflow");
+});

@@ -53,6 +53,8 @@ interface StageBlockLike {
   img?: string;
   ocr?: boolean;
   correction?: boolean;
+  /** 已按原卷页图校准的内嵌图（imgPlaced=true；选项绕排由展示层处理） */
+  imgPlaced?: boolean;
 }
 
 interface StagePageLike {
@@ -219,7 +221,11 @@ export function runChecks(root: string = process.cwd()): CheckResult[] {
           }
         }
         // option-image-overlap
+        // 已按原卷页图校准的内嵌图（`imgPlaced`，反馈 #29）：选项文字由展示层绕排收窄成多行，
+        // 数据里的「选项 bbox 整栏宽」与原卷真实图片位置重叠是预期（文字不会画到图上）；
+        // 真实显示框是否压字由 `audit:geometry` 的 new-overlap / wrap-growth 判，不在此按 bbox 误报。
         for (const im of images) {
+          if (im.imgPlaced === true) continue;
           const ib = im.bbox!;
           for (const t of texts) {
             const txt = String(t.text ?? "");

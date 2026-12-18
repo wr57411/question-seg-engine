@@ -67,6 +67,8 @@ export const GEOMETRY_RULES = [
   "x-shift-without-resize",
   "order-monotonic",
   "new-overlap",
+  "wrap-growth",
+  "page-overflow",
 ] as const;
 
 const fx = (n: number): string => (Math.round(n * 10) / 10).toFixed(1);
@@ -193,6 +195,23 @@ export function checkPageGeometry(page: GeomPageInput): GeometryViolation[] {
     if ((b.kind ?? "text") === "text" && dw <= GEOM_SAME_WIDTH_TOL && Math.abs((r[0] ?? 0) - x0) > GEOM_TOL_PT) {
       add("x-shift-without-resize", `宽未变（Δw ${fx(dw)}pt）却横移 ${fx((r[0] ?? 0) - x0)}pt（原 x0 ${fx(x0)} → ${fx(r[0] ?? 0)}）`, b.i);
     }
+    // I6 wrap-growth：单行原块（bbox 高 ≤ 22pt）渲染后高度 >1.55× 原高（折成多行）且宽度未被收窄。
+    // 合法换行只有「图旁/跨栏收窄后撑高」（显示宽 < 原宽 92%，见 reflowAroundImages 的 autoHeight）
+    // 或显式选项列布局（optSet 已在上面跳过）。反例：2026-12-17 p16 q4 D 选项在字号统一后被
+    // KaTeX 公式略宽 1% 触发折行 → 同栏后续块阶梯下移 → q6 被页底裁掉（反馈 #30）。
+    const origW = x1 - x0;
+    const origH = y0 === undefined ? 0 : (b.bbox[3] ?? 0) - (b.bbox[1] ?? 0);
+    const dispW = (r[2] ?? 0) - (r[0] ?? 0);
+    const dispH = (r[3] ?? 0) - (r[1] ?? 0);
+    if (
+      (b.kind ?? "text") === "text" &&
+      origH > 0 &&
+      origH <= 22 &&
+      dispH > Math.max(origH * 1.55, origH + 5) &&
+      dispW >= origW * 0.92
+    ) {
+      add("wrap-growth", `单行块折成多行：高 ${fx(origH)} → ${fx(dispH)}pt（原宽 ${fx(origW)}，显示宽 ${fx(dispW)} 未收窄）`, b.i);
+    }
   }
 
   // ── 分栏（原数据 columns>=2 时按原 bbox 中心分左右；否则整页一栏） ──
@@ -267,6 +286,19 @@ export function checkPageGeometry(page: GeomPageInput): GeometryViolation[] {
       }
     }
   }
+  // I7 page-overflow：任何块的显示框不得越出页面底边/右边（页底裁切=内容丢失，G1）。
+  // 允许 1.5pt 容差；页眉/页脚等贴边块仍按真实显示框判。文本下移顺延把块推出页底即违规。
+  for (const b of blocks) {
+    const r = page.rendered.get(b.i);
+    if (!r) continue;
+    if ((r[3] ?? 0) > page.height + GEOM_TOL_PT) {
+      add("page-overflow", `显示块越出页底：bottom ${fx(r[3] ?? 0)} > 页高 ${fx(page.height)}（超出 ${fx((r[3] ?? 0) - page.height)}pt）`, b.i);
+    }
+    if ((r[2] ?? 0) > page.width + GEOM_TOL_PT) {
+      add("page-overflow", `显示块越出页右：right ${fx(r[2] ?? 0)} > 页宽 ${fx(page.width)}（超出 ${fx((r[2] ?? 0) - page.width)}pt）`, b.i);
+    }
+  }
+
   return out;
 }
 

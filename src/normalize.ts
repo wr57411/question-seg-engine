@@ -831,10 +831,14 @@ function extractLayoutImage(
         const path = String(span.image_path ?? span.path ?? "");
         if (path) {
           const spanBBox = toBBox(span.bbox);
+          const inline = pb.inline === true;
+          const host = inline ? toBBox(pb.inline_host) : null;
           return {
             kind: "image",
             bbox: isZeroBox(spanBBox) ? blockBBox : spanBBox,
             path,
+            ...(inline ? { inline: true } : {}),
+            ...(host && !isZeroBox(host) ? { inlineHost: host } : {}),
           };
         }
       }
@@ -842,7 +846,17 @@ function extractLayoutImage(
   }
   // ② 块级 path 兜底（旧版结构）
   const path = String(pb.path ?? "");
-  if (path) return { kind: "image", bbox: blockBBox, path };
+  if (path) {
+    const inline = pb.inline === true;
+    const host = inline ? toBBox(pb.inline_host) : null;
+    return {
+      kind: "image",
+      bbox: blockBBox,
+      path,
+      ...(inline ? { inline: true } : {}),
+      ...(host && !isZeroBox(host) ? { inlineHost: host } : {}),
+    };
+  }
   return null;
 }
 

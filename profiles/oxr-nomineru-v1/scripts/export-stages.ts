@@ -35,6 +35,7 @@ import { repairOcrAnswerEntries, type AnswerRepairReport } from "../../../script
 import { guardOcrFillPage } from "../../../scripts/lib/ocr-fill-guard.js";
 import { repairMissingChoiceOptions, type OptionRepairReport } from "../../../scripts/lib/ocr-option-repair.js";
 import { guardNonQuestionContent, type GuardReport } from "../../../scripts/lib/box-note-guard.js";
+import { placeInlineImages, type InlinePlaceReport } from "../../../scripts/lib/inline-image-place.js";
 import { scanFormulaNoise, type FormulaNoiseReport } from "../src/formula.js";
 import {
   planBlockIndexRebuilds,
@@ -114,6 +115,14 @@ export interface StageBlock {
   ocrRepair?: boolean;
   /** 人工已核对修正标记（corrections/） */
   correction?: boolean;
+  /** 上游内嵌图（正文 markdown 图，原 bbox 仅占位估算；导出期用原卷页图模板匹配校准） */
+  inline?: boolean;
+  /** 内嵌图宿主块 bbox（模板匹配搜索窗） */
+  inlineHost?: BBox;
+  /** 内嵌图已按原卷页图校准（bbox 为原卷真实位置/尺寸；展示层绕排据此不缩图） */
+  imgPlaced?: boolean;
+  /** 内嵌图模板匹配得分（0–1） */
+  inlineScore?: number;
   /* ── S2 放置新增字段（spec 2026-11-13 §5.1，只增不改旧字段；产物缺失时不产出 ⇒ 旧快照逐字节兼容） ── */
   /** 上游表格分类（table-v3.json）：text=V3 HTML / image=整表截图 / borderless=守卫跳过 */
   tableClass?: "text" | "image" | "borderless";
@@ -319,6 +328,8 @@ export interface StageSnapshot {
   ocrOptionRepairs?: OptionRepairReport | null;
   /** 非题目内容守卫报告（方框注释编号列表 / 封面目录宣传页；null = 未跑） */
   boxNoteGuard?: GuardReport | null;
+  /** 内嵌图原位校准报告（原卷页图模板匹配；undefined = 未跑） */
+  inlineImages?: InlinePlaceReport | null;
   /**
    * OCR 输入文件解析错误（文件存在但读不动/结构异常；文件缺失不算错误）。
    * 非空 = 题号补行/候选合并可能被跳过，meta 体检会显示。
@@ -489,6 +500,8 @@ export function buildStageSnapshot(
         bbox: b.bbox,
         text: clip(b.kind === "image" ? "[图片]" : b.kind === "formula" ? b.latex : b.text, BLOCK_TEXT_LIMIT),
         ...(b.kind === "image" ? { img: b.path } : {}),
+        ...(b.kind === "image" && b.inline ? { inline: true } : {}),
+        ...(b.kind === "image" && b.inlineHost ? { inlineHost: b.inlineHost } : {}),
         ...(b.kind === "text" && b.fromOcr ? { ocr: true } : {}),
         ...(b.kind === "text" && b.ocrRepair ? { ocrRepair: true } : {}),
         // 人工已核对的上游错误修正（corrections/<docId>.json，见 DECISIONS §47）：
@@ -526,6 +539,7 @@ export function buildStageSnapshot(
     ocrAnswerRepairs: null,
     ocrOptionRepairs: null,
     boxNoteGuard: null,
+    inlineImages: null,
     /** OCR 输入解析错误：由 main() 在读取 OCR 产物后回填 */
     ocrInputErrors: [],
     pages,
@@ -2119,6 +2133,17 @@ function main(): void {
     );
   }
 
+  // ── 内嵌图原位校准（反馈 #29，2026-12-17）：同主链 export-stages —— 在页图渲染后、
+  // 墨迹覆盖率之前，用原卷页图模板匹配还原内嵌图真实 bbox（参见 scripts/lib/inline-image-place.ts）。
+  let inlinePlaceNote = "";
+  if (existsSync(join(outDir, "pages"))) {
+    const rep = placeInlineImages(snapshot, outDir);
+    snapshot.inlineImages = rep.placed + rep.missed > 0 ? rep : null;
+    if (rep.placed + rep.missed > 0) {
+      inlinePlaceNote = `  内嵌图原位校准：${rep.placed} 张已按原卷页图定位` + (rep.missed ? `；${rep.missed} 张未匹配（保留原估算，见 inlineImages.details）` : "");
+    }
+  }
+
   // 选项中线像素判定 + 墨迹覆盖率检查（Task 16）：**共用一次 renderGrayPages**。
   // 目标卷走本 profile 导出器：主路径是把判定注入 stages.json（展示层同步读 p.optionMiddle）；
   // option-middle.json 只是人工核查清单，不参与展示层 fetch。
@@ -2214,6 +2239,7 @@ function main(): void {
   console.log(`阶段快照已写入 ${join(outDir, "stages.json")}`);
   if (originPdf) console.log(`原卷 PDF 已复制 ${join(outDir, "origin.pdf")}`);
   if (originPages > 0) console.log(`原卷页图 ${originPages} 张 → ${join(outDir, "pages")}`);
+  if (inlinePlaceNote) console.log(inlinePlaceNote);
   if (optionNote) console.log(optionNote);
   if (inkNote) console.log(inkNote);
   console.log(

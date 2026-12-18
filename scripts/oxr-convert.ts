@@ -109,6 +109,13 @@ interface OutBlock {
    * 展示层据此画真网格与单元格插图（B-97）。普通块用外层 `lines`，不走这里。
    */
   blocks?: { lines: { spans: { image_path?: string; html?: string }[] }[] }[];
+  /**
+   * 内嵌图（2026-12-17）：上游把图写在正文 markdown `![](url)`，**无图块坐标**；
+   * 此处只按「块左上 + 30% 块宽」给出占位估算，并标记 `inline` + 宿主块 bbox
+   * （`inline_host`），供导出期用原卷页图模板匹配校准真实位置/尺寸（反馈 #29）。
+   */
+  inline?: boolean;
+  inline_host?: [number, number, number, number];
 }
 
 export interface ConvertOptions {
@@ -743,6 +750,8 @@ export async function convertOxrResponse(
             paraBlocks.push({
               type: "image",
               bbox: imgBox,
+              inline: true,
+              inline_host: [bbox[0], bbox[1], bbox[2], bbox[3]],
               blocks: [{ lines: [{ spans: [{ image_path: it.name }] }] }],
             });
             x += w + slotGap;
@@ -762,6 +771,8 @@ export async function convertOxrResponse(
             paraBlocks.push({
               type: "image",
               bbox: imgBox,
+              inline: true,
+              inline_host: [bbox[0], bbox[1], bbox[2], bbox[3]],
               blocks: [{ lines: [{ spans: [{ image_path: it.name }] }] }],
             });
             y += h;

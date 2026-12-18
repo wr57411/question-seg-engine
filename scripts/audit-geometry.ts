@@ -11,7 +11,7 @@
 //      不复算 layoutOptionGroup 公式，避免循环论证；
 //   4. 与 `scripts/geometry-baseline.json` 基线对比：违规集合**新增** = 红（exit 1），
 //      减少 = 提示可收紧（--update-baseline）。
-// 每轮审计先跑内置**变异自检**（synthetic page 注入 5 类已知违规，检查器必须全抓到，
+// 每轮审计先跑内置**变异自检**（synthetic page 注入 7 类已知违规，检查器必须全抓到，
 // 否则 exit 3 —— 防检查器坏成「恒绿死门」）。
 //
 // 用法：
@@ -146,6 +146,19 @@ function selfTestChecker(): string[] {
       r[3] = 144;
     }
   });
+  expectRule("单行块折成多行", "wrap-growth", (m) => {
+    const r = m.get(6);
+    if (r) {
+      r[3] = 188;
+    }
+  });
+  expectRule("块越出页底", "page-overflow", (m) => {
+    const r = m.get(6);
+    if (r) {
+      r[1] = 792;
+      r[3] = 804;
+    }
+  });
   return errs;
 }
 
@@ -171,10 +184,24 @@ class Cdp {
       this.pending.clear();
     });
   }
-  send(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
+  send(method: string, params: Record<string, unknown> = {}, timeoutMs = 120_000): Promise<unknown> {
     const id = ++this.id;
     return new Promise((res, rej) => {
-      this.pending.set(id, { res, rej });
+      const timer = setTimeout(() => {
+        if (!this.pending.has(id)) return;
+        this.pending.delete(id);
+        rej(new Error(`CDP ${method} 超时 ${timeoutMs}ms（页面可能崩溃/卡死）`));
+      }, timeoutMs);
+      this.pending.set(id, {
+        res: (v) => {
+          clearTimeout(timer);
+          res(v);
+        },
+        rej: (e) => {
+          clearTimeout(timer);
+          rej(e);
+        },
+      });
       this.ws.send(JSON.stringify({ id, method, params }));
     });
   }
@@ -307,7 +334,17 @@ async function collectDoc(cdp: Cdp, docId: string, pageCount: number): Promise<M
     }
   }
   if (!ready) throw new Error(`成品页未就绪：doc=${docId}（期望 ${pageCount} 页；最后 blocks=${last}）`);
-  await sleep(500); // 等 rAF 顺延 / 字体（块盒位置由 % 定，不受字体影响）
+  // 等字体（KaTeX woff2）异步就绪 + 两帧 rAF 的顺延重算稳定 —— 2026-12-17 实测：
+  // `document.fonts.ready` 后 autoHeight 折行高度会变、applyOverflowShifts 会重跑，只睡 500ms 可能采到旧几何（假绿）。
+  await evalValue<number>(
+    cdp,
+    `new Promise((res) => {
+      const done = () => requestAnimationFrame(() => requestAnimationFrame(() => res(1)));
+      if (document.fonts && document.fonts.ready) document.fonts.ready.then(done, done);
+      else done();
+    })`,
+  ).catch(() => 0);
+  await sleep(650);
   const raw = await evalValue<string>(
     cdp,
     `JSON.stringify(Array.from(document.querySelectorAll('[id^="pg-"]')).map((sec) => {
@@ -399,14 +436,9 @@ async function main(): Promise<number> {
 
   mkdirSync(OUT_DIR, { recursive: true });
   const srv = await ensureServer();
-  let chrome: ChildProcess | null = null;
-  let cdp: Cdp | null = null;
   const allViolations: GeometryViolation[] = [];
   const docStats: Array<{ doc: string; pages: number; blocks: number; opts: number; byRule: Record<string, number> }> = [];
   try {
-    const started = await startChrome();
-    chrome = started.chrome;
-    cdp = started.cdp;
     for (const d of docs) {
       const stages = JSON.parse(readFileSync(d.stages, "utf8")) as StagesLike;
       const pages = stages.pages ?? [];
@@ -414,7 +446,20 @@ async function main(): Promise<number> {
         console.error(`快照无 pages：${d.id}`);
         return 2;
       }
-      const measured = await collectDoc(cdp, d.id, pages.length);
+      // 每册独立起停 Chrome（实测顺序审 5 册后 Chrome 内存膨胀，第 6 册 eval 无响应会无限挂住；
+      // 单册进程 + Cdp.send 120s 超时 ⇒ 卡死显式报错不拖死全量审计）。
+      const started = await startChrome();
+      let measured: Map<number, Array<[number, number, number, number, number]>>;
+      try {
+        measured = await collectDoc(started.cdp, d.id, pages.length);
+      } finally {
+        try {
+          started.cdp.ws.close();
+        } catch {
+          /* 忽略 */
+        }
+        started.chrome.kill();
+      }
       let blocksN = 0;
       let opts = 0;
       const byRule: Record<string, number> = {};
@@ -446,12 +491,6 @@ async function main(): Promise<number> {
     console.error(`几何审计环境错误：${(e as Error).message}`);
     return 2;
   } finally {
-    try {
-      cdp?.ws.close();
-    } catch {
-      /* 忽略 */
-    }
-    chrome?.kill();
     srv?.kill();
   }
 

@@ -231,6 +231,8 @@ interface Meta {
     ocrInputErrors: number;
     /** 修正清单里已标记 disabled、未应用的条数（人工核对为重复；保留可审计） */
     correctionsDisabled: number;
+    /** 内嵌图原位校准未匹配条数（>0 时保留旧估算，可能仍压字；详见 stages.json inlineImages） */
+    inlineImageMissed: number;
   };
   /** `short` = 顶部工具栏那一枚胶囊的文案（一行放得下）；`issues` = 展开后的完整原因 */
   health: { level: "ok" | "warn" | "fail"; short: string; issues: string[] };
@@ -265,6 +267,7 @@ function buildMeta(
     inkCoverage?: { ratio: number; contentCount: number } | null;
     corrections?: { unverified?: number[]; disabled?: number[] } | null;
     ocrInputErrors?: string[];
+    inlineImages?: { placed?: number; missed?: number } | null;
   };
 
   // 组 = (章, 节序)；组内题号是否 1..N 连续（缺号合法但要如实报数）
@@ -288,6 +291,7 @@ function buildMeta(
   const correctionsUnverified = snap.corrections?.unverified?.length ?? 0;
   const correctionsDisabled = snap.corrections?.disabled?.length ?? 0;
   const ocrInputErrors = (snap.ocrInputErrors ?? []).length;
+  const inlineImageMissed = snap.inlineImages?.missed ?? 0;
 
   const issues: string[] = [];
   if (questions.length === 0) issues.push("没有切出任何题目（先看阶段 4 质检，多半是版式未识别）");
@@ -299,6 +303,9 @@ function buildMeta(
   }
   if (correctionsUnverified > 0) {
     issues.push(`${correctionsUnverified} 条人工修正未逐条回原卷核对（已应用，需抽查）`);
+  }
+  if (inlineImageMissed > 0) {
+    issues.push(`${inlineImageMissed} 张内嵌图未能在原卷页图上定位（保留旧估算，可能仍压字；详见 stages.json inlineImages）`);
   }
 
   const short =
@@ -314,7 +321,9 @@ function buildMeta(
             ? "OCR 输入异常"
             : correctionsUnverified > 0
               ? `${correctionsUnverified} 条修正待核`
-              : "通过";
+              : inlineImageMissed > 0
+                ? `${inlineImageMissed} 张内嵌图未定位`
+                : "通过";
 
   return {
     id: docId,
@@ -336,6 +345,7 @@ function buildMeta(
       correctionsUnverified,
       correctionsDisabled,
       ocrInputErrors,
+      inlineImageMissed,
     },
     health: { level: questions.length === 0 ? "fail" : issues.length ? "warn" : "ok", short, issues },
     ocrError,

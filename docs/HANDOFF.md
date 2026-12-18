@@ -25,6 +25,13 @@
 
 ## 0. 当前交接（2026-12-14 · B-103 组卷页排版与成品页对齐已完成）
 
+**2026-12-18 反馈 #29/#30 修复 + 系统性回归红线扩围（`DECISIONS §145`）**：
+- #29 p26 q7：`scripts/lib/inline-image-place.ts` 零依赖 PNG 解码 + 原卷页图模板匹配校准内嵌图（px×72/150=真实 pt；p26 图 132.5×66.2pt 原位置）。`inline`/`inlineHost`/`imgPlaced` 贯穿 oxr-convert→normalize→export-stages（profile 同步）；10 本共 569 张命中、6 张未匹配（保留旧估算，记 `stages.json.inlineImages.details`；`daily --meta-only` 体检计入 `inlineImageMissed`）。
+- `stages/reconstruct.js`：`imgPlaced` 图不缩图，文字收窄 autoHeight 换行 + 顺延；排除 ≤30×22pt 小图标与 em<4 短标签块（27版 p91/p191、2023 p283 误绕排修复）；自适应换行轻微超出（≤15%）改缩字装行不折行（p16 q6 不再被裁），左栏跨中线长选项保留换行。
+- 红线扩围：`geometry-invariants.ts` 新增 `wrap-growth`/`page-overflow`；`audit-geometry.ts` 等 fonts.ready + 两帧 rAF、CDP 120s 超时、每册独立 Chrome；自检变异 5→7 类。基线 `scripts/geometry-baseline.json` 0→666 条既有遗留（B-123；旧 6 规则仍 0）；`regression-baseline.json` 收紧（`inline-image-at-origin` 261→64、`option-image-overlap` 151→146）。
+- 验证：`npm run check` EXIT 0（904 测试；audit:geometry 2106 页 0 新增；凭证 `c0952270edd19d08`）；10/10 重点书已重导；独立 Agent 对抗评审已处理必须修项（剩余建议登记 B-123）。反馈 #29/#30 已 fixed。
+
+
 **2026-12-17 系统性回归预防落地（用户要求：现有回归测试只覆盖细节，需防未知回归）**：
 - 三层防护：`scripts/lib/geometry-invariants.ts`（6 条显示几何不变量，独立 oracle：原 bbox 期望 + 性质，不复算布局公式）+ `scripts/audit-geometry.ts`（无头 Chrome CDP 打开 key-books 10 本全部 2106 页 final 成品页，采所有 `.blk` 真实显示 rect → 判违规 → 对比 `scripts/geometry-baseline.json` 新增=红；内置 5 类注入变异自检防死门）+ `tests/geometry-invariants.test.ts`（检查器自检 + layoutOptionGroup/planOverflowShifts 随机属性测试，含恒等律 60 组）。
 - 已接入 `npm run check`（`&& npm run audit:geometry`，~48s）与 `scripts/gates.json`（`geometry-invariants` T3）。基线当前 0 违规（`docs:{}`）。

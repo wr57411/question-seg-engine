@@ -40,13 +40,13 @@
 > 基线 = 「**已知但尚未/暂不处理**的既有命中」的如实登记（不是已修复）。
 > 下面数字由 `npm run regression:check` 在 2026-12-17 重点书全量更新后生成；**以文件为准**，改代码/数据后看检查输出。
 
-基线生成时间：2026-12-17T05:06:32.651Z（`npm run regression:check -- --update-baseline`，收紧 `stale-ocr-fill` 258→0）。
+基线生成时间：2026-12-18T02:03:28Z（`npm run regression:check -- --update-baseline`，收紧 `stale-ocr-fill` 258→0；2026-12-18 收紧 `inline-image-at-origin` 261→64、`option-image-overlap` 151→146）。
 
 | 检查项 | 当前命中 | 分册分布（既有问题登记） |
 |---|---:|---|
 | `missing-image`（图片文件必须存在） | 0 | 0（全部重点书通过） |
-| `option-image-overlap`（图片不得压住选项文字） | 151 | 2026《高考必刷题•》新高考版 113；【4】2023版《高考必刷题合订本（新教材版）》-物理-OXR 20；物理-高考必刷题合订本27版- 主书 9；物理_教材基础练 7；物理_高考基础练 2 |
-| `inline-image-at-origin`（内嵌图不得被估到选项块左上角） | 261 | 【4】2023版《高考必刷题合订本（新教材版）》-物理-OXR 90；物理-高考必刷题合订本27版- 主书 83；物理_教材基础练 44；物理_高考基础练 32；2026《高考必刷题•》新高考版 5；物理_教材基础连答案6维解析册 4；物理_高考基础练-答案解析 2；答案册-合订本-OXR 1 |
+| `option-image-overlap`（图片不得压住选项文字） | 146 | 2026《高考必刷题•》新高考版 113；【4】2023版《高考必刷题合订本（新教材版）》-物理-OXR 16；物理-高考必刷题合订本27版- 主书 9；物理_教材基础练 6；物理_高考基础练 2（`imgPlaced` 绕排图豁免后收紧） |
+| `inline-image-at-origin`（内嵌图不得被估到选项块左上角） | 64 | 物理_教材基础练 23；物理-高考必刷题合订本27版- 主书 10；物理_高考基础练 10；【4】2023版《高考必刷题合订本（新教材版）》-物理-OXR 9；2026《高考必刷题•》新高考版 5；物理_教材基础连答案6维解析册 4；物理_高考基础练-答案解析 2；答案册-合订本-OXR 1（原位校准后 261→64） |
 | `marker-icon-overlap`（题目标注小图标不得压题号行） | 20 | 2026《高考必刷题•》新高考版 19；物理-高考必刷题合订本27版-答案解析 1 |
 | `option-cross-midline`（双栏页选项不得越过栏中线） | 126 | 【4】2023版《高考必刷题合订本（新教材版）》-物理-OXR 65；物理-高考必刷题合订本27版- 主书 24；物理_教材基础练 16；物理_高考基础练 16；物理_教材基础连答案6维解析册 3；物理_高考基础练-答案解析 1；物理-高考必刷题合订本27版-答案解析 1 |
 | `stale-ocr-fill`（OCR 候选不得叠在已覆盖原生块上） | 0 | 修复后收紧（原 258：6维解析册 191、深度解析 49、新高考版 18） |
@@ -81,6 +81,9 @@
 | 2026-12-17 | fb #26 同反馈：选择题缺选项（2023 合订本 p16 q5 缺 A）需脚本自动发现并补上 | 选项 A 上游 OXR 整行漏识；引擎只标 `选项缺键` 进人工复核；fullText 兜底若验行序会把别题选项贴过来（p89 q5 三选项反例） | `scripts/lib/ocr-option-repair.ts` + 导出器切题后调用重跑；注入块 `ocrRepair` 关闭 OCR 补行提示仍保留（4 处渲染层同步） | `tests/ocr-option-repair.test.ts`（含行序误配反例）+ `stages.json.ocrOptionRepairs` |
 | 2026-12-17 | fb #26 同反馈：反馈截图只支持一张、添加第二张覆盖第一张、清除不能选张 | 前后端单值 `shot` / `shotDataUrl`；`takeFiles` 只取第一张 | `scripts/feedback-write-guards.ts`（`shots[]`、`SHOT_MAX_COUNT=6`、`parseShotDataUrls`、`shotFileName` 序号）+ `scripts/view-server.ts` 多张落盘/失败清理 + `final/feedback.js` 追加多张+逐张清除+列表多图展示 | `tests/feedback-write.test.ts` + `tests/feedback-api.test.ts` 多截图用例 |
 
+| 2026-12-18 | fb #29（`fb-20261217T053153-8cju`）2023 合订本 p26 q7 内嵌图太小且压住 A 选项 | OXR 内嵌图无几何，旧 oxr-convert 按块左上角+30%块宽估算（72×36pt 叠 A 行） | `scripts/lib/inline-image-place.ts`（PNG 解码+NCC 模板匹配，px×72/150=pt）+ 导出器页图后校准 `imgPlaced`；`stages/reconstruct.js` 对 `imgPlaced` 不缩图、文字收窄 autoHeight 绕排（+排除小图标/em<4 短标签） | `tests/inline-image-place.test.ts`（PNG/定位/批量/页名兼容）+ `tests/render-feedback-fixes.test.ts`（imgPlaced 不缩图绕排）+ 截图/`audit:geometry` p26 零违规 |
+| 2026-12-18 | fb #30（`fb-20261217T061655-zfzc`）p16 回归：D 选项折行→顺延把 q6 推出页底裁切 | KaTeX 公式宽 1~3% 触发 `availPt*1.02+1` 折行分支；旧几何红线无折行增长/页底裁切，审计字体未就绪采样假绿 | `reconstruct.js#appendBlockNodes` 轻微超出（≤15%，右栏选项/非统一字号）缩字装一行不折行；新增 `wrap-growth`/`page-overflow` 不变量 + 变异自检；`audit-geometry.ts` 等 fonts.ready+两帧 rAF、CDP 超时、每册独立 Chrome；`daily` 体检 `inlineImageMissed` | `tests/geometry-invariants.test.ts`（两规则注入+合法收窄豁免）+ `npm run check` EXIT 0（904 例，凭证 `c0952270edd19d08`，audit:geometry 2106 页 0 新增） |
+
 ## 4. 重点维护书籍自动更新（`npm run key-books:update`）
 
 清单唯一真相：仓库根 `key-books.json`（5 套 × 题册/答案册 = 10 本）。
@@ -113,9 +116,11 @@
   `no-upward-shift`（非选项块不得整体上移；按卷 marker 小图标例外）、
   `x-shift-without-resize`（text 块未改宽不得横移；图片绕排让位豁免）、
   `order-monotonic`（不同原始行之间显示 top 不得回退）、
-  `new-overlap`（原 bbox 不重叠而显示框大面积重叠）。
-- **基线**：`scripts/geometry-baseline.json`（当前空，0 违规）。新增违规 = exit 1（列出前 40 条 + `tmp/geometry-audit/report.json`）；违规减少 = 提示用 `--update-baseline` 收紧；**不得**未查明原因直接洗白。
-- **自检防死门**：每次审计先跑内置变异自检（合成页注入 5 类违规，逐一必须被抓；否则 exit 3）。
+  `new-overlap`（原 bbox 不重叠而显示框大面积重叠）、
+  `wrap-growth`（原单行块 bbox 高 ≤22pt，显示高 >1.55× 原高且显示宽未收窄 ⇒ 折行增长；合法绕排收窄豁免；2026-12-18 反馈 #30 扩围）、
+  `page-overflow`（任何显示块越出页底/页右 >1.5pt；内容被 `.canvas{overflow:hidden}` 裁切；2026-12-18 扩围）。
+- **基线**：`scripts/geometry-baseline.json`（2026-12-18 扩围后登记既有遗留 **666** 条：wrap-growth 484 / page-overflow 182；旧 6 条规则 0；分布 2026新高考版 128 / 深度解析 32 / 2023 合订本 307 / 教材基础练 64 / 6维解析册 38 / 高考基础练 35 / 27版主书 62；治理跟踪 B-123）。新增违规 = exit 1（列出前 40 条 + `tmp/geometry-audit/report.json`）；违规减少 = 提示用 `--update-baseline` 收紧；**不得**未查明原因直接洗白。
+- **自检防死门**：每次审计先跑内置变异自检（合成页注入 7 类违规，逐一必须被抓；否则 exit 3）。采样前等 `document.fonts.ready` + 两帧 rAF（防 KaTeX 字体异步折行假绿）；每册独立起停 Chrome + CDP 120s 超时（防第 6 册起浏览器膨胀挂死）；缺 Chrome/服务 exit 2。
 - **属性测试**：`tests/geometry-invariants.test.ts`（`layoutOptionGroup` 40 随机组同行/不重叠；`planOverflowShifts` 恒等律 60 随机组零位移、撑高只等量下推同栏后续块；检查器 5 类注入必抓/容差边界/cols2 对齐/marker 豁免）。
 - **环境**：需要本机 Chrome（`CHROME_PATH` 可指定）；无 Chrome 或服务起不来 exit 2（显式红，不静默绿）。
 - **边界**：管块级显示框几何，不管字形观感（公式外观等仍靠 `tests/katex-display.test.ts` 与截图审板）；只覆盖 `key-books.json` 内的书（新重点书自动纳入）。

@@ -62,6 +62,10 @@ export type ParsedBlock =
       kind: "image";
       bbox: BBox;
       path: string;
+      /** 上游内嵌图（正文 markdown `![](url)`）：原 bbox 仅为占位估算，导出期用原卷页图校准 */
+      inline?: boolean;
+      /** 内嵌图的宿主块 bbox（搜索窗；导出期模板匹配用） */
+      inlineHost?: BBox;
     }
   | {
       kind: "formula";

@@ -5570,3 +5570,33 @@ OCR+layout 双漏标题行，需逐页图 corrections 或进一步规则治理�
 - 端到端变异证明：临时把 `applyOverflowShifts` 改回旧调用（不传 `rectOf/boxHeightOf`，即 3e7465d 回归形态）→ 审计红（2023 合订本多页 `option-rows`，含 p16；exit 1）；恢复即绿。
 - `tests/geometry-invariants.test.ts` 8/8；`tests/katex-display.test.ts` 7/7；`npm run check` EXIT 0（898 例全过；含 `npm run audit:geometry` 2106 页通过；凭证 `ac7c27415847545d`，全量约 75s）。
 - 局限：只覆盖「块级显示框几何」，不管字形/像素级观感（公式形状等仍靠 `tests/katex-display` 与截图审板）；只覆盖 key-books（新重点书自动纳入）；依赖本机 Chrome（可用 `CHROME_PATH`）；未来新增合法重排源会先判违规，需在该检查器按规则登记豁免（默认拒绝未知变化即设计目的）。
+
+
+## 145. 内嵌图按原卷页图模板匹配校准 + 折行级联回归修复 + 回归红线扩围（反馈 #29/#30，2026-12-18）
+
+**用户反馈**：
+- #29（`fb-20261217T053153-8cju`，高）：2023 合订本 OXR p26 #7「图片放在了右边，我不能容忍的是图片太小了，并不是原图的大小，并且遮挡了问题。……这种覆盖的问题为什么还出现了？……图片的位置和大小都要尽量跟原版保持一致；文本的排版方式最好也接近原版，该换行的地方就换行」。
+- #30（`fb-20261217T061655-zfzc`，高，附补充）：「不知道哪个代码引起的回归」，要求「从第一性原理来设计系统性预防回归的一些红线，并交给独立的 Agent 来审评」。
+
+**第一性原理分析**：
+- #29 根因不是「比例缩错」，而是**内嵌图上游没有几何**：OXR 把含插图的 `choice` 块整体返回、图写在正文 markdown `![](url)` 里，`oxr-convert.ts` 只能按「块左上角 + 30% 块宽」估算落位（§139 B-116 已登记 `inline-image-at-origin` 261 处）。p26 q7 的 276×138px 纸槽示意图因此放到 A 选项左上方 72×36pt、压住 A 行。
+- 但图文件就是**原卷 150dpi 栅格的裁图**：px×72/150 即真实显示 pt（p26 图 132.5×66.2pt，与原卷墨迹边界吻合），把它缩放到页栅格（pages/page-NNN.png，1000px 宽）做归一化互相关模板匹配，定位精度像素级（≤1px≈0.6pt）；无需猜、也无需把其它 OCR 源几何直接混进数据（N-11），PaddleOCR 的 `img_in_image_box` 只适合当粗搜索窗。
+- #30 根因：`stages/reconstruct.js` 的选项自适应换行分支用 `emWidthOf×fontSize` 估算、阈值 `availPt*1.02+1`（~2%）；KaTeX 替代自研渲染后公式宽 1~3%，p16 q4 D 选项（bbox 宽 237.8pt）越线被折成两行 → `applyOverflowShifts` 把同栏后续块下推 30.7pt → q5/q6 阶梯下移 → q6 越过 820.4pt 页底被 `.canvas{overflow:hidden}` 裁掉。上一轮（§144）几何红线只查同行/上移/横移/顺序/重叠，**没有折行高度增长与页底裁切不变量**，且审计在字体就绪前采样，所以全绿放行。
+
+**决策**：
+- D-145-1（内嵌图原位校准 `imgPlaced`）：`oxr-convert.ts` 对内嵌图块加 `inline:true`+`inline_host`（宿主块 bbox 搜索窗）；`normalize.ts`/`types.ts` 透传 `inline/inlineHost`；`export-stages.ts` 在**页图渲染后、墨迹覆盖率之前**调 `scripts/lib/inline-image-place.ts#placeInlineImages`（profile 导出器同步；`daily --meta-only` 体检加 `inlineImageMissed` 告警）。定位：零依赖 PNG 解码（zlib+反滤波，支持 8-bit 灰度/RGB/RGBA 非隔行）+ NCC 模板匹配；尺寸按 150dpi 换算、多倍率回退（0.94~1.06）、宿主窗失败回退整页搜索（0.92~1.08）、阈值 0.6；失败**不改 bbox**并记 `inlineImages.details`（reason/score/message）。页图命名兼容 `page-001/page-01/page-1`。
+- D-145-2（展示层绕排 `imgPlaced`）：`reconstruct.js#reflowAroundImages`：`imgPlaced` 图**不缩图**（保持原卷位置/尺寸），文字收窄到图左缘（间隙 4pt）并 `autoHeight` 自行换行、由 `applyOverflowShifts` 顺延同栏后续块；字号 `min(原行高,9pt)`（p26 实测 10.5/10/9.5pt 都会把 q10 末块推出页底：maxBottom 848.8/838.8/828.6 > 820.4；9pt=814 不裁切）。排除 ≤30×22pt 小图标与 em<4 短标签块（「A B」「C D」）参与绕排——否则 27版主书 p91/p191、2023 p283 的图下标签/公众号徽标被收窄到 16pt、折行错位（order-monotonic/new-overlap）；图左缘与文字起点差 <24pt 视为非并排关系跳过。p26 选项残余「右/定向右」续行块属 OXR 行切分，未在本轮合并。
+- D-145-3（折行级联回归修法）：`reconstruct.js#appendBlockNodes` 自适应换行分支：轻微超出（缩字 ≤15% 可装进一行）且为右栏选项/非统一字号块时，**缩字号装行、不折行**（#30 p16 根因）；左栏跨中线长选项保持原自适应换行设计（fb #15/#27 锁 `tests/render-feedback-fixes.test.ts`）；统一字号块不缩字。
+- D-145-4（回归红线扩围——回应 #30「系统性预防并交独立 Agent 审评」）：
+  - 几何不变量新增 `wrap-growth`（原单行块 bbox 高 ≤22pt，显示高 >1.55× 原高且显示宽未收窄 ⇒ 折行增长；合法绕排收窄豁免）与 `page-overflow`（任何显示块越出页底/页右 >1.5pt ⇒ 被裁）；`audit-geometry.ts` 自检变异 5→7 类。
+  - `audit-geometry.ts` 采集前等 `document.fonts.ready` + 两帧 rAF（KaTeX 字体异步到达会改 autoHeight 折行高度并触发顺延；原只 sleep 500ms 会采到旧几何假绿）；Cdp.send 加 120s 超时，每册独立起停 Chrome（实测顺序审 5 册后 Chrome 膨胀，第 6 册 eval 无响应无限挂）。
+  - `regression-checks.ts#option-image-overlap` 豁免 `imgPlaced` 图（绕排后数据侧原始整栏 bbox 与真实图位重叠属预期；显示层是否压字改由 `audit:geometry` 的 `new-overlap`/`wrap-growth` 真实显示框判）。
+  - `scripts/geometry-baseline.json` 登记扩围后既有 666 条（wrap-growth 484 / page-overflow 182；旧 6 规则 0 违规），B-123 跟踪治理；`regression-baseline.json` 收紧：`inline-image-at-origin` 261→64、`option-image-overlap` 151→146。
+- D-145-5（独立评审）：general-purpose 独立 Agent 对抗评审已跑（agent-5e2c720e-2e41-491d-a765-263279546），必须修项已处理：页栅格命名兼容（3/2/1 位）、`inlineImages` 未匹配进 daily 体检、`document.fonts.ready` 等待、短标签/小图标误伤绕排修复、CDP 超时/每册独立 Chrome；剩余建议（文字级 Range 溢出采集、手机/窄视口审计、图片匹配唯一性/重复图缓存、JPEG/隔行 PNG 支持）登记 B-123，不假装完成。
+
+**验证**：
+- `npm run key-books:update`：10/10 重转+重导+配对（50m21s；教材基础练因 3.5×A4 页整页灰度渲染慢）；内嵌图原位校准共 569 张命中、6 张未匹配（2023 p275 1 张 score 0.585 保留旧估算，余在答案册等，详见各册 `stages.json.inlineImages`）。
+- p26 成品页截图：q7 纸槽图 132.5×66.2pt 原卷位置（[165.0,94.1,298.1,160.3]pt，score 0.948），A/B/C/D 文字收窄绕排无遮挡；p16 q4 D 完整一行、q6 完整落在页内。
+- `npm run audit:geometry`：10 本 2106 页，旧 6 规则 0 违规；新增 666 条全部登记基线；`npm run check` EXIT 0（904 例测试；凭证 `c0952270edd19d08`）。
+- 新增单测：`tests/inline-image-place.test.ts`（PNG 往返、合成图定位、批量落盘/no-page-raster、页名 3/2/1 位）、`tests/geometry-invariants.test.ts`（两新规则注入 + 合法收窄豁免）、`tests/render-feedback-fixes.test.ts`（imgPlaced 不缩图/文字 autoHeight 绕排）。
+- 反馈 #29/#30 已回写 `fixed` + reply（`data/out/feedback/feedbacks.json`）。
