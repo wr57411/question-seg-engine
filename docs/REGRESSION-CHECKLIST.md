@@ -83,6 +83,7 @@
 
 | 2026-12-18 | fb #29（`fb-20261217T053153-8cju`）2023 合订本 p26 q7 内嵌图太小且压住 A 选项 | OXR 内嵌图无几何，旧 oxr-convert 按块左上角+30%块宽估算（72×36pt 叠 A 行） | `scripts/lib/inline-image-place.ts`（PNG 解码+NCC 模板匹配，px×72/150=pt）+ 导出器页图后校准 `imgPlaced`；`stages/reconstruct.js` 对 `imgPlaced` 不缩图、文字收窄 autoHeight 绕排（+排除小图标/em<4 短标签） | `tests/inline-image-place.test.ts`（PNG/定位/批量/页名兼容）+ `tests/render-feedback-fixes.test.ts`（imgPlaced 不缩图绕排）+ 截图/`audit:geometry` p26 零违规 |
 | 2026-12-18 | fb #30（`fb-20261217T061655-zfzc`）p16 回归：D 选项折行→顺延把 q6 推出页底裁切 | KaTeX 公式宽 1~3% 触发 `availPt*1.02+1` 折行分支；旧几何红线无折行增长/页底裁切，审计字体未就绪采样假绿 | `reconstruct.js#appendBlockNodes` 轻微超出（≤15%，右栏选项/非统一字号）缩字装一行不折行；新增 `wrap-growth`/`page-overflow` 不变量 + 变异自检；`audit-geometry.ts` 等 fonts.ready+两帧 rAF、CDP 超时、每册独立 Chrome；`daily` 体检 `inlineImageMissed` | `tests/geometry-invariants.test.ts`（两规则注入+合法收窄豁免）+ `npm run check` EXIT 0（904 例，凭证 `c0952270edd19d08`，audit:geometry 2106 页 0 新增） |
+| 2026-12-18 | fb #31（`fb-20261218T023939-rx70`）2023 合订本 p31 第4/5题配图缺失 | **非代码回归**：`oxr-response.json page_num=30` 仅 3 个图 URL（Q1/Q2 figure + Q3 choice 内嵌图），Q4/Q5 图无任何块/URL；12-16 备份同 3 图；旧门禁盲区（raw choice bbox 盖住图区） | `corrections/【4】…-OXR.json` 两条 `insert img`（150dpi 页图裁图）+ `imgPlaced` 透传（src/profile corrections/types/export-stages） | `audit:missing-figures`（`scripts/missing-figure-baseline.json`）+ `tests/missing-figures.test.ts` + 截图/`audit:geometry` 0 新增 |
 
 ## 4. 重点维护书籍自动更新（`npm run key-books:update`）
 

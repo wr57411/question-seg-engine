@@ -1,14 +1,14 @@
 {
   "docId": "【4】2023版《高考必刷题合订本（新教材版）》-物理-OXR",
-  "generatedAt": "2026-12-17T08:30:00+08:00",
-  "basis": "2023版合订本题册 OXR 提取的反馈修复（fb-20261215T034826-krov / fb-20261215T035002-p440 / fb-20261216T234439-aijz / fb-20261216T234949-dbdr）：OXR 把含内嵌图的 choice 块整体返回时，内嵌图被按「横向并排 + 块左上角 + 30% 块宽」估算落位，导致 p16 第2题 C 选项公式图缩到 A 行、p16 第5题管示意图压在选项文字上、p18 第11题 v²-x 图压在 A/B 选项上且被缩到 70pt；且选项行按均分高度摆放，行距与标签/公式脱节。三条 replace_region 均逐行回原卷页图 pages/page-016.png / page-018.png 量墨迹边界后按原卷位置重排（保留原文文字，只改块切分与几何）",
+  "generatedAt": "2026-12-18T12:45:00+08:00",
+  "basis": "2023版合订本题册 OXR 提取的反馈修复（fb-20261215T034826-krov / fb-20261215T035002-p440 / fb-20261216T234439-aijz / fb-20261216T234949-dbdr）：OXR 把含内嵌图的 choice 块整体返回时，内嵌图被按「横向并排 + 块左上角 + 30% 块宽」估算落位，导致 p16 第2题 C 选项公式图缩到 A 行、p16 第5题管示意图压在选项文字上、p18 第11题 v²-x 图压在 A/B 选项上且被缩到 70pt；且选项行按均分高度摆放，行距与标签/公式脱节。三条 replace_region 均逐行回原卷页图 pages/page-016.png / page-018.png 量墨迹边界后按原卷位置重排（保留原文文字，只改块切分与几何）；2026-12-18 新增 p31 第4/5题插图 insert（OXR 上游漏图，反馈 fb-20261218T023939-rx70；页图 150dpi 裁图回填）",
   "counts": {
     "replace": 0,
     "replace_text": 0,
     "split": 0,
     "replaceRegion": 4,
-    "insert": 0,
-    "total": 4
+    "insert": 2,
+    "total": 6
   },
   "items": [
     {
@@ -300,6 +300,36 @@
       "evidence": "pages/page-020.png 左栏顶部：上一题（第6题）D 选项原卷两行「D. 若乙车在甲车前方且 S0=S1，甲车追上乙车」/「前，在 T 时刻相距最远」；OXR 把第二行前半截并入块2文本（...时刻相）、块3 只剩「距最远」，且块框高 8.5pt 被撑大后逐行字号不一致。合并为单块并保留原块2 bbox，渲染层按自适应换行折成两行（fb-20261217T000713-14yi 关联）",
       "from": "OXR 折行被拆成两块（第二行前半截并入上一块）导致 D 选项断行错位",
       "verified": true
+    },
+    {
+      "page": 31,
+      "kind": "insert",
+      "img": "p031-q4-fig.png",
+      "bbox": [
+        468.6,
+        236.7,
+        537.5,
+        290.9
+      ],
+      "from": "OXR 上游整页漏图：p31 第4题斜面滑轮小球示意图（原卷右栏中部）在 oxr-response.json 中无 figure 块、无图 URL（反馈 #31）",
+      "verified": true,
+      "evidence": "回原卷页图 pages/page-031.png 与 origin.pdf 150dpi 渲染核对：p31 第4题选项右侧为斜面体+定滑轮+小球示意图；oxr-response page_num=30 仅 3 个图 URL（Q1/Q2 figure、Q3 choice 内嵌图），Q4/Q5 图与 OXR 块都不存在。按墨迹边界从 150dpi 页图裁出 images/p031-q4-fig.png（crop 144x113+978+494），bbox 换算 pt 后按 y 插入块序列",
+      "imgPlaced": true
+    },
+    {
+      "page": 31,
+      "kind": "insert",
+      "img": "p031-q5-fig.png",
+      "bbox": [
+        441.7,
+        634.5,
+        538.5,
+        690.1
+      ],
+      "from": "OXR 上游整页漏图：p31 第5题物块P滑轮1/2小球Q受力示意图（原卷右栏下部）在 oxr-response.json 中无 figure 块、无图 URL（反馈 #31）",
+      "verified": true,
+      "evidence": "回原卷页图 pages/page-031.png 与 origin.pdf 150dpi 渲染核对：p31 第5题选项右侧为定滑轮1/2+物块P+小球Q+F 示意图；oxr-response page_num=30 无该图任何块/URL。按墨迹边界从 150dpi 页图裁出 images/p031-q5-fig.png（crop 202x116+922+1324），bbox 换算 pt 后按 y 插入块序列",
+      "imgPlaced": true
     }
   ]
 }

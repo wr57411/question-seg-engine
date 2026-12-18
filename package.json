@@ -18,7 +18,7 @@
     "test": "node --import tsx --test \"tests/*.test.ts\" \"tests/profiles/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
     "typecheck:viewer": "tsc -p tsconfig.viewer.json",
-    "check": "npm run typecheck && npm run typecheck:viewer && npm test && npm run audit:render:baseline && npm run audit:numbering && npm run audit:numbering:cross && npm run audit:anchor && npm run audit:suspicious && npm run bank:all && npm run regression:check && npm run audit:geometry && node scripts/check-stamp.mjs",
+    "check": "npm run typecheck && npm run typecheck:viewer && npm test && npm run audit:render:baseline && npm run audit:numbering && npm run audit:numbering:cross && npm run audit:anchor && npm run audit:suspicious && npm run bank:all && npm run regression:check && npm run audit:missing-figures && npm run audit:geometry && node scripts/check-stamp.mjs",
     "stages:ocr-fill": "tsx scripts/ocr-fill.ts",
     "stages:ocr-page": "tsx scripts/ocr-page-fill.ts",
     "ocr:verify": "tsx scripts/paddle-client.ts verify",
@@ -66,7 +66,8 @@
     "answer:slice": "tsx scripts/slice-answer-doc.ts",
     "key-books:update": "tsx scripts/key-books-update.ts",
     "regression:check": "tsx scripts/regression-check.ts",
-    "audit:geometry": "tsx scripts/audit-geometry.ts"
+    "audit:geometry": "tsx scripts/audit-geometry.ts",
+    "audit:missing-figures": "tsx scripts/audit-missing-figures.ts"
   },
   "devDependencies": {
     "@types/adm-zip": "^0.5.8",

@@ -1,0 +1,114 @@
+// tests/missing-figures.test.ts —— 疑似漏图检测（原卷页图成块墨迹簇 vs image 块认领）单测。
+// 锁住：① 成块线图/实心图簇被检出；② 已有 image 块覆盖的簇不算漏图；
+// ③ 单行正文高度不够、小图标尺寸不够，不误报；④ 宿主文本块是二维公式（\frac/\sqrt）的跨行公式墨迹不误报；
+// ⑤ 基线稳定键格式。
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Raster } from "../scripts/lib/inline-image-place.js";
+import {
+  MISSING_FIGURE_DEFAULTS,
+  findInkClusters,
+  findMissingFigures,
+  missingFigureKey,
+} from "../scripts/lib/missing-figures.js";
+
+const W = 1000;
+const H = 1400;
+const PAGE = { width: 596, height: 820.9 };
+
+function blank(): Raster {
+  return { width: W, height: H, ink: new Float32Array(W * H) };
+}
+function setPx(r: Raster, x: number, y: number, v = 255): void {
+  if (x >= 0 && y >= 0 && x < W && y < H) r.ink[y * W + x] = v;
+}
+function line(r: Raster, x0: number, y0: number, x1: number, y1: number, thick = 1): void {
+  const steps = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), 1);
+  for (let k = 0; k <= steps; k++) {
+    const x = Math.round(x0 + ((x1 - x0) * k) / steps);
+    const y = Math.round(y0 + ((y1 - y0) * k) / steps);
+    for (let dx = -thick; dx <= thick; dx++) for (let dy = -thick; dy <= thick; dy++) setPx(r, x + dx, y + dy);
+  }
+}
+/** 画一个「图形」：矩形框 + 对角线（模拟物理配图线稿）。 */
+function drawFigure(r: Raster, x0: number, y0: number, w: number, h: number): void {
+  line(r, x0, y0, x0 + w, y0);
+  line(r, x0, y0 + h, x0 + w, y0 + h);
+  line(r, x0, y0, x0, y0 + h);
+  line(r, x0 + w, y0, x0 + w, y0 + h);
+  line(r, x0, y0, x0 + w, y0 + h);
+}
+
+test("成块线图被检出；pt 坐标落在页内且尺寸合理", () => {
+  const r = blank();
+  // 像素 400..520 × 400..520 → pt ≈ 238..310 × 235..305（约 71×70pt）
+  drawFigure(r, 400, 400, 120, 120);
+  const clusters = findInkClusters(r, PAGE);
+  assert.equal(clusters.length, 1, `应检出 1 个簇，实际 ${JSON.stringify(clusters)}`);
+  const b = clusters[0]!.bbox;
+  assert.ok(b[0] > 230 && b[0] < 245, `x0=${b[0]}`);
+  assert.ok(b[2] > 305 && b[2] < 320, `x1=${b[2]}`);
+  assert.ok(b[1] > 225 && b[1] < 245, `y0=${b[1]}`);
+  assert.ok(b[3] > 295 && b[3] < 315, `y1=${b[3]}`);
+  assert.ok(clusters[0]!.inkDensity > 0.01 && clusters[0]!.inkDensity < 0.5);
+});
+
+test("已有 image 块覆盖的簇不算漏图；无 image 块时算漏图", () => {
+  const r = blank();
+  drawFigure(r, 400, 400, 120, 120);
+  const missing = findMissingFigures(r, { ...PAGE, blocks: [] });
+  assert.equal(missing.length, 1);
+  const claimed = findMissingFigures(r, {
+    ...PAGE,
+    blocks: [{ kind: "image", bbox: [236, 232, 320, 310] }],
+  });
+  assert.equal(claimed.length, 0, "image 块覆盖后不应再报漏图");
+  // 重叠只擦边（<20%）仍算未认领
+  const edge = findMissingFigures(r, {
+    ...PAGE,
+    blocks: [{ kind: "image", bbox: [60, 60, 80, 80] }],
+  });
+  assert.equal(edge.length, 1);
+});
+
+test("单行正文高度 / 小图标尺寸不误报", () => {
+  // 单行文字簇：高 20px ≈ 12pt < 30pt 阈值
+  const r1 = blank();
+  for (let x = 200; x < 700; x += 12) for (let dx = 0; dx < 6; dx++) setPx(r1, x + dx, 500);
+  assert.equal(findInkClusters(r1, PAGE).length, 0, "单行高度不够不应检出");
+  // 小图标：30×20px ≈ 18×12pt
+  const r2 = blank();
+  drawFigure(r2, 300, 500, 30, 20);
+  assert.equal(findInkClusters(r2, PAGE).length, 0, "小图标不应检出");
+});
+
+test("跨行二维公式（宿主文本块含 \\frac/\\sqrt）不误报", () => {
+  const r = blank();
+  drawFigure(r, 400, 400, 120, 120);
+  const bbox = findInkClusters(r, PAGE)[0]!.bbox;
+  // 宿主文本块与候选重叠 >=15% 且含 \frac
+  const hostCover = {
+    kind: "text",
+    text: "$\\frac{\\sqrt{3}}{2}mg$，方向沿斜面向下",
+    bbox: [bbox[0], bbox[1], bbox[2] - 10, bbox[3]] as number[],
+  };
+  assert.equal(findMissingFigures(r, { ...PAGE, blocks: [hostCover] }).length, 0);
+  // 宿主文本块只是普通行内 $F$：不排除（配图旁选项常带行内公式）
+  const hostPlain = {
+    kind: "text",
+    text: "A. 拉力 $F$ 沿水平方向向右时",
+    bbox: [bbox[0], bbox[1], bbox[2] - 10, bbox[3]] as number[],
+  };
+  assert.equal(findMissingFigures(r, { ...PAGE, blocks: [hostPlain] }).length, 1);
+});
+
+test("基线稳定键：页号 + 四舍五入 bbox", () => {
+  assert.equal(missingFigureKey(30, [469.1, 236.5, 537.0, 291.9]), "p30|469,237,537,292");
+  assert.equal(missingFigureKey(0, [1.4, 2.6, 3.2, 4.5]), "p0|1,3,3,5");
+});
+
+test("默认参数：阈值与尺寸常量明确（避免被静默改松）", () => {
+  assert.equal(MISSING_FIGURE_DEFAULTS.inkThreshold, 140);
+  assert.equal(MISSING_FIGURE_DEFAULTS.minHeightPt, 30);
+  assert.equal(MISSING_FIGURE_DEFAULTS.imageOverlapMax, 0.2);
+});

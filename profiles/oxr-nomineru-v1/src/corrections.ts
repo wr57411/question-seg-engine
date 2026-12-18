@@ -55,6 +55,8 @@ export interface CorrectionItem {
   text?: string;
   /** insert：图片文件名（相对 doc 的 images/ 目录）。提供时插入 image 块而非文本块（缺图补回） */
   img?: string;
+  /** insert+img：图片几何直接来自原卷页图（页图裁图）→ 标 imgPlaced（展示层不缩图、文字绕排换行） */
+  imgPlaced?: boolean;
   bbox?: number[];
   /** replace_text：替换后的完整整块文本（人工已核对） */
   to?: string;
@@ -347,7 +349,12 @@ export function applyCorrections(doc: ParsedDocument, file: CorrectionFile): App
         return;
       }
       const ibbox: BBox = [bb[0] ?? 0, bb[1] ?? 0, bb[2] ?? 0, bb[3] ?? 0];
-      const iblock: ParsedBlock = { kind: "image", bbox: ibbox, path: img };
+      const iblock: ParsedBlock = {
+        kind: "image",
+        bbox: ibbox,
+        path: img,
+        ...(item.imgPlaced === true ? { imgPlaced: true } : {}),
+      };
       // 缺图补回：按 y 中心插入，保证落在原题块序列内（同 body-hole 口径）
       const icy = (ibbox[1] + ibbox[3]) / 2;
       let iat = page.blocks.findIndex((b) => (b.bbox[1] + b.bbox[3]) / 2 > icy);

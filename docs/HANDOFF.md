@@ -31,6 +31,11 @@
 - 红线扩围：`geometry-invariants.ts` 新增 `wrap-growth`/`page-overflow`；`audit-geometry.ts` 等 fonts.ready + 两帧 rAF、CDP 120s 超时、每册独立 Chrome；自检变异 5→7 类。基线 `scripts/geometry-baseline.json` 0→666 条既有遗留（B-123；旧 6 规则仍 0）；`regression-baseline.json` 收紧（`inline-image-at-origin` 261→64、`option-image-overlap` 151→146）。
 - 验证：`npm run check` EXIT 0（904 测试；audit:geometry 2106 页 0 新增；凭证 `c0952270edd19d08`）；10/10 重点书已重导；独立 Agent 对抗评审已处理必须修项（剩余建议登记 B-123）。反馈 #29/#30 已 fixed。
 
+**2026-12-18 反馈 #31（`fb-20261218T023939-rx70`，2023 合订本 p31 第4/5题配图缺失）—— 非代码回归 + 漏图独立审计**：
+- 根因：`oxr-response.json page_num=30` 仅 3 个图 URL（Q1/Q2 figure、Q3 choice 内嵌图），Q4/Q5 图无 figure 块也无 markdown 图 URL；12-16 备份快照也只有这 3 图；全量对比 9 册备份/当前图片块数无减少 ⇒ 不是今早 42cf558/#29-#30 或 KaTeX 回归，是 OXR 上游漏图。旧门禁盲区：`missing-image` 只查已引用文件、`audit:geometry` 只看已渲染 DOM、`inkCoverage` 的遮挡掩码含 raw choice 大 bbox 把图区算已覆盖。
+- 修：`corrections/【4】…-OXR.json` 两条 `insert img`（`p031-q4-fig.png` / `p031-q5-fig.png`，origin.pdf 150dpi 页图按墨迹边界裁出；bbox pt [468.6,236.7,537.5,290.9] / [441.7,634.5,538.5,690.1]）；corrections insert img 新增可选 `imgPlaced` 透传（src/profile 两份 corrections/types/export-stages），p31 两图标 true（不缩图、文字 autoHeight 绕排；不标则 Q5 图被旧让位规则压扁到 49.7×55.5pt）。p31 截图复核 + `audit:geometry --doc=2023` 0 新增。
+- 系统性发现（用户要求）：新增 `scripts/lib/missing-figures.ts` + `scripts/audit-missing-figures.ts`（原卷页图墨迹簇 vs image 块认领，题册 5 册，子进程并行 ~20s）+ `scripts/missing-figure-baseline.json`（首轮 1016 条既有候选：新高考版 223 / 2023合订本 102 / 教材 244 / 高考 52 / 27版主书 395；B-124 治理）+ `tests/missing-figures.test.ts`；接入 `npm run check` 与 gates `missing-figures` T3。决策 `DECISIONS §146`。
+
 
 **2026-12-17 系统性回归预防落地（用户要求：现有回归测试只覆盖细节，需防未知回归）**：
 - 三层防护：`scripts/lib/geometry-invariants.ts`（6 条显示几何不变量，独立 oracle：原 bbox 期望 + 性质，不复算布局公式）+ `scripts/audit-geometry.ts`（无头 Chrome CDP 打开 key-books 10 本全部 2106 页 final 成品页，采所有 `.blk` 真实显示 rect → 判违规 → 对比 `scripts/geometry-baseline.json` 新增=红；内置 5 类注入变异自检防死门）+ `tests/geometry-invariants.test.ts`（检查器自检 + layoutOptionGroup/planOverflowShifts 随机属性测试，含恒等律 60 组）。

@@ -99,6 +99,14 @@
       "fast": false
     },
     {
+      "id": "missing-figures",
+      "tier": "T3",
+      "rule": "疑似漏图（原卷页图成块墨迹簇未被任何 image 块认领）：重点书题册全页独立 oracle（scripts/missing-figure-baseline.json 登记既有候选；新增=红；源码见 scripts/lib/missing-figures.ts，已接入 npm run check）",
+      "enforcedBy": "scripts/audit-missing-figures.ts + scripts/lib/missing-figures.ts",
+      "test": "tests/missing-figures.test.ts",
+      "fast": false
+    },
+    {
       "id": "full-suite",
       "tier": "T3",
       "rule": "全量测试 + 渲染/题号/锚点/可疑/配对审计 + check-stamp",

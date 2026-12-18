@@ -5600,3 +5600,26 @@ OCR+layout 双漏标题行，需逐页图 corrections 或进一步规则治理�
 - `npm run audit:geometry`：10 本 2106 页，旧 6 规则 0 违规；新增 666 条全部登记基线；`npm run check` EXIT 0（904 例测试；凭证 `c0952270edd19d08`）。
 - 新增单测：`tests/inline-image-place.test.ts`（PNG 往返、合成图定位、批量落盘/no-page-raster、页名 3/2/1 位）、`tests/geometry-invariants.test.ts`（两新规则注入 + 合法收窄豁免）、`tests/render-feedback-fixes.test.ts`（imgPlaced 不缩图/文字 autoHeight 绕排）。
 - 反馈 #29/#30 已回写 `fixed` + reply（`data/out/feedback/feedbacks.json`）。
+
+
+## 146. 反馈 #31 p31 配图缺失：非代码回归（OXR 上游漏图）+ 页图墨迹簇漏图审计（2026-12-18）
+
+**用户反馈**：fb-20261218T023939-rx70（高，2023 合订本 OXR p31）：「好多题目的图片都没有了，这应该又是什么代码改变引起的回归吧…希望能有系统发现这种回归的办法」。
+
+**根因核查（第一性原理，先证是不是回归）**：
+- p31（stages index 30）渲染后缺第 4 题斜面滑轮图、第 5 题物块/滑轮图。核查 `data/out/<doc>/oxr-response.json` `page_num=30`：全页仅 3 个图 URL（Q1/Q2 的 figure 块 + Q3 choice 块内嵌图），**Q4/Q5 图既无 figure 块也无 markdown 图 URL**；`layout.json`、`stages.json` 同为 3 图；12-16 备份快照（`tmp/backup-20261216/…`）同样是这 3 图（仅位置不同，imgPlaced 校准不影响存在性）。
+- 对比 12-16 备份与当前快照全量图片块数：9 册重点书无一页图块减少。⇒ **不是今天早上 42cf558（#29/#30 修复）或 KaTeX 改动引入的回归**；是 OXR 上游对本页漏识（图块从未存在过），旧门禁看不见的原因：
+  - `missing-image` 只查「被引用图文件在不在」，管不到「根本没被引用」的图；
+  - `audit:geometry` 只看已渲染 DOM，没有图块就没有 DOM；
+  - `inkCoverage` 用 `blocks+raw+discarded` 全部 bbox 并集当遮挡掩码，而 OXR 原始 `choice` 块 bbox 覆盖整片选项+配图区域，图块缺失时图墨迹仍算「已覆盖」（只剩几条 10pt 窄缝）；且内容级基线 5318 本身很松。
+
+**决策**：
+- D-146-1（p31 回填）：`corrections/【4】…-OXR.json` 新增两条 `insert`（img）：从 origin.pdf 150dpi 渲染页按墨迹边界裁图 `images/p031-q4-fig.png`（144×113px → pt [468.6,236.7,537.5,290.9]）与 `images/p031-q5-fig.png`（202×116px → pt [441.7,634.5,538.5,690.1]），按 y 插入块序列、归属第 4/5 题；`verified:true` 回页图核对。
+- D-146-2（`imgPlaced` 透传）：`corrections.ts`（主链 + profile 两份）`insert img` 支持 `item.imgPlaced` 字段 → 写入 `ParsedBlock.imgPlaced`（types 两份同步）→ export-stages 两份快照映射透传 `imgPlaced:true`。语义与 #29 校准图一致「几何来自原卷页图」：展示层 `reflowAroundImages` 不缩图、文字收窄 autoHeight 绕排。若不加标记，p31 Q5 选项 A 文本宽度触发旧「图让位」分支，图被缩到 49.7×55.5pt 且比例失真（实测）。现有 `p036-q1-options.png` 未标该字段，行为不变。
+- D-146-3（系统性发现——`missing-figures` 审计）：新增 `scripts/lib/missing-figures.ts`（纯函数：页栅格墨迹二值化→半径 4px 盒式膨胀→8 邻域连通域→pt 尺寸/长宽比/页边带过滤→与 image 块 bbox 重叠 ≥20% 视为已认领→排除含 `\frac/\sqrt` 等二维公式的宿主文本块跨行公式），`scripts/audit-missing-figures.ts`（重点书**题册**全页，答案册解析公式误报高不入门；子进程按册并行 `--jobs=4`；基线 `scripts/missing-figure-baseline.json` 登记既有候选，新增=exit 1，减少提示收紧；`--doc=`、`--update-baseline`、`--json`）。已接入 `npm run check`（`regression:check` 之后）与 `scripts/gates.json`（`missing-figures` T3），单测 `tests/missing-figures.test.ts` 6 例（合成栅格：检出/已认领/单行高度/小图标/公式宿主/键稳定）。
+- D-146-4（基线）：首轮题册 5 册共 **1016 条既有候选**（新高考版 223 / 2023 合订本 102 / 教材基础练 244 / 高考基础练 52 / 27版主书 395）；抽样核对多为真缺配图，27版主书含较多装饰图（二维码/吉祥物/装饰标语），作为既有问题登记 B-124 逐页核对治理；p31 两图回填后已从候选消失。
+
+**验证**：
+- p31 成品页截图：Q4/Q5 图齐全、无遮挡/无压扁；`audit:geometry --doc=2023` 284 页 0 新增违规。
+- `audit:missing-figures --scan-doc=2023`：p30 候选 0（两图均被认领）；全量 `audit:missing-figures` 与基线一致 exit 0（~20s）。
+- `tests/missing-figures.test.ts` 6/6；`tests/corrections.test.ts` 干跑通过；全量 `npm run check` 结果见当次提交/记忆。

@@ -415,6 +415,7 @@ export function buildStageSnapshot(
         ...(b.kind === "image" ? { img: b.path } : {}),
         ...(b.kind === "image" && b.inline ? { inline: true } : {}),
         ...(b.kind === "image" && b.inlineHost ? { inlineHost: b.inlineHost } : {}),
+        ...(b.kind === "image" && b.imgPlaced ? { imgPlaced: true } : {}),
         ...(b.kind === "text" && b.fromOcr ? { ocr: true } : {}),
         ...(b.kind === "text" && b.ocrRepair ? { ocrRepair: true } : {}),
         // 人工已核对的上游错误修正（corrections/<docId>.json，见 DECISIONS §47）：

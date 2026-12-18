@@ -66,6 +66,8 @@ export type ParsedBlock =
       inline?: boolean;
       /** 内嵌图的宿主块 bbox（搜索窗；导出期模板匹配用） */
       inlineHost?: BBox;
+      /** 图片几何来自原卷页图（corrections insert 裁图）→ 展示层不缩图、文字绕排换行 */
+      imgPlaced?: boolean;
     }
   | {
       kind: "formula";
