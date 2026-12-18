@@ -207,11 +207,13 @@ export function findMissingFigures(
       }
     }
     if (claimed) continue;
-    // 跨行二维公式（根号/分式）墨迹簇：宿主文本块本身就是公式（含 \frac/\sqrt 等）且覆盖候选 >= 15%。
+    // 跨行二维公式（根号/分式）墨迹簇：候选必须**基本落在**含 \frac/\sqrt 的宿主文本块内（覆盖 >= 60%）。
+    // 不能放宽到 15%：反馈 #32（2023 合订本 p36 第5题 四圆柱图）图块被选项行 bbox 带 \sqrt{3} 的
+    // 块各覆盖 ~21% 就被误判成公式而漏报（真图被宿主公式过滤吃掉）。
     let hostMath = false;
     for (const tb of textBlocks) {
       const cov = overlapArea(c.bbox, tb.bbox as number[]) / area;
-      if (cov >= 0.15 && TWO_D_MATH_RE.test(tb.text ?? "")) {
+      if (cov >= 0.6 && TWO_D_MATH_RE.test(tb.text ?? "")) {
         hostMath = true;
         break;
       }

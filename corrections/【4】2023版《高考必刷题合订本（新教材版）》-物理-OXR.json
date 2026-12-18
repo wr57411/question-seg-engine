@@ -1,14 +1,14 @@
 {
   "docId": "【4】2023版《高考必刷题合订本（新教材版）》-物理-OXR",
-  "generatedAt": "2026-12-18T12:45:00+08:00",
-  "basis": "2023版合订本题册 OXR 提取的反馈修复（fb-20261215T034826-krov / fb-20261215T035002-p440 / fb-20261216T234439-aijz / fb-20261216T234949-dbdr）：OXR 把含内嵌图的 choice 块整体返回时，内嵌图被按「横向并排 + 块左上角 + 30% 块宽」估算落位，导致 p16 第2题 C 选项公式图缩到 A 行、p16 第5题管示意图压在选项文字上、p18 第11题 v²-x 图压在 A/B 选项上且被缩到 70pt；且选项行按均分高度摆放，行距与标签/公式脱节。三条 replace_region 均逐行回原卷页图 pages/page-016.png / page-018.png 量墨迹边界后按原卷位置重排（保留原文文字，只改块切分与几何）；2026-12-18 新增 p31 第4/5题插图 insert（OXR 上游漏图，反馈 fb-20261218T023939-rx70；页图 150dpi 裁图回填）",
+  "generatedAt": "2026-12-18T14:00:00+08:00",
+  "basis": "2023版合订本题册 OXR 提取的反馈修复（fb-20261215T034826-krov / fb-20261215T035002-p440 / fb-20261216T234439-aijz / fb-20261216T234949-dbdr）：OXR 把含内嵌图的 choice 块整体返回时，内嵌图被按「横向并排 + 块左上角 + 30% 块宽」估算落位，导致 p16 第2题 C 选项公式图缩到 A 行、p16 第5题管示意图压在选项文字上、p18 第11题 v²-x 图压在 A/B 选项上且被缩到 70pt；且选项行按均分高度摆放，行距与标签/公式脱节。三条 replace_region 均逐行回原卷页图 pages/page-016.png / page-018.png 量墨迹边界后按原卷位置重排（保留原文文字，只改块切分与几何）；2026-12-18 新增 p31 第4/5题插图 insert（OXR 上游漏图，反馈 fb-20261218T023939-rx70；页图 150dpi 裁图回填）；2026-12-18 追加 p35 第9题、p36 第5题插图 insert（反馈 fb-20261218T054739-3laz；页图 150dpi 裁图回填，imgPlaced）",
   "counts": {
     "replace": 0,
     "replace_text": 0,
     "split": 0,
     "replaceRegion": 4,
-    "insert": 2,
-    "total": 6
+    "insert": 4,
+    "total": 8
   },
   "items": [
     {
@@ -330,6 +330,36 @@
       "verified": true,
       "evidence": "回原卷页图 pages/page-031.png 与 origin.pdf 150dpi 渲染核对：p31 第5题选项右侧为定滑轮1/2+物块P+小球Q+F 示意图；oxr-response page_num=30 无该图任何块/URL。按墨迹边界从 150dpi 页图裁出 images/p031-q5-fig.png（crop 202x116+922+1324），bbox 换算 pt 后按 y 插入块序列",
       "imgPlaced": true
+    },
+    {
+      "page": 35,
+      "kind": "insert",
+      "img": "p035-q9-fig.png",
+      "bbox": [
+        431.5,
+        267.4,
+        541.4,
+        318.2
+      ],
+      "imgPlaced": true,
+      "from": "OXR 上游漏图：p35 第9题（河南开封2022联考）物块 m/M 叠放+定滑轮 A+绳 OB+竖杆 B 示意图在 oxr-response 中无 figure 块/无图 URL（反馈 #32）",
+      "verified": true,
+      "evidence": "回原卷页图 pages/page-035.png 与 origin.pdf 150dpi 渲染核对：p35 右栏第9题选项右侧为该示意图；按墨迹边界从 150dpi 页图裁出 images/p035-q9-fig.png（crop 229x106+899+557），bbox 换算 pt 后按 y 插入块序列"
+    },
+    {
+      "page": 36,
+      "kind": "insert",
+      "img": "p036-q5-fig.png",
+      "bbox": [
+        456.0,
+        403.7,
+        556.8,
+        463.7
+      ],
+      "imgPlaced": true,
+      "from": "OXR 上游漏图：p36 第5题（河北沧州一中2022月考）四个光滑圆柱体 A/B/C/D 夹在两挡板间受水平力 F 示意图在 oxr-response 中无 figure 块/无图 URL（反馈 #32）",
+      "verified": true,
+      "evidence": "回原卷页图 pages/page-036.png 与 origin.pdf 150dpi 渲染核对：p36 右栏第5题选项右侧为该图；按墨迹边界从 150dpi 页图裁出 images/p036-q5-fig.png（crop 210x125+950+841），bbox 换算 pt 后按 y 插入块序列"
     }
   ]
 }

@@ -5623,3 +5623,20 @@ OCR+layout 双漏标题行，需逐页图 corrections 或进一步规则治理�
 - p31 成品页截图：Q4/Q5 图齐全、无遮挡/无压扁；`audit:geometry --doc=2023` 284 页 0 新增违规。
 - `audit:missing-figures --scan-doc=2023`：p30 候选 0（两图均被认领）；全量 `audit:missing-figures` 与基线一致 exit 0（~20s）。
 - `tests/missing-figures.test.ts` 6/6；`tests/corrections.test.ts` 干跑通过；全量 `npm run check` 结果见当次提交/记忆。
+
+
+## 147. 反馈 #32 p35/p36 漏图回填 + 免费 OXR vs 付费 SoMark 配图召回实验（2026-12-18）
+
+**用户反馈**：fb-20261218T054739-3laz（中，2023 合订本 p35/p36）：「这个还是有很多呀。是不是这个 OXR 生产源用的不是和 27 高考必刷题同一个 oxr？…免费版还是付费版？」；随后补充：看 2026 版《高考必刷题》好几页都没漏图，要求做免费版 vs 付费版对比实验。
+
+**核查**：
+- p35（index 34）第 9 题（河南开封 2022 联考：物块 m/M + 定滑轮 A + 绳 OB + 竖杆 B）、p36（index 35）第 5 题（河北沧州一中 2022 月考：四圆柱 A/B/C/D 夹两挡板受 F）配图同样在 `oxr-response.json` 中无 figure 块/无图 URL（上游漏图，非回归）。
+- 生产源事实：2023 与 27版主书 oxr-response 均为 SoMark 正式版 21 类 schema（figure/choice/blank/sider/…，带 key 付费通道，2026-12-14 / 12-16 生成）；2026 新高考版为 11-22 用**免费 OXR API** 生成的 13 类 schema（Picture/Text/Title/Caption/Formula/Table）。2026 版 223 条漏图候选抽样多为二维码/装饰图标/跨行公式，真缺配图极少——用户观察成立。
+- 对比实验（`docs/evidence/2026-12-18-oxr-free-vs-paid-figure-recall.md`）：2023 9 页（6 漏图页 + 3 对照页）同页图分别对免费 OXR 实时调用与付费存档响应比较：对照页图片数完全相同（6/6、10/10、5/5）；漏图页免费 OXR 检出 7/7、付费 SoMark 0/7。⇒ 免费 OXR 对物理线图（小尺寸/无边框示意图）配图召回明显优于付费 SoMark。取舍：schema 不同（无 choice/blank/header 等）+ 免费档 10MB/20 页排队限制，不能直接全量切源；方向见证据文末（混合补图 / 整册换源 / 维持 corrections+审计）。
+
+**决策**：
+- D-147-1（p35/p36 回填）：`corrections/【4】…-OXR.json` 再增两条 `insert img`（150dpi 页图裁图：`p035-q9-fig.png` 229×106px → pt [431.5,267.4,541.4,318.2]；`p036-q5-fig.png` 210×125px → pt [456.0,403.7,556.8,463.7]），`imgPlaced:true`。
+- D-147-2（检测器修假阴性）：`scripts/lib/missing-figures.ts` 的二维公式宿主排除阈值 15% → **60%**。原因：p36 Q5 四圆柱图被选项行（含 `\sqrt{3}`）各覆盖 ~21%，旧阈值把它误判成跨行公式而漏报（真图被过滤吃掉）。单测补「选项行浅重叠含 `\sqrt` 不得误杀」用例；基线重新登记（阈值放宽后题册候选增加，如实登记）。
+- D-147-3（实验结论）：不直接切免费 OXR；免费 OXR 可作为后续「混合补图」来源（用户拍板方向前先登记，不擅自换生产源）。
+
+**验证**：p35/p36 成品页截图两图齐全无压扁/遮挡；`audit:missing-figures` 基线重登记（公式宿主阈值 15%→60% 后题册 5 册 1387 条既有候选）；插入图块使 p35/p36 后续块索引 +1，原基线里同形违规（p35 wrap-growth i74/76/78/80、page-overflow i80/81；p36 i33）键位平移为 i75/77/79/81、i81/82、i34，已人工核对截图后 `audit:geometry --update-baseline`（666 条不变，仅键位随索引平移）；`npm run check` EXIT 0；反馈 #32 回写 fixed+reply。

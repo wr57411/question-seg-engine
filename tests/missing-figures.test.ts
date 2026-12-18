@@ -1,6 +1,6 @@
 // tests/missing-figures.test.ts —— 疑似漏图检测（原卷页图成块墨迹簇 vs image 块认领）单测。
 // 锁住：① 成块线图/实心图簇被检出；② 已有 image 块覆盖的簇不算漏图；
-// ③ 单行正文高度不够、小图标尺寸不够，不误报；④ 宿主文本块是二维公式（\frac/\sqrt）的跨行公式墨迹不误报；
+// ③ 单行正文高度不够、小图标尺寸不够，不误报；④ 基本落在二维公式宿主文本块内的跨行公式墨迹不误报（仅浅重叠的配图不误杀，反馈 #32）；
 // ⑤ 基线稳定键格式。
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -100,6 +100,13 @@ test("跨行二维公式（宿主文本块含 \\frac/\\sqrt）不误报", () => 
     bbox: [bbox[0], bbox[1], bbox[2] - 10, bbox[3]] as number[],
   };
   assert.equal(findMissingFigures(r, { ...PAGE, blocks: [hostPlain] }).length, 1);
+  // 选项行只横向压过图 ~21%（含 \sqrt 的选项块）：是配图不是公式，不得误杀（反馈 #32 p36 Q5 四圆柱图）
+  const optLine = {
+    kind: "text",
+    text: "A. 力 $F$ 的最小值为 $\\sqrt{3}mg$",
+    bbox: [bbox[0] - 40, bbox[1] + 2, bbox[2] + 10, bbox[1] + 14] as number[],
+  };
+  assert.equal(findMissingFigures(r, { ...PAGE, blocks: [optLine] }).length, 1);
 });
 
 test("基线稳定键：页号 + 四舍五入 bbox", () => {

@@ -36,6 +36,11 @@
 - 修：`corrections/【4】…-OXR.json` 两条 `insert img`（`p031-q4-fig.png` / `p031-q5-fig.png`，origin.pdf 150dpi 页图按墨迹边界裁出；bbox pt [468.6,236.7,537.5,290.9] / [441.7,634.5,538.5,690.1]）；corrections insert img 新增可选 `imgPlaced` 透传（src/profile 两份 corrections/types/export-stages），p31 两图标 true（不缩图、文字 autoHeight 绕排；不标则 Q5 图被旧让位规则压扁到 49.7×55.5pt）。p31 截图复核 + `audit:geometry --doc=2023` 0 新增。
 - 系统性发现（用户要求）：新增 `scripts/lib/missing-figures.ts` + `scripts/audit-missing-figures.ts`（原卷页图墨迹簇 vs image 块认领，题册 5 册，子进程并行 ~20s）+ `scripts/missing-figure-baseline.json`（首轮 1016 条既有候选：新高考版 223 / 2023合订本 102 / 教材 244 / 高考 52 / 27版主书 395；B-124 治理）+ `tests/missing-figures.test.ts`；接入 `npm run check` 与 gates `missing-figures` T3。决策 `DECISIONS §146`。
 
+**2026-12-18 反馈 #32（`fb-20261218T054739-3laz`，2023 合订本 p35/p36 漏图）+ 免费 OXR vs 付费 SoMark 对比实验**：
+- 根因同 #31：p35 第9题（河南开封 m/M+滑轮+竖杆图）、p36 第5题（四圆柱夹板图）在 `oxr-response.json` 无 figure 块/URL。`corrections` 再增两条 `insert img`（`p035-q9-fig.png` / `p036-q5-fig.png`，imgPlaced）。
+- 检测器修假阴性：`scripts/lib/missing-figures.ts` 二维公式宿主排除阈值 15%→60%（p36 Q5 图被含 `\sqrt{3}` 的选项行各覆盖 21% 被误杀）；单测补例；基线重登记。
+- **免费 vs 付费 OXR 配图召回实验**（`docs/evidence/2026-12-18-oxr-free-vs-paid-figure-recall.md`）：2023 与 27版主书同用付费 SoMark 正式版（21 类 schema）；2026 新高考版是早期免费 OXR（13 类 schema），其 223 条候选多为二维码/装饰/公式。9 页样本（6 漏图页+3 对照页）同页图对比：对照页图片数完全相同（6/6、10/10、5/5）；漏图页免费 OXR 检出 7/7、付费 SoMark 0/7 ⇒ **免费 OXR 配图召回明显优于付费 SoMark**。不能直接换源（schema 无 choice/blank/header；免费档 10MB/20 页排队）。方向待用户定：混合补图 / 整册换源重做适配 / 维持 corrections+审计。决策 `DECISIONS §147`。
+
 
 **2026-12-17 系统性回归预防落地（用户要求：现有回归测试只覆盖细节，需防未知回归）**：
 - 三层防护：`scripts/lib/geometry-invariants.ts`（6 条显示几何不变量，独立 oracle：原 bbox 期望 + 性质，不复算布局公式）+ `scripts/audit-geometry.ts`（无头 Chrome CDP 打开 key-books 10 本全部 2106 页 final 成品页，采所有 `.blk` 真实显示 rect → 判违规 → 对比 `scripts/geometry-baseline.json` 新增=红；内置 5 类注入变异自检防死门）+ `tests/geometry-invariants.test.ts`（检查器自检 + layoutOptionGroup/planOverflowShifts 随机属性测试，含恒等律 60 组）。
