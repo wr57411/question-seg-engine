@@ -125,7 +125,7 @@ function pipelineSourceMtimes(root: string, doc: string): { file: string; mtime:
   // 否则只改审计规则也会要求重导全部重点书快照。
   walk("scripts/lib", [".ts"]);
   // 从清单中剔除审计专用文件（保持 walk 简洁；如需排除更多审计文件在此列出）
-  const AUDIT_ONLY = new Set(["scripts/lib/geometry-invariants.ts", "scripts/lib/missing-figures.ts"]);
+  const AUDIT_ONLY = new Set(["scripts/lib/geometry-invariants.ts", "scripts/lib/missing-figures.ts", "scripts/lib/hybrid-figures.ts"]);
   for (let i = out.length - 1; i >= 0; i--) if (AUDIT_ONLY.has(out[i]?.file ?? "")) out.splice(i, 1);
   walk("profiles/oxr-nomineru-v1/src", [".ts"]);
   walk("profiles/oxr-nomineru-v1/scripts", [".ts"]);
@@ -245,7 +245,10 @@ export function runChecks(root: string = process.cwd()): CheckResult[] {
           }
         }
         // inline-image-at-origin
+        // 已按原卷页图校准/混合补图的 `imgPlaced` 图几何是真实原卷位置，不是 oxr-convert 的左上角估算
+        // （2026-12-18 混合补图 p126 真实配图与「#4」文本块左上角巧合重合被误报）；跳过。
         for (const im of images) {
+          if (im.imgPlaced === true) continue;
           const ib = im.bbox!;
           for (const t of texts) {
             const tb = t.bbox!;

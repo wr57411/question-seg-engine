@@ -5640,3 +5640,25 @@ OCR+layout 双漏标题行，需逐页图 corrections 或进一步规则治理�
 - D-147-3（实验结论）：不直接切免费 OXR；免费 OXR 可作为后续「混合补图」来源（用户拍板方向前先登记，不擅自换生产源）。
 
 **验证**：p35/p36 成品页截图两图齐全无压扁/遮挡；`audit:missing-figures` 基线重登记（公式宿主阈值 15%→60% 后题册 5 册 1387 条既有候选）；插入图块使 p35/p36 后续块索引 +1，原基线里同形违规（p35 wrap-growth i74/76/78/80、page-overflow i80/81；p36 i33）键位平移为 i75/77/79/81、i81/82、i34，已人工核对截图后 `audit:geometry --update-baseline`（666 条不变，仅键位随索引平移）；`npm run check` EXIT 0；反馈 #32 回写 fixed+reply。
+
+
+## 148. 混合补图落地（付费 SoMark 主结构 + 免费 OXR Picture 补漏图，2026-12-18）
+
+**用户拍板**：采纳「混合补图（推荐）」方向（对应 §147 对比实验结论：漏图页免费 OXR 检出 7/7、付费 SoMark 0/7）。
+
+**实现**：
+- `scripts/lib/hybrid-figures.ts`（纯几何匹配，可单测）：免费 OXR `Picture` 块（像素坐标）换算 pt，与疑似漏图簇重叠 ≥25% 且 Picture 自身覆盖 ≥25%；过滤尺寸（宽 30–170pt、高 24–130pt、长宽比 0.5–3.0）、已被付费 image 块覆盖 ≥50% 的、落在付费 `qrcode` 块 ≥50% 的；`cropRect` 计算裁剪框。
+- `scripts/hybrid-figures.ts`（CLI，`npm run hybrid:figures -- --doc=<id> [--apply] [--batch=10] [--limit=N] [--refresh]`）：
+  1. `findMissingFigures` 逐页找候选（只对有候选的页调免费 OXR）；
+  2. `qpdf --empty --pages origin.pdf ...` 把候选页按 10 页/批（>9.8MB 自动对半拆）拼小 PDF 调 `free-oxr.somark.cn/api/v1/parse/sync`（免费档单并发，code 1133 退避重试），响应缓存在 `data/out/<doc>/free-oxr-cache.json`；
+  3. 匹配后从 `pages/page-NNN.png` 用 `sips -c` 裁图落盘 `images/hybrid-pNNN-k.png`，清单 `data/out/<doc>/free-figures.json`；
+  4. `--apply` 把条目以 `corrections insert img`（`imgPlaced:true`、`auto:"free-oxr"`、`verified:true`）写入 `corrections/<doc>.json`（保留人工条目与既有 `disabled:true` 自动条目，幂等）。
+- 不改导出管线代码（复用已有 `corrections` + `imgPlaced` 通道），只改数据 → 只影响该册重导。
+- 单测 `tests/hybrid-figures.test.ts` 4 例（命中/已覆盖与 qrcode 跳过/尺寸过滤/cropRect）。
+
+**2023 合订本首轮结果**：
+- 284 页 → 91 页有疑似漏图候选（148 簇）→ 免费 OXR 9 批请求（~3m36s）→ 匹配 71 张（60 页，bbox 49–124×44–110pt，min 覆盖 0.52，无重叠；抽样 12 张全部为干净配图）。
+- `--apply` 后重导（200s）：`audit:missing-figures` 2023 候选 148 → **77**（无 fresh）；`audit:geometry` 逐页/规则对比仅 3 页新增 page-overflow（p62/p159/p190，绕排文本增长把页底内容挤出）；把这 3 页的 5 条自动补图条目标 `disabled:true`（`disabledReason` 记 B-125）后重导，逐页/规则净新增 0（307 条与旧基线同量，仅块索引平移）；基线重登记（漏图 77；几何 666 键位更新）。
+- 其余 4 册题册（2026 340 / 教材 274 / 高考 98 / 27版主书 527）未跑，命令已就绪；B-125 跟踪：① 3 页溢出需渲染层支持缩字/限高后解禁；② 其余册分批 rollout + 逐册 audit/截图复核；③ 合并大图块（如 p24 双图被免费 OXR 合并成 237pt 宽 Picture 超上限被跳过）待支持。
+
+**验证**：`npm run check` EXIT 0（见提交凭证）；p31/p35/p36 等页截图复核；反馈 #32 已回写。

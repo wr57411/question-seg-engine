@@ -67,7 +67,8 @@
     "key-books:update": "tsx scripts/key-books-update.ts",
     "regression:check": "tsx scripts/regression-check.ts",
     "audit:geometry": "tsx scripts/audit-geometry.ts",
-    "audit:missing-figures": "tsx scripts/audit-missing-figures.ts"
+    "audit:missing-figures": "tsx scripts/audit-missing-figures.ts",
+    "hybrid:figures": "tsx scripts/hybrid-figures.ts"
   },
   "devDependencies": {
     "@types/adm-zip": "^0.5.8",

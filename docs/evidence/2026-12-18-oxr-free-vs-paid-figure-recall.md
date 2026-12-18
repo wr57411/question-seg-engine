@@ -46,3 +46,9 @@
 - schema 不同：免费 OXR 只给 `Text/Picture/Title/Caption/Formula/Table`（13 类），**没有** `choice`/`blank`/`header`/`sider`/`figure_caption` 等 21 类块；当前 `oxr-convert.ts`/切题/选项中线/配对/审计基线全部按 SoMark schema 建立，直接换源等于重建归一化 + 全量重导 + 重新校准。
 - 免费 API 限制：单次 ≤10MB/20 页、排队处理（本次单页 4–20s）；284 页需分片 ~15 次，配额/稳定性未评估。
 - 可行方向（待用户定）：① 混合补图：主结构仍用付费 SoMark，另用免费 OXR 对每页跑一遍，只把付费漏掉的 Picture 按 bbox 补进快照（需处理坐标/切题归属/去重）；② 2023/27版 整册改用免费 OXR 重新生产 + 重做适配（成本高，需全量回归）；③ 维持现状：继续用 corrections 逐页回填 + `audit:missing-figures` 监控（本轮 #31/#32 已这样做）。
+
+## 落地：混合补图（2026-12-18 用户批准，DECISIONS §148）
+- 工具：`npm run hybrid:figures -- --doc=<id> [--apply]`（`scripts/hybrid-figures.ts` + `scripts/lib/hybrid-figures.ts`）。
+- 2023 合订本实测：91 个候选页 → 免费 OXR 9 批（10 页/PDF，~3m36s）→ 匹配 **71 张**漏图（60 页，49–124×44–110pt，覆盖≥0.52，无重叠，抽样 12 张均为干净配图）→ `corrections` 71 条 `auto:"free-oxr"` insert img（imgPlaced）。
+- 重导后：`audit:missing-figures` 2023 候选 **148→77**（0 fresh）；`audit:geometry` 逐页/规则净新增 0（p62/p159/p190 因绕排文本增长各 +1 page-overflow → 对应 5 条自动条目 `disabled:true`，B-125）。
+- 其余 4 册题册（2026 新高考版 340 / 教材基础练 274 / 高考基础练 98 / 27版主书 527 候选）待按册 rollout（B-125）。
