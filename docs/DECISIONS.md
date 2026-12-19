@@ -5662,3 +5662,18 @@ OCR+layout 双漏标题行，需逐页图 corrections 或进一步规则治理�
 - 其余 4 册题册（2026 340 / 教材 274 / 高考 98 / 27版主书 527）未跑，命令已就绪；B-125 跟踪：① 3 页溢出需渲染层支持缩字/限高后解禁；② 其余册分批 rollout + 逐册 audit/截图复核；③ 合并大图块（如 p24 双图被免费 OXR 合并成 237pt 宽 Picture 超上限被跳过）待支持。
 
 **验证**：`npm run check` EXIT 0（见提交凭证）；p31/p35/p36 等页截图复核；反馈 #32 已回写。
+
+
+## 149. B-125 全部闭合：渲染层绕排缩字 + 超大合并图拆图 + 统一字号不折行 + 公式碎片过滤 + 其余 4 册混合补图 rollout（2026-12-19）
+
+**背景**：`B-125` 遗留 3 项——①其余 4 册题册未跑混合补图；②p62/p159/p190 自动补图导致绕排增长挤出页底；③p24 双图被免费 OXR 合并成 237pt 宽 Picture 超上限被跳过。
+
+**逐项改动（代码位置 / 方案 / 验证）**：
+1. **渲染层绕排单行块轻微缩字（②，`stages/reconstruct.js` `reflowAroundImages` imgPlaced 分支）**：被绕排收窄的单行块（bbox 高 ≤18pt，选项/正文单行）若在 `fs=min(原字号,9pt)` 下仍放不下，先按 `availW/ems` 缩字号装一行（下限 `0.72×fs` 且 ≥7pt），避免折成多行触发 `applyOverflowShifts` 顺延挤页底；缩不下才退回 `autoHeight` 换行。验证：2023 的 p62/p159/p190 共 5 条 `disabled` 自动补图全部解禁重导，`audit:geometry` 无逐页/规则净新增（2023 违规 307→152）。
+2. **超大合并 Picture 按候选拆图（③，`scripts/lib/hybrid-figures.ts` + `scripts/hybrid-figures.ts`）**：`Picture` 超 `maxWidthPt/maxHeightPt` 但 ≤ `oversizedMaxWidthPt=320 / oversizedMaxHeightPt=220` 时视为「多图/图注合并块」，按每个候选簇扩边（左右 2pt、上 2pt、下 22pt 留字母标注）裁剪、避开既有 image/qrcode 块且底部若戳到下一张既有图顶边收窄到其前 1pt；同一大 Picture 可服务多个候选。普通 Picture 仍按原重叠/尺寸过滤。`--apply` 幂等（计算候选/既有块忽略 `hybrid-pNNN-k.png`；保留 `disabled` 人工状态）；无 corrections 清单的册自动创建。单测 `tests/hybrid-figures.test.ts` 6 例（含超大拆图/避让/超大超限跳过）。验证：2023 匹配 71→77 张（p24/p66/p223 各拆 2 张，抽样裁图均含完整图与字母标注）。
+3. **其余 4 册 rollout（①，`npm run hybrid:figures -- --doc=<id> --apply` + `key-books:update`）**：2026 新高考版 3 张（148 候选页）、教材基础练 51 张（100 页）、高考基础练 25 张（58 页）、27版主书 99 张（172 页，初轮 101 剔除 2 张公式碎片）。逐册重导后 `audit:geometry` 逐页/规则对比原提交基线：4 册均 0 页新增（27版 62→56、其余同量仅键位更新）。
+4. **行内二维公式碎片不再算漏图/不补图（27版 p76 overflow 根因）**：27版 p76 的 `+1 page-overflow ×6` 并非绕排能力不足——免费 OXR 把行内根式 `√(GM/(R+h1))` 误检成 Picture，`missing-figures` 因候选仅 45% 落在文本行内（阈值 60%）漏过公式宿主过滤，自动补图后重复叠在公式上并触发绕排异常。修：`scripts/lib/missing-figures.ts` 宿主公式过滤增加「小簇（≤80×40pt）、横向落在含 `\frac/\sqrt` 文本行内、纵向中心在该行 ±12pt、重叠 ≥40% 候选面积 ⇒ 行内公式碎片」；`tests/missing-figures.test.ts` +1 例（含真图 >80pt 不误杀）。重跑 27版匹配 101→99（剔除 p64 C/D 分式、p76 根式两张），重导 27版（3m14s），p76 不再有 hybrid 图且几何对比基线 0 新增。基线重登记：漏图总 1040（2026 310 / 2023 61 / 教材 214 / 高考 57 / 27版 398）。
+5. **统一字号不折行上限（p55 新违规）**：消除页底裁切回退后，2023 p55 Q1 恢复统一字号 12.6pt，D 选项 21.25em×12.6=267.8pt 超过栏中线可用宽 258.2pt → 折行产生 `wrap-growth`（p55 i11）。修：`stages/reconstruct.js` 新增导出纯函数 `unifiedNoWrapLimitPt(lines, bd)`（按渲染同口径：选项可到栏中线/右缘但不超过 bbox 宽，其余按 bbox 宽；跳过绕排行/二维公式），`unifiedBodyFonts` 中 `targetPt` 超过上限时：≥80% 压到上限仍整题统一（p55 Q1 12.6→11.55pt），<80%（如下划线空行 8.26pt）放弃本题统一（保持原字号）。单测 `tests/render-feedback-fixes.test.ts` +2 例（上限计算 + p55 合成页无自适应换行）。收益：2023 `audit:geometry` 违规 281→152（多页既有选项折行被上限钳制消除），p55 clean。
+6. **基线收紧**：`scripts/geometry-baseline.json` 666→**505**（2026 128 / 深度解析 32 / 2023 152 / 教材 64 / 6维 38 / 高考 35 / 27版 56；逐册与 8bd6e1c 基线按页/规则对比：**所有册 0 页新增**，2023 减 76 页、27版减 3 页）；`scripts/missing-figure-baseline.json` 1387→**1040**（公式碎片/假阳性剔除 + 混合补图认领）。
+
+**验证**：逐页截图复核 p24/p55/p62/p159/p190（2023）、p76（27版）与其余 4 册抽查页；`npm run check` 结果见当次提交凭证（typecheck ×2 + test + audits + check-stamp）。

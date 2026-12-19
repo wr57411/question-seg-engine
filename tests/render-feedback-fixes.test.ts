@@ -47,7 +47,7 @@ function makeNode(tagName: string): Stub {
   createTextNode: (t: string) => Object.assign(makeNode("#text"), { textContent: t }),
 };
 
-const { renderPaper } = await import("../stages/reconstruct.js");
+const { renderPaper, unifiedNoWrapLimitPt } = await import("../stages/reconstruct.js");
 
 function findBlk(node: Stub, pred: (n: Stub) => boolean, out: Stub[] = []): Stub[] {
   if (node.classList.contains("blk") && pred(node)) out.push(node);
@@ -255,6 +255,28 @@ test("选项列布局（cols4）之后顺延按显示几何：同行四个选项
   assert.ok(legacy.size > 0, "未传显示几何时旧调用应复现阶梯（回归锁应保持有效）");
 });
 
+test("统一字号不折行上限：p55 Q1 D 选项略超时压到 11.55pt；下划线空行压太小应放弃（<80%）", () => {
+  const bd = { midEdge: 303.3, rightEdge: 557 };
+  // p55 i11 D 选项：宽 240.77pt，em≈21.25；栏中线可用 303.3-45.07=258.2 → min(240.77, 258.2)*1.02/21.25
+  const optD = unifiedNoWrapLimitPt(
+    [{ text: "D. 一个匀速直线运动与一个匀变速直线运动的合", bbox: [45.07, 268.8, 285.77, 279.9], em: 21.25 }],
+    bd,
+  );
+  assert.ok(Math.abs(optD - 11.556) < 0.05, `D 选项不折行上限应约 11.55pt，实际 ${optD}`);
+  // p55 Q4 下划线空行：宽 101.2pt，em≈12.5 → 8.26pt（相对目标 12.6pt 仅 65% < 80% ⇒ 调用方放弃本题统一）
+  const blankLine = unifiedNoWrapLimitPt(
+    [{ text: "\\_\\_\\_\\_", bbox: [306, 552, 407.2, 567], em: 12.5 }],
+    bd,
+  );
+  assert.ok(Math.abs(blankLine - 8.258) < 0.05, `下划线行上限应约 8.26pt，实际 ${blankLine}`);
+  assert.ok(blankLine < 12.6 * 0.8, "应低于放弃统一阈值");
+  // 二维公式行不参与限制
+  assert.equal(
+    unifiedNoWrapLimitPt([{ text: "$\\sqrt{\\frac{GM}{R}}$", bbox: [305, 500, 545, 515], em: 40 }], bd),
+    Infinity,
+  );
+});
+
 test("根号内是二维分式：.rad 必须块级化（inline-flex），上划线不得横穿分子（fb-20261217T051638-6kcr）", async () => {
   const { readFileSync } = await import("node:fs");
   const css = readFileSync(new URL("../stages/stages.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
@@ -335,4 +357,43 @@ test("已按原卷页图校准的内嵌图（imgPlaced）：不缩图，文字�
   assert.equal(a.style.whiteSpace, "normal", "压图文字应换行绕排（收窄 + 撑高）");
   assert.ok(parseFloat(a.style.width ?? "0") < (300.6 - 61.4) / 5.96, `文字应被收窄到图左缘：${a.style.width}`);
   assert.equal(a.style.height, "auto", "绕排行高度让内容撑开，由顺延处理后续块");
+});
+
+test("统一字号不把单行选项/题干顶出可用宽而折行（无新增 wrap-growth：2023 p55 Q1 D 选项）", () => {
+  // 2026-12-18 实测 p55 Q1：统一目标 12.6pt 时 D 选项 21.25em×12.6=267.8pt > 栏中线可用宽 258.2pt ⇒ 折成 2 行。
+  // 期望：统一字号压到「不折行上限」（~11.55pt），整题仍统一且不产生自适应换行。
+  const page = {
+    index: 54,
+    width: 596,
+    height: 823.3,
+    columns: 2,
+    blocks: [
+      { i: 0, kind: "text", bbox: [39.3, 135.7, 283.9, 150.1], text: "1.[安徽全国示范校2022联考]生活中的" },
+      { i: 1, kind: "text", bbox: [39.3, 156.6, 283.9, 171.1], text: "曲线运动随处可见,关于曲线运动,下列" },
+      { i: 2, kind: "text", bbox: [39.3, 177.6, 283.9, 192], text: "说法正确的是()" },
+      { i: 3, kind: "text", bbox: [45.1, 200.9, 285.8, 212.1], text: "A. 做曲线运动的物体速度大小一定是变化的" },
+      { i: 4, kind: "text", bbox: [45.1, 223.5, 285.8, 234.7], text: "B. 物体在变力作用下一定做曲线运动" },
+      { i: 5, kind: "text", bbox: [45.1, 246.2, 285.8, 257.3], text: "C. 做曲线运动的物体所受合力一定不为零" },
+      { i: 6, kind: "text", bbox: [45.1, 268.8, 285.8, 279.9], text: "D. 一个匀速直线运动与一个匀变速直线运动的合" },
+      { i: 7, kind: "text", bbox: [45.1, 291.4, 285.8, 302.6], text: "运动，一定是曲线运动" },
+    ],
+    questions: [{ id: "q1", number: "1", blocks: [0, 1, 2, 3, 4, 5, 6, 7], startsHere: true }],
+    discarded: [],
+    uncovered: [],
+    ocrFill: [],
+  };
+  const { wrap } = renderPaper(page as never, {
+    paneW: 760,
+    doc: "【4】2023版《高考必刷题合订本（新教材版）》-物理-OXR",
+  } as never);
+  const fonts: string[] = [];
+  for (let bi = 0; bi < 8; bi++) {
+    const node = findBlk(wrap as never, (n) => n.dataset.bi === String(bi))[0]!;
+    assert.equal(node.style.whiteSpace, undefined, `块 ${bi} 不应被触发自适应换行`);
+    const span = node.children.find((c) => c.tagName === "span");
+    fonts.push(span?.style.fontSize ?? "");
+  }
+  assert.equal(new Set(fonts).size, 1, `同题内字号应统一，实际：${fonts.join(" / ")}`);
+  const fs = parseFloat(fonts[0] ?? "0");
+  assert.ok(fs > 12 && fs < 16, `统一字号应落在不折行上限附近，实际 ${fs}px`);
 });

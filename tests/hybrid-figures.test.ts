@@ -66,3 +66,40 @@ test("cropRect：pt→栅格像素 + pad 且钳到图内", () => {
   assert.equal(edge.x, 0);
   assert.equal(edge.y, 0);
 });
+
+test("超大合并 Picture（多图并成一块）按候选簇扩边拆分裁剪，可服务多个候选", () => {
+  // Picture 像素 [532,357,930,558] @1000x1379 → pt ≈ [317.1,212.4,554.3,332.1]（237×120pt 超 170 上限）
+  const pics = [{ bbox: [532, 357, 930, 558] as [number, number, number, number] }];
+  const cands = [
+    { bbox: [384, 267, 437, 315] as [number, number, number, number] },
+    { bbox: [442, 267, 494, 315] as [number, number, number, number] },
+  ];
+  const m = matchHybridPictures({
+    candidates: cands,
+    pictures: pics,
+    existingImages: [[320, 266, 375, 316], [500, 267, 552, 316]],
+    pageSize: PAGE,
+    rasterSize: RASTER,
+  });
+  assert.equal(m.length, 2, `超大合并 Picture 应拆出 2 个候选，实得 ${JSON.stringify(m)}`);
+  // 裁剪框 = 候选簇扩边（两侧 2pt / 上 2pt / 下 16pt 包含 B/C 字母标注）
+  assert.deepEqual(m[0]!.bboxPt, [382, 265, 439, 337]);
+  assert.deepEqual(m[1]!.bboxPt, [440, 265, 496, 337]);
+  // 扩边后压到既有 image 块（如 D 图 [500,267,552,316]）时跳过
+  const blocked = matchHybridPictures({
+    candidates: cands,
+    pictures: pics,
+    existingImages: [[320, 266, 375, 316], [450, 265, 552, 345]],
+    pageSize: PAGE,
+    rasterSize: RASTER,
+  });
+  assert.equal(blocked.length, 1, "C 图裁剪框压到 D 图时应只保留 B 图");
+});
+
+test("超出 oversized 上限的 Picture 仍跳过", () => {
+  const cands = [{ bbox: [384, 267, 437, 315] as [number, number, number, number] }];
+  // 像素宽 900 → pt 536 > 320 上限
+  const pics = [{ bbox: [50, 300, 950, 560] as [number, number, number, number] }];
+  const m = matchHybridPictures({ candidates: cands, pictures: pics, existingImages: [], pageSize: PAGE, rasterSize: RASTER });
+  assert.equal(m.length, 0);
+});

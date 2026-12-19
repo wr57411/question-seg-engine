@@ -48,6 +48,12 @@ export interface HybridMatchOpts {
   maxAspect: number;
   /** 与既有 image 块 / qrcode 块重叠占 Picture 面积 >= 该值则跳过 */
   skipOverlap: number;
+  /** 免费 OXR 把多个小图（或图+图注）合并成一个超大 Picture（如 p24 237×120pt）时的上限与拆分裁剪留白（pt） */
+  oversizedMaxWidthPt: number;
+  oversizedMaxHeightPt: number;
+  oversizedPadSidePt: number;
+  oversizedPadTopPt: number;
+  oversizedPadBottomPt: number;
 }
 
 export const HYBRID_MATCH_DEFAULTS: HybridMatchOpts = {
@@ -60,6 +66,11 @@ export const HYBRID_MATCH_DEFAULTS: HybridMatchOpts = {
   minAspect: 0.5,
   maxAspect: 3.0,
   skipOverlap: 0.5,
+  oversizedMaxWidthPt: 320,
+  oversizedMaxHeightPt: 220,
+  oversizedPadSidePt: 2,
+  oversizedPadTopPt: 2,
+  oversizedPadBottomPt: 22,
 };
 
 export function overlapArea(a: number[], b: number[]): number {
@@ -87,6 +98,14 @@ export function matchHybridPictures(args: {
   const sy = args.pageSize.height / args.rasterSize.height;
   const out: HybridMatch[] = [];
   const used = new Set<number>();
+  /** 候选簇向外扩成裁剪框（含图下方字母标注，如 A/B/C/D），钳到页内 */
+  const padCandidate = (cand: number[]): [number, number, number, number] => {
+    const x0 = Math.max(0, cand[0]! - opts.oversizedPadSidePt);
+    const y0 = Math.max(0, cand[1]! - opts.oversizedPadTopPt);
+    const x1 = Math.min(args.pageSize.width, cand[2]! + opts.oversizedPadSidePt);
+    const y1 = Math.min(args.pageSize.height, cand[3]! + opts.oversizedPadBottomPt);
+    return [x0, y0, x1, y1];
+  };
   for (const c of args.candidates) {
     const candArea = (c.bbox[2] - c.bbox[0]) * (c.bbox[3] - c.bbox[1]);
     if (!(candArea > 0)) continue;
@@ -96,15 +115,34 @@ export function matchHybridPictures(args: {
       const pb: [number, number, number, number] = [p.bbox[0] * sx, p.bbox[1] * sy, p.bbox[2] * sx, p.bbox[3] * sy];
       const w = pb[2] - pb[0];
       const h = pb[3] - pb[1];
-      if (w < opts.minWidthPt || w > opts.maxWidthPt) return;
-      if (h < opts.minHeightPt || h > opts.maxHeightPt) return;
+      if (w <= 0 || h <= 0) return;
       const aspect = w / h;
       if (aspect < opts.minAspect || aspect > opts.maxAspect) return;
+      const oversized = w > opts.maxWidthPt || h > opts.maxHeightPt;
+      if (oversized && (w > opts.oversizedMaxWidthPt || h > opts.oversizedMaxHeightPt)) return;
+      if (!oversized && (w < opts.minWidthPt || h < opts.minHeightPt)) return;
       const pArea = w * h;
       const ov = overlapArea(c.bbox, pb);
       const candCov = ov / candArea;
+      if (candCov < opts.minCandidateCoverage) return;
+      if (oversized) {
+        // 合并大 Picture（免费 OXR 把多图/图注并成一块，常已包含付费已识别的图）：
+        // 只按候选簇裁剪，并检查扩边后的裁剪框不压既有 image/qrcode 块；同一大 Picture 可服务多个候选。
+        const crop = padCandidate(c.bbox);
+        // 扩边底部若戳到下一张既有图的顶边，收窄到其顶边前 1pt（避免把下一张图的轴标/图注切进来，如 p223）
+        for (const ib of args.existingImages) {
+          const xOv = Math.min(crop[2], ib[2]!) - Math.max(crop[0], ib[0]!);
+          if (xOv > 10 && ib[1]! >= c.bbox[3] - 1 && ib[1]! < crop[3]) crop[3] = Math.max(c.bbox[3], ib[1]! - 1);
+        }
+        const cropArea = (crop[2] - crop[0]) * (crop[3] - crop[1]);
+        if (!(cropArea > 0)) return;
+        for (const ib of args.existingImages) if (overlapArea(crop, ib) / cropArea >= opts.skipOverlap) return;
+        for (const qb of args.qrcodeBoxes ?? []) if (overlapArea(crop, qb) / cropArea >= opts.skipOverlap) return;
+        if (!best || candCov > best.coverage) best = { bboxPt: crop, candidateBbox: c.bbox, coverage: candCov };
+        return;
+      }
       const picCov = ov / pArea;
-      if (candCov < opts.minCandidateCoverage || picCov < opts.minPictureCoverage) return;
+      if (picCov < opts.minPictureCoverage) return;
       // 跳过已被付费 image 块覆盖的图（重复）
       for (const ib of args.existingImages) if (overlapArea(pb, ib) / pArea >= opts.skipOverlap) return;
       // 跳过二维码块（免费 OXR 只给 Picture，付费 SoMark 的 qrcode 块是更可靠的二维码位置）
@@ -113,12 +151,23 @@ export function matchHybridPictures(args: {
     });
     if (best) {
       out.push(best);
-      // 标记已使用的 picture（按 bboxPt 回查索引）
-      const idx = args.pictures.findIndex((p) => {
-        const pb = [p.bbox[0] * sx, p.bbox[1] * sy, p.bbox[2] * sx, p.bbox[3] * sy];
-        return pb.every((v, k) => Math.abs(v - best!.bboxPt[k]!) < 1e-6);
-      });
-      if (idx >= 0) used.add(idx);
+      // 普通 Picture 一个只能匹配一个候选；超大合并 Picture 可拆给多个候选（不标记 used）
+      const mat = best as HybridMatch;
+      const isOversized = (() => {
+        const idx = args.pictures.findIndex((p) => {
+          const pb = [p.bbox[0] * sx, p.bbox[1] * sy, p.bbox[2] * sx, p.bbox[3] * sy];
+          return pb.every((v, k) => Math.abs(v - mat.bboxPt[k]!) < 1e-6);
+        });
+        if (idx >= 0) return false; // 与 Picture 原框完全一致 → 普通匹配，不占 used 也行
+        return true; // 裁剪框来自候选扩边 → 超大拆分
+      })();
+      if (!isOversized) {
+        const idx = args.pictures.findIndex((p) => {
+          const pb = [p.bbox[0] * sx, p.bbox[1] * sy, p.bbox[2] * sx, p.bbox[3] * sy];
+          return pb.every((v, k) => Math.abs(v - best!.bboxPt[k]!) < 1e-6);
+        });
+        if (idx >= 0) used.add(idx);
+      }
     }
   }
   return out;

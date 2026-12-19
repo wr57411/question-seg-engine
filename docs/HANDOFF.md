@@ -1092,3 +1092,10 @@ layout.json / content_list.json
 
 ---
 
+**2026-12-19 B-125 全部闭合（`DECISIONS §149`）**：
+- 渲染：`stages/reconstruct.js` ① `reflowAroundImages` imgPlaced 单行块（bbox 高≤18pt）放不下先缩字装一行（`avail/ems`，下限 0.72× 且≥7pt）→ 2023 p62/p159/p190 的 5 条禁用补图解禁重导、无页底溢出；② `unifiedNoWrapLimitPt`（导出纯函数）+ `unifiedBodyFonts` 目标超「不折行上限」时 ≥80% 压到上限（p55 Q1 12.6→11.55pt），<80% 放弃本题统一（下划线空行）→ p55 wrap-growth 消除；2023 几何违规 281→152。
+- 混合补图：`scripts/lib/hybrid-figures.ts` 支持超大合并 Picture（≤320×220pt）按候选簇扩边拆图（左右 2/上 2/下 22pt、避让既有图、戳到下一图顶边收缩）；`scripts/hybrid-figures.ts` 候选/既有图忽略 `hybrid-*` 保证 --apply 幂等、自动创建缺失 corrections。2023 77 张（p24/p66/p223 各拆 2）；其余 4 册：2026 新高考版 3 / 教材基础练 51 / 高考基础练 25 / 27版主书 99（101 剔除 2 张公式碎片）。全部重导后逐册 `audit:geometry` 逐页/规则 0 新增。
+- 漏图检测：`scripts/lib/missing-figures.ts` 增加行内二维公式碎片过滤（小簇 ≤80×40pt、横向含于含 `\frac/\sqrt` 行、中心在行 ±12pt、重叠 ≥40%）；27版 p76 根式/ p64 分式误检的 2 张假图已从 corrections 移除（27版 corrections 99 条，无 disabled）；p76 不再溢出。漏图基线重登记 **1040**（2026 310 / 2023 61 / 教材 214 / 高考 57 / 27版 398）。
+- 几何基线收紧 666→**505**（2026 128 / 深度解析 32 / 2023 152 / 教材 64 / 6维 38 / 高考 35 / 27版 56）；对比 8bd6e1c 全部册 0 页新增（2023 −76 页、27版 −3 页）。
+- 单测：`tests/hybrid-figures.test.ts` 6 例、`tests/missing-figures.test.ts` 7 例、`tests/render-feedback-fixes.test.ts` 11 例；截图复核 p24/p55/p62/p159/p190/p76 与 4 册抽查页；`npm run check` 见当次提交凭证。
+- 遗留：仍存在 p62/p159/p190 等既有 wrap-growth/page-overflow（旧基线内、非本轮新增，B-123 跟踪）；B-124 余量候选待逐页核对。

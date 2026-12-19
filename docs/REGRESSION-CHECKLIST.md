@@ -85,6 +85,7 @@
 | 2026-12-18 | fb #30（`fb-20261217T061655-zfzc`）p16 回归：D 选项折行→顺延把 q6 推出页底裁切 | KaTeX 公式宽 1~3% 触发 `availPt*1.02+1` 折行分支；旧几何红线无折行增长/页底裁切，审计字体未就绪采样假绿 | `reconstruct.js#appendBlockNodes` 轻微超出（≤15%，右栏选项/非统一字号）缩字装一行不折行；新增 `wrap-growth`/`page-overflow` 不变量 + 变异自检；`audit-geometry.ts` 等 fonts.ready+两帧 rAF、CDP 超时、每册独立 Chrome；`daily` 体检 `inlineImageMissed` | `tests/geometry-invariants.test.ts`（两规则注入+合法收窄豁免）+ `npm run check` EXIT 0（904 例，凭证 `c0952270edd19d08`，audit:geometry 2106 页 0 新增） |
 | 2026-12-18 | fb #31（`fb-20261218T023939-rx70`）2023 合订本 p31 第4/5题配图缺失 | **非代码回归**：`oxr-response.json page_num=30` 仅 3 个图 URL（Q1/Q2 figure + Q3 choice 内嵌图），Q4/Q5 图无任何块/URL；12-16 备份同 3 图；旧门禁盲区（raw choice bbox 盖住图区） | `corrections/【4】…-OXR.json` 两条 `insert img`（150dpi 页图裁图）+ `imgPlaced` 透传（src/profile corrections/types/export-stages） | `audit:missing-figures`（`scripts/missing-figure-baseline.json`）+ `tests/missing-figures.test.ts` + 截图/`audit:geometry` 0 新增 |
 | 2026-12-18 | fb #32（`fb-20261218T054739-3laz`）2023 合订本 p35 第9题 / p36 第5题配图缺失 | 同 #31：OXR 上游漏图（无 figure 块/URL）；且检测器二维公式宿主阈值 15% 把 Q5 图（选项含 `\sqrt{3}` 覆盖 21%）误杀 | `corrections/【4】…-OXR.json` 两条 `insert img` + `imgPlaced`；`scripts/lib/missing-figures.ts` 阈值 15%→60% | 单测补「浅重叠不得误杀」+ 基线重登记；截图/`audit:geometry` 0 新增 |
+| 2026-12-19 | B-125 闭合：另一 4 册混合补图 rollout + p62/p159/p190 溢出 + p24 拆图 + p76 公式碎片假图 + p55 统一字号新折行 | 免费 OXR 把行内二维公式误检成 Picture（p76/p64）；p55 消除裁切回退后统一字号 12.6pt 使 D 选项超栏宽；绕排单行块折行挤页底 | `stages/reconstruct.js`（imgPlaced 单行缩字 + `unifiedNoWrapLimitPt` 上限）；`scripts/lib/hybrid-figures.ts`（超大拆图）；`scripts/lib/missing-figures.ts`（公式碎片过滤）；2026/教材/高考/27版 corrections 自动补图（3/51/25/99） | 逐册 `audit:geometry` 0 页新增（基线 666→505）；漏图基线 1040；截图复核；`tests/hybrid-figures` 6 / `missing-figures` 7 / `render-feedback-fixes` 11 |
 
 ## 4. 重点维护书籍自动更新（`npm run key-books:update`）
 
@@ -121,7 +122,7 @@
   `new-overlap`（原 bbox 不重叠而显示框大面积重叠）、
   `wrap-growth`（原单行块 bbox 高 ≤22pt，显示高 >1.55× 原高且显示宽未收窄 ⇒ 折行增长；合法绕排收窄豁免；2026-12-18 反馈 #30 扩围）、
   `page-overflow`（任何显示块越出页底/页右 >1.5pt；内容被 `.canvas{overflow:hidden}` 裁切；2026-12-18 扩围）。
-- **基线**：`scripts/geometry-baseline.json`（2026-12-18 扩围后登记既有遗留 **666** 条：wrap-growth 484 / page-overflow 182；旧 6 条规则 0；分布 2026新高考版 128 / 深度解析 32 / 2023 合订本 307 / 教材基础练 64 / 6维解析册 38 / 高考基础练 35 / 27版主书 62；治理跟踪 B-123）。新增违规 = exit 1（列出前 40 条 + `tmp/geometry-audit/report.json`）；违规减少 = 提示用 `--update-baseline` 收紧；**不得**未查明原因直接洗白。
+- **基线**：`scripts/geometry-baseline.json`（2026-12-19 收紧后登记既有遗留 **505** 条（原 666；2023 合订本 307→152、27版主书 62→56，其余不变：2026新高考版 128 / 深度解析 32 / 2023 合订本 152 / 教材基础练 64 / 6维解析册 38 / 高考基础练 35 / 27版主书 56）；逐册与原基线对比 0 页新增；治理跟踪 B-123）。新增违规 = exit 1（列出前 40 条 + `tmp/geometry-audit/report.json`）；违规减少 = 提示用 `--update-baseline` 收紧；**不得**未查明原因直接洗白。
 - **自检防死门**：每次审计先跑内置变异自检（合成页注入 7 类违规，逐一必须被抓；否则 exit 3）。采样前等 `document.fonts.ready` + 两帧 rAF（防 KaTeX 字体异步折行假绿）；每册独立起停 Chrome + CDP 120s 超时（防第 6 册起浏览器膨胀挂死）；缺 Chrome/服务 exit 2。
 - **属性测试**：`tests/geometry-invariants.test.ts`（`layoutOptionGroup` 40 随机组同行/不重叠；`planOverflowShifts` 恒等律 60 随机组零位移、撑高只等量下推同栏后续块；检查器 5 类注入必抓/容差边界/cols2 对齐/marker 豁免）。
 - **环境**：需要本机 Chrome（`CHROME_PATH` 可指定）；无 Chrome 或服务起不来 exit 2（显式红，不静默绿）。

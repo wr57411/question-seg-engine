@@ -109,6 +109,29 @@ test("跨行二维公式（宿主文本块含 \\frac/\\sqrt）不误报", () => 
   assert.equal(findMissingFigures(r, { ...PAGE, blocks: [optLine] }).length, 1);
 });
 
+test("行内二维公式被误当 Picture 的小碎片（≤80×40pt 落在含 \\frac/\\sqrt 行内）不误报", () => {
+  // 27版主书 p76/p64 实测形态：免费 OXR 把行内根式/分式框成 Picture；字节检测须排除这一形态
+  const r = blank();
+  // 84×56px ≈ 50×33pt（1000×1400 → 596×820.9）
+  drawFigure(r, 400, 400, 84, 56);
+  const bbox = findInkClusters(r, PAGE)[0]!.bbox;
+  const host = {
+    kind: "text",
+    text: "度大小为 $\\sqrt{\\frac{GM}{R+h_1}}$",
+    bbox: [bbox[0] - 8, bbox[1] + 5, bbox[2] + 60, bbox[1] + 28] as number[],
+  };
+  assert.equal(findMissingFigures(r, { ...PAGE, blocks: [host] }).length, 0, "行内公式碎片应排除");
+  // 同一几何位置若宿主行没有二维公式特征：仍是疑似漏图
+  const plainHost = { ...host, text: "普通说明文字，没有分式根式" };
+  assert.equal(findMissingFigures(r, { ...PAGE, blocks: [plainHost] }).length, 1);
+  // 尺寸超出碎片阈值（>80pt 宽）的真配图即使压过公式行也不排除（参考 p36 Q5）
+  const r2 = blank();
+  drawFigure(r2, 400, 400, 160, 80); // ≈95×47pt
+  const b2 = findInkClusters(r2, PAGE)[0]!.bbox;
+  const host2 = { kind: "text", text: "$\\frac{a}{b}$", bbox: [b2[0], b2[1] + 8, b2[2] + 40, b2[1] + 30] as number[] };
+  assert.equal(findMissingFigures(r2, { ...PAGE, blocks: [host2] }).length, 1);
+});
+
 test("基线稳定键：页号 + 四舍五入 bbox", () => {
   assert.equal(missingFigureKey(30, [469.1, 236.5, 537.0, 291.9]), "p30|469,237,537,292");
   assert.equal(missingFigureKey(0, [1.4, 2.6, 3.2, 4.5]), "p0|1,3,3,5");

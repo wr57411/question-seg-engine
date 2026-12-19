@@ -37,6 +37,10 @@ const argOf = (name: string, def = ""): string => {
 };
 
 const FREE_ENDPOINT = "https://free-oxr.somark.cn/api/v1/parse/sync";
+/** 本脚本此前写入的自动补图块（corrections auto:"free-oxr"）：计算候选/既有图时忽略，保证重跑幂等可复现 */
+const HYBRID_IMG_RE = /^hybrid-p\d+-\d+\.png$/;
+const withoutHybrid = <T extends { kind?: string; img?: string }>(blocks: T[] | undefined): T[] =>
+  (blocks ?? []).filter((b) => !(b.kind === "image" && typeof b.img === "string" && HYBRID_IMG_RE.test(b.img)));
 const FREE_MAX_BYTES = 9_800_000; // 免费档单文件上限 10MB（留余量）
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
@@ -134,7 +138,11 @@ async function main(): Promise<void> {
     const pgPath = join(dir, "pages", `page-${String(p.index + 1).padStart(3, "0")}.png`);
     if (!existsSync(pgPath)) continue;
     const raster = decodePngInk(readFileSync(pgPath));
-    const found = findMissingFigures(raster, { width: p.width, height: p.height, blocks: p.blocks }, MISSING_FIGURE_DEFAULTS);
+    const found = findMissingFigures(
+      raster,
+      { width: p.width, height: p.height, blocks: withoutHybrid(p.blocks) },
+      MISSING_FIGURE_DEFAULTS,
+    );
     if (found.length) candsByPage.set(p.index, found.map((f) => ({ bbox: f.bbox })));
   }
   console.log(
@@ -235,7 +243,9 @@ async function main(): Promise<void> {
     if (!cands?.length || !fp || !fp.pageSize?.w || !fp.pageSize?.h) continue;
     const pgPng = join(dir, "pages", `page-${String(p.index + 1).padStart(3, "0")}.png`);
     const raster = decodePngInk(readFileSync(pgPng));
-    const existing = (p.blocks ?? []).filter((b) => b.kind === "image" && Array.isArray(b.bbox)).map((b) => b.bbox as number[]);
+    const existing = withoutHybrid(p.blocks)
+      .filter((b) => b.kind === "image" && Array.isArray(b.bbox))
+      .map((b) => b.bbox as number[]);
     const matches = matchHybridPictures({
       candidates: cands,
       pictures: fp.pictures.map((bbox) => ({ bbox })),
@@ -285,8 +295,11 @@ async function main(): Promise<void> {
   if (flag("apply")) {
     const corrPath = join(ROOT, "corrections", `${doc}.json`);
     if (!existsSync(corrPath)) {
-      console.error(`缺少 corrections 文件：${corrPath}`);
-      process.exit(2);
+      // 该册此前没有 corrections 清单：自动创建（只含 auto:free-oxr 条目，后续人工修正可继续追加）
+      writeFileSync(
+        corrPath,
+        `${JSON.stringify({ docId: doc, generatedAt: new Date().toISOString(), basis: "混合补图自动生成（auto:free-oxr）；人工修正可继续追加", counts: { replace: 0, replace_text: 0, split: 0, replaceRegion: 0, insert: 0, total: 0 }, items: [] }, null, 2)}\n`,
+      );
     }
     const corr = JSON.parse(readFileSync(corrPath, "utf8")) as {
       items: Array<Record<string, unknown>>;
@@ -318,7 +331,7 @@ async function main(): Promise<void> {
     const countBy = (k: string): number => corr.items.filter((it) => it.kind === k).length;
     corr.counts = {
       replace: countBy("replace"),
-      replace_text: countBy("replace_text"),
+      replaceText: countBy("replace_text"),
       split: countBy("split"),
       replaceRegion: countBy("replace_region"),
       insert: countBy("insert"),

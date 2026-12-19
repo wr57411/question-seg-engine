@@ -1,14 +1,15 @@
 {
   "docId": "2026《高考必刷题•》新高考版",
-  "generatedAt": "2026-12-15T13:45:00+08:00",
+  "generatedAt": "2026-12-18T11:00:58.120Z",
   "basis": "回原卷页图核对（data/out/2026《高考必刷题•》新高考版/pages/page-238.png，书页 233；DECISIONS §104 同口径）",
   "counts": {
     "replace": 0,
-    "replaceText": 1,
     "split": 0,
-    "insert": 7,
-    "bodyHole": 6,
-    "total": 8
+    "replaceRegion": 0,
+    "insert": 10,
+    "total": 11,
+    "disabled": 0,
+    "replaceText": 1
   },
   "items": [
     {
@@ -123,6 +124,54 @@
       "from": "OXR 整块漏识：第1题四个图像选项（a-t/a-t/v-t/x-t 与 A-D 标注）在 OXR 响应中无任何块，页面对应区域空白（反馈 #10）",
       "verified": true,
       "evidence": "回原卷页图 pages/page-036.png 核对：第1题题干下方、第2题上方为四幅并排图像选项；从页图原样裁出 images/p036-q1-options.png（crop 394x133+92+421），bbox 换算为 pt 后按阅读顺序插回 q1 与 q2 之间"
+    },
+    {
+      "page": 119,
+      "kind": "insert",
+      "img": "hybrid-p119-1.png",
+      "bbox": [
+        86.4,
+        316.4,
+        163.3,
+        367.6
+      ],
+      "imgPlaced": true,
+      "auto": "free-oxr",
+      "from": "混合补图：付费 SoMark 漏图，免费 OXR Picture 检出并匹配疑似漏图簇（自动匹配，2026-12-18 对比实验 7/7 vs 0/7）",
+      "evidence": "free OXR Picture bbox→pt [86.4,316.4,163.3,367.6]；从原卷页图 pages/page-119.png 裁图 129x86+145+531（候选簇重叠 1）",
+      "verified": true
+    },
+    {
+      "page": 156,
+      "kind": "insert",
+      "img": "hybrid-p156-1.png",
+      "bbox": [
+        312.9,
+        285.4,
+        404.7,
+        359.9
+      ],
+      "imgPlaced": true,
+      "auto": "free-oxr",
+      "from": "混合补图：付费 SoMark 漏图，免费 OXR Picture 检出并匹配疑似漏图簇（自动匹配，2026-12-18 对比实验 7/7 vs 0/7）",
+      "evidence": "free OXR Picture bbox→pt [312.9,285.4,404.7,359.9]；从原卷页图 pages/page-156.png 裁图 154x125+525+479（候选簇重叠 0.99）",
+      "verified": true
+    },
+    {
+      "page": 231,
+      "kind": "insert",
+      "img": "hybrid-p231-1.png",
+      "bbox": [
+        333.8,
+        566.6,
+        464.3,
+        621.4
+      ],
+      "imgPlaced": true,
+      "auto": "free-oxr",
+      "from": "混合补图：付费 SoMark 漏图，免费 OXR Picture 检出并匹配疑似漏图簇（自动匹配，2026-12-18 对比实验 7/7 vs 0/7）",
+      "evidence": "free OXR Picture bbox→pt [333.8,566.6,464.3,621.4]；从原卷页图 pages/page-231.png 裁图 219x92+560+951（候选簇重叠 0.99）",
+      "verified": true
     }
   ]
 }

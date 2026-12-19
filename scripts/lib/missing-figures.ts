@@ -211,9 +211,31 @@ export function findMissingFigures(
     // 不能放宽到 15%：反馈 #32（2023 合订本 p36 第5题 四圆柱图）图块被选项行 bbox 带 \sqrt{3} 的
     // 块各覆盖 ~21% 就被误判成公式而漏报（真图被宿主公式过滤吃掉）。
     let hostMath = false;
+    const cw = c.bbox[2] - c.bbox[0];
+    const ch = c.bbox[3] - c.bbox[1];
+    const cy = (c.bbox[1] + c.bbox[3]) / 2;
     for (const tb of textBlocks) {
-      const cov = overlapArea(c.bbox, tb.bbox as number[]) / area;
-      if (cov >= 0.6 && TWO_D_MATH_RE.test(tb.text ?? "")) {
+      const tx = tb.bbox as number[];
+      const sm = tb.text ?? "";
+      const cov = overlapArea(c.bbox, tx) / area;
+      if (cov >= 0.6 && TWO_D_MATH_RE.test(sm)) {
+        hostMath = true;
+        break;
+      }
+      // 行内二维公式被免费 OXR 误当 Picture 的小碎片（2026-12-18：27版主书 p64 C/D 选项公式、p76 A 选项根式，
+      // 补图会叠在已有公式文字上）：小簇（≤80×40pt）、横向落在含 \frac/\sqrt 的行文本块内、
+      // 纵向穿过该行（中心 ±12pt）且与该行重叠 ≥40% 候选面积 ⇒ 视为公式碎片排除。
+      // 与 p36 Q5 配图（101×61pt 横向部分压过选项行 21%）和 p244 真小图（86×32pt 重叠 34%）区分。
+      if (
+        cw <= 80 &&
+        ch <= 40 &&
+        TWO_D_MATH_RE.test(sm) &&
+        c.bbox[0] >= tx[0]! - 3 &&
+        c.bbox[2] <= tx[2]! + 3 &&
+        cy >= tx[1]! - 12 &&
+        cy <= tx[3]! + 12 &&
+        cov >= 0.4
+      ) {
         hostMath = true;
         break;
       }

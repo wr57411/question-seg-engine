@@ -1,15 +1,14 @@
 {
   "docId": "【4】2023版《高考必刷题合订本（新教材版）》-物理-OXR",
-  "generatedAt": "2026-12-18T06:21:04.050Z",
+  "generatedAt": "2026-12-18T10:35:27.892Z",
   "basis": "2023版合订本题册 OXR 提取的反馈修复（fb-20261215T034826-krov / fb-20261215T035002-p440 / fb-20261216T234439-aijz / fb-20261216T234949-dbdr）：OXR 把含内嵌图的 choice 块整体返回时，内嵌图被按「横向并排 + 块左上角 + 30% 块宽」估算落位，导致 p16 第2题 C 选项公式图缩到 A 行、p16 第5题管示意图压在选项文字上、p18 第11题 v²-x 图压在 A/B 选项上且被缩到 70pt；且选项行按均分高度摆放，行距与标签/公式脱节。三条 replace_region 均逐行回原卷页图 pages/page-016.png / page-018.png 量墨迹边界后按原卷位置重排（保留原文文字，只改块切分与几何）；2026-12-18 新增 p31 第4/5题插图 insert（OXR 上游漏图，反馈 fb-20261218T023939-rx70；页图 150dpi 裁图回填）；2026-12-18 追加 p35 第9题、p36 第5题插图 insert（反馈 fb-20261218T054739-3laz；页图 150dpi 裁图回填，imgPlaced）",
   "counts": {
     "replace": 0,
-    "replace_text": 0,
     "split": 0,
     "replaceRegion": 4,
-    "insert": 75,
-    "total": 79,
-    "disabled": 5
+    "insert": 81,
+    "total": 85,
+    "replaceText": 0
   },
   "items": [
     {
@@ -411,6 +410,38 @@
       "verified": true
     },
     {
+      "page": 24,
+      "kind": "insert",
+      "img": "hybrid-p024-1.png",
+      "bbox": [
+        380.8,
+        263.9,
+        439.8,
+        338.4
+      ],
+      "imgPlaced": true,
+      "auto": "free-oxr",
+      "from": "混合补图：付费 SoMark 漏图，免费 OXR Picture 检出并匹配疑似漏图簇（自动匹配，2026-12-18 对比实验 7/7 vs 0/7）",
+      "evidence": "free OXR Picture bbox→pt [380.8,263.9,439.8,338.4]；从原卷页图 pages/page-024.png 裁图 99x125+639+443（候选簇重叠 1）",
+      "verified": true
+    },
+    {
+      "page": 24,
+      "kind": "insert",
+      "img": "hybrid-p024-2.png",
+      "bbox": [
+        438.7,
+        263.9,
+        497.1,
+        338.4
+      ],
+      "imgPlaced": true,
+      "auto": "free-oxr",
+      "from": "混合补图：付费 SoMark 漏图，免费 OXR Picture 检出并匹配疑似漏图簇（自动匹配，2026-12-18 对比实验 7/7 vs 0/7）",
+      "evidence": "free OXR Picture bbox→pt [438.7,263.9,497.1,338.4]；从原卷页图 pages/page-024.png 裁图 98x125+736+443（候选簇重叠 1）",
+      "verified": true
+    },
+    {
       "page": 26,
       "kind": "insert",
       "img": "hybrid-p026-1.png",
@@ -584,9 +615,7 @@
       "auto": "free-oxr",
       "from": "混合补图：付费 SoMark 漏图，免费 OXR Picture 检出并匹配疑似漏图簇（自动匹配，2026-12-18 对比实验 7/7 vs 0/7）",
       "evidence": "free OXR Picture bbox→pt [199.1,512.3,301.6,587.4]；从原卷页图 pages/page-062.png 裁图 172x126+334+860（候选簇重叠 1）",
-      "verified": true,
-      "disabled": true,
-      "disabledReason": "混合补图后该页新增页底溢出（audit:geometry page-overflow），先禁用该页自动补图，待渲染层支持缩字/限高后再启用（B-125）"
+      "verified": true
     },
     {
       "page": 63,
@@ -618,6 +647,38 @@
       "auto": "free-oxr",
       "from": "混合补图：付费 SoMark 漏图，免费 OXR Picture 检出并匹配疑似漏图簇（自动匹配，2026-12-18 对比实验 7/7 vs 0/7）",
       "evidence": "free OXR Picture bbox→pt [458.3,598.8,545.9,659.6]；从原卷页图 pages/page-065.png 裁图 147x102+769+1005（候选簇重叠 0.81）",
+      "verified": true
+    },
+    {
+      "page": 66,
+      "kind": "insert",
+      "img": "hybrid-p066-1.png",
+      "bbox": [
+        232.4,
+        315.8,
+        290.8,
+        392.1
+      ],
+      "imgPlaced": true,
+      "auto": "free-oxr",
+      "from": "混合补图：付费 SoMark 漏图，免费 OXR Picture 检出并匹配疑似漏图簇（自动匹配，2026-12-18 对比实验 7/7 vs 0/7）",
+      "evidence": "free OXR Picture bbox→pt [232.4,315.8,290.8,392.1]；从原卷页图 pages/page-066.png 裁图 98x128+390+530（候选簇重叠 1）",
+      "verified": true
+    },
+    {
+      "page": 66,
+      "kind": "insert",
+      "img": "hybrid-p066-2.png",
+      "bbox": [
+        72.7,
+        317,
+        131.1,
+        380.8
+      ],
+      "imgPlaced": true,
+      "auto": "free-oxr",
+      "from": "混合补图：付费 SoMark 漏图，免费 OXR Picture 检出并匹配疑似漏图簇（自动匹配，2026-12-18 对比实验 7/7 vs 0/7）",
+      "evidence": "free OXR Picture bbox→pt [72.7,317,131.1,380.8]；从原卷页图 pages/page-066.png 裁图 98x107+122+532（候选簇重叠 1）",
       "verified": true
     },
     {
@@ -986,9 +1047,7 @@
       "auto": "free-oxr",
       "from": "混合补图：付费 SoMark 漏图，免费 OXR Picture 检出并匹配疑似漏图簇（自动匹配，2026-12-18 对比实验 7/7 vs 0/7）",
       "evidence": "free OXR Picture bbox→pt [436.9,442.1,535.8,514.2]；从原卷页图 pages/page-159.png 裁图 166x121+733+742（候选簇重叠 0.99）",
-      "verified": true,
-      "disabled": true,
-      "disabledReason": "混合补图后该页新增页底溢出（audit:geometry page-overflow），先禁用该页自动补图，待渲染层支持缩字/限高后再启用（B-125）"
+      "verified": true
     },
     {
       "page": 159,
@@ -1004,9 +1063,7 @@
       "auto": "free-oxr",
       "from": "混合补图：付费 SoMark 漏图，免费 OXR Picture 检出并匹配疑似漏图簇（自动匹配，2026-12-18 对比实验 7/7 vs 0/7）",
       "evidence": "free OXR Picture bbox→pt [432.1,606.6,535.8,701.9]；从原卷页图 pages/page-159.png 裁图 174x160+725+1018（候选簇重叠 1）",
-      "verified": true,
-      "disabled": true,
-      "disabledReason": "混合补图后该页新增页底溢出（audit:geometry page-overflow），先禁用该页自动补图，待渲染层支持缩字/限高后再启用（B-125）"
+      "verified": true
     },
     {
       "page": 165,
@@ -1150,9 +1207,7 @@
       "auto": "free-oxr",
       "from": "混合补图：付费 SoMark 漏图，免费 OXR Picture 检出并匹配疑似漏图簇（自动匹配，2026-12-18 对比实验 7/7 vs 0/7）",
       "evidence": "free OXR Picture bbox→pt [434.5,358.6,558.5,436.1]；从原卷页图 pages/page-190.png 裁图 208x130+729+602（候选簇重叠 1）",
-      "verified": true,
-      "disabled": true,
-      "disabledReason": "混合补图后该页新增页底溢出（audit:geometry page-overflow），先禁用该页自动补图，待渲染层支持缩字/限高后再启用（B-125）"
+      "verified": true
     },
     {
       "page": 190,
@@ -1168,9 +1223,7 @@
       "auto": "free-oxr",
       "from": "混合补图：付费 SoMark 漏图，免费 OXR Picture 检出并匹配疑似漏图簇（自动匹配，2026-12-18 对比实验 7/7 vs 0/7）",
       "evidence": "free OXR Picture bbox→pt [193.7,495.6,301,594.5]；从原卷页图 pages/page-190.png 裁图 180x166+325+832（候选簇重叠 1）",
-      "verified": true,
-      "disabled": true,
-      "disabledReason": "混合补图后该页新增页底溢出（audit:geometry page-overflow），先禁用该页自动补图，待渲染层支持缩字/限高后再启用（B-125）"
+      "verified": true
     },
     {
       "page": 193,
@@ -1314,6 +1367,38 @@
       "auto": "free-oxr",
       "from": "混合补图：付费 SoMark 漏图，免费 OXR Picture 检出并匹配疑似漏图簇（自动匹配，2026-12-18 对比实验 7/7 vs 0/7）",
       "evidence": "free OXR Picture bbox→pt [209.2,256.7,283.7,331.8]；从原卷页图 pages/page-219.png 裁图 125x126+351+431（候选簇重叠 0.99）",
+      "verified": true
+    },
+    {
+      "page": 223,
+      "kind": "insert",
+      "img": "hybrid-p223-1.png",
+      "bbox": [
+        75.1,
+        32.2,
+        147.8,
+        119.2
+      ],
+      "imgPlaced": true,
+      "auto": "free-oxr",
+      "from": "混合补图：付费 SoMark 漏图，免费 OXR Picture 检出并匹配疑似漏图簇（自动匹配，2026-12-18 对比实验 7/7 vs 0/7）",
+      "evidence": "free OXR Picture bbox→pt [75.1,32.2,147.8,119.2]；从原卷页图 pages/page-223.png 裁图 122x146+126+54（候选簇重叠 1）",
+      "verified": true
+    },
+    {
+      "page": 223,
+      "kind": "insert",
+      "img": "hybrid-p223-2.png",
+      "bbox": [
+        172.8,
+        118.6,
+        256.3,
+        199.6
+      ],
+      "imgPlaced": true,
+      "auto": "free-oxr",
+      "from": "混合补图：付费 SoMark 漏图，免费 OXR Picture 检出并匹配疑似漏图簇（自动匹配，2026-12-18 对比实验 7/7 vs 0/7）",
+      "evidence": "free OXR Picture bbox→pt [172.8,118.6,256.3,199.6]；从原卷页图 pages/page-223.png 裁图 140x136+290+199（候选簇重叠 1）",
       "verified": true
     },
     {

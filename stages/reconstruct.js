@@ -370,6 +370,30 @@ export function mergeContext(p) {
  * @returns {(HTMLElement | null)[]}
  */
 /**
+ * 整题统一字号时「不把任何单行块顶出可用宽」的最大目标字号（pt）。纯函数便于回归锁。
+ * 与渲染循环同口径：选项跨中线可用到栏中线/右缘（保守不超过 bbox 宽）；其余按 bbox 宽；
+ * 绕排行（wl）与含二维公式的行不参与（它们由 reflow/wlCaps 另行约束）。
+ * @param {{ text?: string, bbox: number[], em: number, wl?: boolean }[]} lines
+ * @param {{ midEdge: number, rightEdge: number }} bd
+ */
+export function unifiedNoWrapLimitPt(lines, bd) {
+  let lim = Infinity;
+  for (const x of lines) {
+    if (x.wl || hasTwoDimensionalMath(x.text ?? "")) continue;
+    const bwPt = x.bbox[2] - x.bbox[0];
+    if (!(bwPt > 0) || !(x.em > 0)) continue;
+    let availPt = bwPt;
+    if (/^[A-D][.．、]/.test(String(x.text ?? "").trim())) {
+      const inRight = (x.bbox[0] + x.bbox[2]) / 2 >= bd.midEdge;
+      availPt = Math.min(bwPt, (inRight ? bd.rightEdge : bd.midEdge) - x.bbox[0]);
+    }
+    if (!(availPt > 0)) continue;
+    lim = Math.min(lim, (availPt * 1.02) / x.em);
+  }
+  return lim;
+}
+
+/**
  * 同一题内「正文字号统一」（fb-20261217T000234-gqpc，2026-12-17）。
  *
  * 问题：OXR 只有块框 bbox、没有块内每行精确行高；同一段正文里不同行的 bbox 高度
@@ -474,8 +498,22 @@ function unifiedBodyFonts(p, baseFont, canvasW, reflow = null) {
     target = Math.min(Math.max(target, lo), mx);
     if (!(target > 0)) continue;
     // 安全阀：估算统一后需要折行的块会撑高多少；若会把该栏底边推过页高（画布裁切），本题放弃统一
-    const targetPt = (target / canvasW) * p.width;
     const bd = columnBounds(p);
+    let targetPt = (target / canvasW) * p.width;
+    // 统一字号不得把单行正文/选项顶出可用宽而折行（2026-12-18：p55 Q1 D 选项 267.8>258.2 折行；
+    // p31 Q1 题干、p26 下划线行在混合补图消除裁切回退后暴露同源问题）。按渲染循环同口径算「不折行的
+    // 最大目标字号」：选项跨中线可用到栏中线/右缘，其余按 bbox 宽；二维公式/绕排行不参与。
+    // 目标略超（≥80%）→ 压到上限（整题仍统一、只略小，如 p55 Q1 12.6→11.55pt）；
+    // 差距太大（下划线空行 8.3pt）→ 放弃本题统一（保持原字号，不引入折行增长）。
+    const fitLimitPt = unifiedNoWrapLimitPt(
+      body.map((x) => ({ text: x.b.text, bbox: x.b.bbox, em: x.em, wl: x.wl })),
+      bd,
+    );
+    if (Number.isFinite(fitLimitPt) && targetPt > fitLimitPt) {
+      if (fitLimitPt < targetPt * 0.8) continue; // 压太小影响观感：放弃本题统一
+      targetPt = fitLimitPt;
+      target = fitLimitPt * (canvasW / p.width);
+    }
     let growthPt = 0;
     for (const x of body) {
       if (hasTwoDimensionalMath(x.b.text ?? "")) continue;
@@ -1445,7 +1483,23 @@ function reflowAroundImages(p, ignoreIcons = null) {
         // （maxBottom 848.8/838.8/828.6 > 820.4），9pt 时 maxBottom=814 且不裁切。
         // 间隙 4pt（原卷文字贴图较近）：多给文字 8pt 宽，仍保持 2 行不涨高度。
         const rightPlaced = Math.max(x0 + 16, ix0 - 4);
-        layout.set(b.i, { bbox: [x0, y0, rightPlaced, y1], fs: Math.min(fs, MIN_BODY_FS_PT), autoHeight: true });
+        const fsPlaced = Math.min(fs, MIN_BODY_FS_PT);
+        // 单行块（bbox 高 ≤18pt，选项行/正文单行）被图收窄后若一行放不下，先试**轻微缩字号装一行**，
+        // 避免折成多行撑高 → applyOverflowShifts 顺延把同栏后续块/页底内容挤出
+        // （2026-12-18 混合补图 p62/p159/p190 实测：选项行各涨 2 行 → 页底文本被裁；p35 Q9/p36 Q5 同源）。
+        // 下限 0.72×fsPlaced 且 ≥7pt；缩不下才退回 autoHeight 换行。
+        if (y1 - y0 <= 18) {
+          const emsPlaced = emForReflow(t);
+          const availW = rightPlaced - x0;
+          if (emsPlaced > 0 && emsPlaced * fsPlaced > availW + 0.5) {
+            const fitFs = availW / emsPlaced;
+            if (fitFs >= fsPlaced * 0.72 && fitFs >= 7) {
+              layout.set(b.i, { bbox: [x0, y0, rightPlaced, y1], fs: fitFs, autoHeight: true });
+              break;
+            }
+          }
+        }
+        layout.set(b.i, { bbox: [x0, y0, rightPlaced, y1], fs: fsPlaced, autoHeight: true });
         break;
       }
       const floorFs = Math.min(fs, MIN_BODY_FS_PT);
