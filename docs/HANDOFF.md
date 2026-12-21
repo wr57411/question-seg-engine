@@ -25,6 +25,27 @@
 
 ## 0. 当前交接（2026-12-14 · B-103 组卷页排版与成品页对齐已完成）
 
+**2026-12-21 反馈 #33/#34 三轮：剩余 B-120/B-124/B-127 收口（`DECISIONS §152`）**：
+- **p59 q9 叠印（`ghostDuplicateDrops`）**：`stages/block-dedup.js#mergePlan` 新增窄规则——单行短块（≤16pt、归一化≥6字）只与上一行底部轻微相交（overlap ≤0.5×块高）且文本等于上方连续两行拼接子串（且两行总长≥2×候选）→ 视为跨两行错位重复块跳过渲染；全库命中 16 处（均为重复块），p59 q9 block58 消失，原文 56/57 保留。
+- **B-120 行尾空括号双画（`redundantBracketDrops`）**：纯括号短块与同行文本尾（以 `（）/()` 结尾）重叠时跳过纯括号块；全库 2735 处双画消除（p85 等页面只剩行尾单对括号）。
+- **图内文字叠画 / `\smiles{}` 残留（`imageCoveredTextDrops` + `stripSmilesWrapper`）**：文本块 ≥80% 落在非内嵌图片块内则跳过渲染（全库 249 块，图本身已含文字；2026 深度解析 p34 题4 解析图 blocks 3–11 的 `\smiles{}`/公式碎片清掉，`final5-depth-p34.png` 审板只剩原图）；`stages/latex-display.js` 展示前剥离 `\smiles{...}` 包装（花括号不配对时仅剥命令名不吞内容），答案册/23曲线完整 formula 可正常 KaTeX 渲染。
+- **B-124 漏图三分类**：`scripts/lib/missing-figures.ts#classifyMissingFigure` 输出 `figure / formula / decoration`（页眉页脚带或小方块高密度=装饰、压公式文本行≥20% 或小簇紧邻公式=公式、其余=更像配图）；`audit:missing-figures` 文本/JSON 均带分类；5 册 1066 条分类：配图 307 / 公式 229 / 装饰 530（基线键不变，0 新增）。
+- **preflight 新鲜度绑定**：`scripts/regression-checks.ts#pipelineSourceMtimes` 导出；`scripts/preflight.ts` 对每册有 `stages.json+meta.json` 的目录追加判定「stages 快照早于任一数据管线源文件 → ⚠ 过期」，与 `regression:check` 的 `stale-snapshot` 同源（避免 questions 新鲜、stages 过期漏判）。
+- **验证**：`stages/reconstruct.js` 本轮未改；全量几何审计仍 **wrap-growth 235**、0 `page-overflow`；`npm run check` EXIT 0（939 tests / 939 pass，`tmp/review-20261221/check8.log`）；审板 `final5-depth-p34.png`、`final5-p59.png`、`final5-p85.png` 已核。
+
+**2026-12-21 反馈 #33/#34 二轮收尾：P1 渲染层基线收敛 + q6/p68 实样式达标（`DECISIONS §151`、`B-127`）**：
+- P1 `wrap-growth`：`stages/reconstruct.js` 左栏选项由「一律换行」改为允许 ≤7% 宽度误差轻微缩字（`canShrinkToFit=true, shrinkFloor=0.93`，仅真正 >7% 超宽才换行，fb #15/#27 锁定测试不变）→ 全量 `audit-geometry` 违规 332→**235**（全为 `wrap-growth`，其中 234 选项 + 1 p182 i39），无 `page-overflow`/`image-aspect`/`order-monotonic`；`scripts/geometry-baseline.json` 已收紧到 235。
+- #34 p68 q4：`reflowAroundImages` 增加「保原图绕排」预扫（单行块、非擦边、按图分组且同栏、按栏底 slack 门控），放不下才退回等比缩图。p68 q4 图片保持原生约 **100×78pt**（DOM 120×93px），选项同字号折行绕排；`applyOverflowShifts`/`renderInto` 增加 `allowWrap` 安全阀（越页底或裁切即回退 `renderInto(false,false)`），全量无溢出（p67/p82 等自动回退旧布局）。
+- #33 p59 q6：同上保原图绕排让前 4 行按原图宽度 `whiteSpace:normal` 折行（字号 15.09px 与后文 15.3px 基本一致，不再 9pt）；q7 下移后仍在画布内（余量约 9px，无 page-overflow）。p59 q9 上游重叠文本块叠印仍遗留。
+- 新增 `tests/render-feedback-fixes.test.ts` 末 2 例（密集文本绕图保原图同字号；栏底无余量退等比缩图）；`node --test` 24/24 过；`npm run check` EXIT 0（`tmp/review-20261221/check6.log`）。
+
+**2026-12-21 反馈 #33/#34 修复（`DECISIONS §150`、`B-126`）**：
+- #33 双绘重影：新增 `scripts/lib/formula-image-dup.ts`（判据：非 `imgPlaced`/非 `inline` image 块，框 26–130×24–40pt，与严格公式文本行重叠 ≥35%）→ 导出主链+profile 在 `guardNonQuestionContent` 前过滤 + `oxr-convert.ts` 上游删块；`StageSnapshot` 增 `formulaImageDups`；`regression-checks.ts` 新增 `formula-image-duplicate` 必为 0 门（`gates.json` T2）。10 册扫描仅 2026 新高考版命中 12 张全删，其余 0。p59 q6 前 4 行当时仍 9pt（题内字号不一致），已在二轮解决（见上）。
+- #34 图片留白：新增 `scripts/lib/trim-image-margins.ts`（纯 JS PNG 解码/编码 + CRC32，墨迹阈值 40/边距 1px/最小裁 3px，裁白边写 `<名>-t.png` 幂等保留原图；裁后 bbox 可按 k 等比收紧，框比===图比）；10 册重导统计 trimmed=**7241** / aspectFixed=12 / failed=0（savedPx 累计约 2.5 亿像素）。`stages/reconstruct.js#reflowAroundImages` 非 `imgPlaced` 分支：① 单行块零增长缩字（≥9pt 且 ≥0.5×fs，不折行不撑高）；② 兜底改为等比缩图并修复旧 `Math.max(4,…)` 导致的 4×4pt 框比失真；③ `planOverflowShifts` 修复 `origH+grown` 重复计量（`need = origTopPx + Math.max(origH,h) - nextTopPx`）与 1.5px 假撑高阈值（2026 单册 page-overflow 16→0）。换行方案因全量 page-overflow 162→307 被否决（注释留证）。
+- `scripts/lib/geometry-invariants.ts` 新增 `image-aspect`（框比 vs naturalWidth/Height 容差 2%）；`audit-geometry.ts` DOM 采集第 6 列 + 变异自检；`tests/geometry-invariants.test.ts` 加例。全量重导后 `audit:geometry`：**page-overflow 0 / image-aspect 0**，仅余 `wrap-growth` 332 与基线一致（`geo-reone.json`）。`scripts/lib/inline-image-place.ts` 增粗到细模板搜索（`depth` 参数，>4e7 次采样先 1/4 栅格再 ±邻域精搜），教材册导出 30min+→~3min，单测 4 过。
+- 基线演练：`regression-baseline.json` 刷新（`option-image-overlap` 138、`inline-image-at-origin` 12 等，均为裁边后 bbox 收紧引起的既有估算命中位移，教材 p19 截图复核显示文字实际绕排无压图；`stale-snapshot` 归零需重导全部 10 册，已 4 并发完成）；`missing-figure-baseline.json` 1040→1066（裁边后 bbox 收紧露出既有图边缘墨迹簇，非新漏图）。`npm run check` 结果见本轮最终 check 日志（`tmp/review-20261221/check4.log`）。
+- 遗留见 `docs/BACKLOG.md` `B-127`（p59 q9 上游重叠块、q6 绕排后页底余量偏小、剩余 P1/P2 清单、`\smiles{}` 残留 2026 深度解析 p34）；q6 字号与 p68 图偏小已于二轮解决（见上）。
+
 **2026-12-18 反馈 #29/#30 修复 + 系统性回归红线扩围（`DECISIONS §145`）**：
 - #29 p26 q7：`scripts/lib/inline-image-place.ts` 零依赖 PNG 解码 + 原卷页图模板匹配校准内嵌图（px×72/150=真实 pt；p26 图 132.5×66.2pt 原位置）。`inline`/`inlineHost`/`imgPlaced` 贯穿 oxr-convert→normalize→export-stages（profile 同步）；10 本共 569 张命中、6 张未匹配（保留旧估算，记 `stages.json.inlineImages.details`；`daily --meta-only` 体检计入 `inlineImageMissed`）。
 - `stages/reconstruct.js`：`imgPlaced` 图不缩图，文字收窄 autoHeight 换行 + 顺延；排除 ≤30×22pt 小图标与 em<4 短标签块（27版 p91/p191、2023 p283 误绕排修复）；自适应换行轻微超出（≤15%）改缩字装行不折行（p16 q6 不再被裁），左栏跨中线长选项保留换行。

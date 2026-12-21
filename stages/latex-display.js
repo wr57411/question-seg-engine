@@ -505,6 +505,45 @@ function displayTextChunk(s) {
 }
 
 /**
+ * 去掉 OXR 残留的 `\smiles{...}` 包装命令（不是真正的 SMILES）：只剥命令名与其成对花括号，
+ * 保留内部全部内容；花括号不成对时仅剥命令名，绝不吞内容。展示层专用。
+ * @param {string} text
+ * @returns {string}
+ */
+export function stripSmilesWrapper(text) {
+  if (!text || !text.includes("\\smiles")) return text;
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    const at = text.indexOf("\\smiles", i);
+    if (at === -1) { out += text.slice(i); break; }
+    out += text.slice(i, at);
+    let j = at + "\\smiles".length;
+    while (j < text.length && text[j] === " ") j++;
+    if (text[j] !== "{") { i = j; continue; }
+    // 找与 text[j] 配对的花括号
+    let depth = 0;
+    let k = j;
+    for (; k < text.length; k++) {
+      if (text[k] === "\\") { k++; continue; }
+      if (text[k] === "{") depth++;
+      else if (text[k] === "}") {
+        depth--;
+        if (depth === 0) break;
+      }
+    }
+    if (k < text.length && depth === 0) {
+      out += text.slice(j + 1, k);
+      i = k + 1;
+    } else {
+      out += text.slice(j); // 不成对：原样保留剩余（只去掉命令名）
+      i = text.length;
+    }
+  }
+  return out;
+}
+
+/**
  * 展示用美化（**会显示给用户的 HTML**；宽度/审计口径仍走 `prettifyLatex`）。
  * 结构与 `prettifyLatex` 同构，只把 `$...$` 段（及无 `$` 的整块公式）换成 KaTeX。
  * @param {string} text
@@ -512,7 +551,7 @@ function displayTextChunk(s) {
  */
 export function prettifyLatexForDisplay(text) {
   if (!text) return text;
-  text = collapseImmediateRepeat(text);
+  text = stripSmilesWrapper(collapseImmediateRepeat(text));
   let out = "";
   if (!text.includes("$")) {
     if (!LOOKS_LATEX.test(text)) return displayTextChunk(text);

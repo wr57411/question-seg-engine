@@ -112,6 +112,14 @@
       "rule": "全量测试 + 渲染/题号/锚点/可疑/配对审计 + check-stamp",
       "enforcedBy": "npm run check（tests/*.test.ts + audit:* + bank:all）",
       "fast": false
+    },
+    {
+      "id": "formula-image-duplicate",
+      "tier": "T2",
+      "rule": "公式裁图不得与文本 LaTeX 重复绘两遍（fb #33）：导出切题前按 scripts/lib/formula-image-dup.ts 判据移除（行内公式尺码 26–130×24–40pt + 严格公式文本重叠 ≥35% + 非校准/非内嵌图）；数据门 regression-checks 的 formula-image-duplicate 必须为 0",
+      "enforcedBy": "scripts/lib/formula-image-dup.ts + scripts/oxr-convert.ts + scripts/export-stages.ts（主链 + profile 受控差异）+ scripts/regression-checks.ts",
+      "fast": true,
+      "test": "tests/formula-image-dup.test.ts"
     }
   ]
 }

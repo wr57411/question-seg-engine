@@ -24,6 +24,8 @@ import { guardOcrFillPage } from "./lib/ocr-fill-guard.js";
 import { repairMissingChoiceOptions, type OptionRepairReport } from "./lib/ocr-option-repair.js";
 import { guardNonQuestionContent, type GuardReport } from "./lib/box-note-guard.js";
 import { placeInlineImages, type InlinePlaceReport } from "./lib/inline-image-place.js";
+import { filterFormulaDuplicateImages, type FormulaDupReport } from "./lib/formula-image-dup.js";
+import { trimSnapshotImageMargins, type ImageTrimReport } from "./lib/trim-image-margins.js";
 import { scanFormulaNoise, type FormulaNoiseReport } from "../src/formula.js";
 import type { BBox, IndexedBlock, ParsedBlock, ParsedDocument, SegmentationResult } from "../src/types.js";
 import {
@@ -263,6 +265,10 @@ export interface StageSnapshot {
   boxNoteGuard?: GuardReport | null;
   /** 内嵌图原位校准报告（原卷页图模板匹配；undefined = 未跑） */
   inlineImages?: InlinePlaceReport | null;
+  /** 公式裁图去重报告（fb #33：与文本 LaTeX 重复的免费 OXR Picture 已移除；null = 无命中） */
+  formulaImageDups?: FormulaDupReport | null;
+  /** 图片裁白边报告（fb #34：墨迹框外白边已裁、块 bbox 同步收紧；null = 未跑/无裁剪） */
+  imageTrim?: ImageTrimReport | null;
   /**
    * OCR 输入文件解析错误（文件存在但读不动/结构异常；文件缺失不算错误）。
    * 非空 = 题号补行/候选合并可能被跳过，meta 体检会显示。
@@ -454,6 +460,8 @@ export function buildStageSnapshot(
     ocrOptionRepairs: null,
     boxNoteGuard: null,
     inlineImages: null,
+    formulaImageDups: null,
+    imageTrim: null,
     /** OCR 输入解析错误：由 main() 在读取 OCR 产物后回填 */
     ocrInputErrors: [],
     pages,
@@ -1187,6 +1195,17 @@ function main(): void {
     );
   }
 
+  // 公式裁图去重（fb #33）：免费 OXR 把行内公式裁成 Picture、同时又给了 LaTeX 文本行 ⇒ 画两遍重影。
+  // 判据见 scripts/lib/formula-image-dup.ts（行内公式尺码 + 严格公式文本重叠 ≥35% + 非校准图/非内嵌图）。
+  // 必须在切题之前：删块后由后续流程统一重排下标；文本 LaTeX 原样保留。
+  const formulaDup: FormulaDupReport = filterFormulaDuplicateImages(doc);
+  if (formulaDup.removed > 0) {
+    console.log(
+      `  公式裁图去重 ${formulaDup.removed} 张（与文本 LaTeX 重复）：` +
+        formulaDup.pages.map((p) => `p${p.page + 1}×${p.hits.length}`).join(" "),
+    );
+  }
+
   // 非题目内容守卫（方框注释编号列表 / 封面目录宣传页）：只改块文本前缀，不删内容；
   // 必须在切题之前，否则假题已经产生。
   const boxGuard: GuardReport = guardNonQuestionContent(doc);
@@ -1216,6 +1235,7 @@ function main(): void {
   snapshot.ocrAnswerRepairs = answerRepairs;
   snapshot.ocrOptionRepairs = optionRepairs;
   snapshot.boxNoteGuard = boxGuard;
+  snapshot.formulaImageDups = formulaDup.removed > 0 ? formulaDup : null;
   // 先挂引用：后面候选合并若再发现 OCR 读取错误，会追加到同一数组（写快照前已全部发生）
   snapshot.ocrInputErrors = ocrInputErrors;
 
@@ -1375,6 +1395,17 @@ function main(): void {
     if (rep.placed + rep.missed > 0) {
       inlinePlaceNote = `  内嵌图原位校准：${rep.placed} 张已按原卷页图定位` + (rep.missed ? `；${rep.missed} 张未匹配（保留原估算，见 inlineImages.details）` : "");
     }
+  }
+  // ── 图片裁白边（fb #34，2026-12-21）：墨迹框外的白边既占版面又让图显小；裁图同时按同一比例
+  // 收块 bbox（框与图一起变小、长宽比不变）。必须在 placeInlineImages 之后、墨迹覆盖率之前。
+  const imageTrim = trimSnapshotImageMargins(snapshot, join(outDir, "images"));
+  snapshot.imageTrim = imageTrim.trimmed > 0 ? imageTrim : null;
+  if (imageTrim.trimmed > 0 || imageTrim.failed > 0) {
+    console.log(
+      `  图片裁白边：${imageTrim.trimmed} 张（裁掉 ${imageTrim.savedPx}px 白边）` +
+        (imageTrim.unchanged ? ` · 无需裁 ${imageTrim.unchanged}` : "") +
+        (imageTrim.failed ? ` · ⚠️ 失败保留原图 ${imageTrim.failed}（${imageTrim.failedItems.join("；")}）` : ""),
+    );
   }
   // 选项中线像素判定 + 墨迹覆盖率检查（Task 16）：**共用一次 renderGrayPages**。
   // T02 主路径是把判定注入 stages.json（展示层同步读 p.optionMiddle，禁止 fetch）；

@@ -22,6 +22,8 @@ export const GEOM_OVERLAP_MIN = 0.5;
 export const GEOM_SAME_WIDTH_TOL = 1.0;
 /** 原同物理行聚类容差（pt）：同物理行内 bbox top 差实测 ≤3.9pt，行间距 ≥~11pt。 */
 export const GEOM_ROW_TOL_PT = 4.0;
+/** 图片块显示框长宽比 vs 图片自然长宽比 的最大相对偏差（fb #34：偏差大 ⇒ contain 内嵌留白、图显小）。 */
+export const IMAGE_ASPECT_TOL = 0.02;
 
 export interface GeomBlockInput {
   i: number;
@@ -48,6 +50,8 @@ export interface GeomPageInput {
   optionGroups?: GeomOptionGroupDecl[] | undefined;
   /** 块 i → 显示框 [x0,y0,x1,y1]（pt）；缺项 = 该块未渲染（被覆盖/去重合并/开关隐藏等，合法）。 */
   rendered: Map<number, number[]>;
+  /** 图片块 i → 图片自然长宽比（naturalWidth/naturalHeight）；缺项 = 无数据（非图片/未加载），跳过 image-aspect 判 */
+  imageAspect?: Map<number, number> | undefined;
 }
 
 export interface GeometryViolation {
@@ -69,6 +73,7 @@ export const GEOMETRY_RULES = [
   "new-overlap",
   "wrap-growth",
   "page-overflow",
+  "image-aspect",
 ] as const;
 
 const fx = (n: number): string => (Math.round(n * 10) / 10).toFixed(1);
@@ -211,6 +216,23 @@ export function checkPageGeometry(page: GeomPageInput): GeometryViolation[] {
       dispW >= origW * 0.92
     ) {
       add("wrap-growth", `单行块折成多行：高 ${fx(origH)} → ${fx(dispH)}pt（原宽 ${fx(origW)}，显示宽 ${fx(dispW)} 未收窄）`, b.i);
+    }
+    // I8 image-aspect（fb #34，2026-12-21）：图片块显示框长宽比必须与图片自然长宽比一致（±2%）。
+    // 展示层 img 是 width/height:100% + object-fit:contain —— 框比图「瘦/胖」时整图被缩进框内、四周留白（图显小）。
+    // 反例：2026 p68 q1「图让位」只移左缘（102×81.5 → 42×81.5pt），框比 0.52 vs 图自然比 1.26。
+    if (b.kind === "image" && page.imageAspect && dispW > 0 && dispH > 0) {
+      const nat = page.imageAspect.get(b.i) ?? 0;
+      if (nat > 0) {
+        const boxAspect = dispW / dispH;
+        const dev = Math.abs(boxAspect / nat - 1);
+        if (dev > IMAGE_ASPECT_TOL) {
+          add(
+            "image-aspect",
+            `图片框 ${fx(dispW)}×${fx(dispH)}pt 长宽比 ${fx(boxAspect)} 与图自然比 ${fx(nat)} 偏差 ${fx(dev * 100)}%（contain 内嵌留白/图变小）`,
+            b.i,
+          );
+        }
+      }
     }
   }
 

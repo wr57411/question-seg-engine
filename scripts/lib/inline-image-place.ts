@@ -181,7 +181,7 @@ export interface MatchPoint {
  * 在页栅格 `win` 窗口内找模板最佳位置（NCC，零均值归一化，对亮度/对比度不敏感）。
  * 纯 JS、确定性；粗步长扫描 + 邻域细化。
  */
-export function matchTemplateInWindow(page: Raster, tpl: Raster, win: [number, number, number, number]): MatchPoint | null {
+export function matchTemplateInWindow(page: Raster, tpl: Raster, win: [number, number, number, number], depth = 0): MatchPoint | null {
   const x0 = Math.max(0, Math.floor(win[0]));
   const y0 = Math.max(0, Math.floor(win[1]));
   const x1 = Math.min(page.width - tpl.width, Math.floor(win[2]));
@@ -223,6 +223,38 @@ export function matchTemplateInWindow(page: Raster, tpl: Raster, win: [number, n
     return cov / (Math.sqrt(varp) * tnorm);
   };
   let best: MatchPoint = { x: x0, y: y0, score: -1 };
+  // 粗到细（性能）：整页搜索大模板时逐位置代价 = 位置数 × 采样数，教材册（138 张内嵌图、
+  // 页图 1000×1431）实测单图数分钟、整册 30min+。代价超阈值时先 1/4 栅格粗搜，
+  // 再回全分辨率在粗命中 ±(4×step) 邻域精搜（同口径 NCC，位置误差 ≤ 粗步长）。
+  const positions = Math.ceil((x1 - x0) / step + 1) * Math.ceil((y1 - y0) / step + 1);
+  if (depth < 1 && positions * samples.length > 4e7 && page.width >= 64 && page.height >= 64 && tpl.width >= 16 && tpl.height >= 16) {
+    const f = 4;
+    const cp = resizeInk(page, Math.max(8, Math.round(page.width / f)), Math.max(8, Math.round(page.height / f)));
+    const ctW = Math.max(4, Math.round(tpl.width / f));
+    const ctH = Math.max(4, Math.round(tpl.height / f));
+    if (ctW < cp.width && ctH < cp.height) {
+      const ct = resizeInk(tpl, ctW, ctH);
+      const cwin: [number, number, number, number] = [
+        Math.max(0, Math.floor((x0 * cp.width) / page.width)),
+        Math.max(0, Math.floor((y0 * cp.height) / page.height)),
+        Math.min(cp.width - ct.width, Math.ceil((x1 * cp.width) / page.width)),
+        Math.min(cp.height - ct.height, Math.ceil((y1 * cp.height) / page.height)),
+      ];
+      const cm = matchTemplateInWindow(cp, ct, cwin, depth + 1);
+      if (cm) {
+        const bx = Math.round((cm.x * page.width) / cp.width);
+        const by = Math.round((cm.y * page.height) / cp.height);
+        const pad = f * step + 4;
+        const sub: [number, number, number, number] = [
+          Math.max(x0, bx - pad),
+          Math.max(y0, by - pad),
+          Math.min(x1, bx + pad),
+          Math.min(y1, by + pad),
+        ];
+        return matchTemplateInWindow(page, tpl, sub, depth + 1);
+      }
+    }
+  }
   for (let y = y0; y <= y1; y += step) {
     for (let x = x0; x <= x1; x += step) {
       const sc = scoreAt(x, y);

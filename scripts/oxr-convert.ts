@@ -28,6 +28,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { emWidthOf, renderedTextOf } from "../stages/font-metrics.js";
+import { findFormulaDupImages } from "./lib/formula-image-dup.js";
 
 /** 试卷纸宽（pt）。与 MinerU layout.json 的 page_size[0] 同口径；150dpi 光栅 1243px ⇒ 596pt */
 const A4_WIDTH_PT = 596;
@@ -454,6 +455,8 @@ export async function convertOxrResponse(
   let lineTotal = 0;
   let blockTotal = 0;
   let imageBlocks = 0;
+  /** 公式裁图去重（fb #33）：与文本 LaTeX 重复的 Picture 块在源头（layout.json）即移除 */
+  let formulaDupDropped = 0;
   /** 走了 html 网格的表格块数（B-97，用于日志可见） */
   let tableHtmlBlocks = 0;
   let mergedBadgeTotal = 0;
@@ -781,6 +784,36 @@ export async function convertOxrResponse(
       }
     }
 
+    // 公式裁图去重（fb #33）：免费 OXR 常把行内公式裁成 Picture、同时又给带 LaTeX 的文本行。
+    // 判据见 scripts/lib/formula-image-dup.ts（行内公式尺码 + 严格公式文本重叠 ≥35% + 非内嵌图）；
+    // 源头（layout.json）就不落这张图，文本 LaTeX 原样保留 ⇒ 展示层不再画两遍。
+    {
+      const probe: { kind: string; bbox: number[]; text?: string; img?: string; inline?: boolean }[] = paraBlocks.map((pb) => {
+        if (pb.type === "image") {
+          const path = pb.blocks?.[0]?.lines?.[0]?.spans?.[0]?.image_path;
+          return { kind: "image", bbox: pb.bbox, ...(path ? { img: path } : {}), ...(pb.inline === true ? { inline: true } : {}) };
+        }
+        const txt = (pb.lines ?? [])
+          .map((l) => (l.spans ?? []).map((s) => String((s as { content?: string }).content ?? "")).join(""))
+          .join("\n");
+        return { kind: pb.type, bbox: pb.bbox, text: txt };
+      });
+      const hits = findFormulaDupImages(probe);
+      if (hits.length > 0) {
+        const drop = new Set(hits.map((h) => h.index));
+        const kept: OutBlock[] = [];
+        paraBlocks.forEach((pb, idx) => {
+          if (drop.has(idx)) {
+            if (pb.type === "image") imageBlocks--;
+            formulaDupDropped++;
+          } else kept.push(pb);
+        });
+        paraBlocks.length = 0;
+        paraBlocks.push(...kept);
+        opts.onProgress?.(`🧮 公式裁图去重：第 ${pageIdx + 1} 页移除 ${hits.length} 张（与文本 LaTeX 重复）`);
+      }
+    }
+
     const pageHPt = Number(((A4_WIDTH_PT * h) / (w || 1)).toFixed(1));
     pdfInfo.push({
       page_idx: pageIdx,
@@ -809,6 +842,10 @@ export async function convertOxrResponse(
       ),
     );
     opts.onProgress?.(`🔁 OXR 去重：合并 ${droppedTotal.length} 个重叠重复块（明细 oxr-dedupe.json）`);
+  }
+
+  if (formulaDupDropped > 0) {
+    opts.onProgress?.(`🧮 公式裁图去重合计：${formulaDupDropped} 张（fb #33，判据 scripts/lib/formula-image-dup.ts）`);
   }
 
   return {

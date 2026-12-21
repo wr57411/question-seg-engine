@@ -4,6 +4,7 @@
  */
 export function prettifyLatex(text: string): string;
 /** 展示用美化：公式交 KaTeX（vendored）；宽度模型/审计仍走 prettifyLatex。 */
+export function stripSmilesWrapper(text: string): string;
 export function prettifyLatexForDisplay(text: string): string;
 export function separateOptionMarks(text: string): string;
 export function spaceEmptyParens(text: string): string;

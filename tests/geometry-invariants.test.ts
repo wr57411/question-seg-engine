@@ -273,6 +273,25 @@ test("属性：撑高只向下顺延同栏后续块（等量）；不推前面�
   assert.ok(Math.abs(d0 - d1) < 0.01, `同栏后续块应等量下移：${d0}% vs ${d1}%`);
 });
 
+test("量纲单计：DOM 路径 rect 已是撑高后的显示高时，顺延量只算一次 grown（fb #33/#34 2026-12-21）", () => {
+  // 旧式 need = origTop + origH + grown - nextTop 在 rectH === h 时把 growth 算两遍
+  // （2026 p59 q6 实际增长 49pt 被顺延 92pt 把 q7 挤出页底）；本用例锁单计。
+  const blocks = [
+    { i: 0, bbox: [60, 100, 290, 110] }, // 撑高块：10 -> 22pt
+    { i: 1, bbox: [60, 120, 290, 130] },
+  ];
+  const { page, canvasH, toPx, ky } = pxPage(blocks);
+  const rectPx = new Map(blocks.map((b) => [b.i, toPx(b.bbox)]));
+  const grownH = 22 * ky;
+  rectPx.set(0, [rectPx.get(0)![0]!, rectPx.get(0)![1]!, rectPx.get(0)![2]!, rectPx.get(0)![1]! + grownH]);
+  const heightOf = (i: number): number => (rectPx.get(i)![3] ?? 0) - (rectPx.get(i)![1] ?? 0);
+  const tops = planOverflowShifts(page as never, { twoCol: false, mid: 300 }, canvasH, heightOf, (i) => rectPx.get(i) ?? null);
+  const base1 = ((rectPx.get(1)![1] ?? 0) / canvasH) * 100;
+  const shiftPt = (((tops.get(1) ?? base1) - base1) / 100) * page.height;
+  // 底边 122pt - 下一块顶 120pt = 净下推 2pt（旧实现会推 14pt）
+  assert.ok(Math.abs(shiftPt - 2) < 0.3, `净顺延应≈2pt，实际 ${shiftPt.toFixed(2)}pt`);
+});
+
 test("回归形态（p16 q1）：选项四块被顺延成阶梯 ⇒ option-rows 抓到（含 violationKey 稳定键）", () => {
   const p = cleanPage();
   const m = cloneRender(p.rendered);
@@ -309,4 +328,27 @@ test("新增规则：单行块折成多行 wrap-growth 与块越出页底 page-o
   r3[3] = 802;
   const ov = checkPageGeometry({ ...p, rendered: m3 }).filter((v) => v.rule === "page-overflow");
   assert.ok(ov.length >= 1, "显示框越过页高必须命中 page-overflow");
+});
+
+test("新增规则 image-aspect（fb #34）：图片框被缩窄/拉扁必被抓，等比显示不报", () => {
+  const pageWithImage = (disp: number[]): GeomPageInput => {
+    const p = cleanPage();
+    p.blocks.push({ i: 7, kind: "image", bbox: [380, 200, 440, 240] });
+    p.rendered.set(7, disp);
+    p.imageAspect = new Map([[7, 1.5]]);
+    return p;
+  };
+  // 等比（60×40 框，自然比 1.5）⇒ 零违规
+  assert.equal(checkPageGeometry(pageWithImage([380, 200, 440, 240])).filter((v) => v.rule === "image-aspect").length, 0);
+  // 图让位旧行为：只移左缘（60×40 → 30×40，框比 0.75 vs 自然比 1.5）⇒ 必抓
+  const bad = checkPageGeometry(pageWithImage([410, 200, 440, 240])).filter((v) => v.rule === "image-aspect");
+  assert.equal(bad.length, 1, "缩窄变形必须命中 image-aspect");
+  assert.ok(bad[0]!.detail.includes("偏差"), bad[0]!.detail);
+  // 等比缩小后的图（30×20，框比仍 1.5）⇒ 合法，不报
+  assert.equal(checkPageGeometry(pageWithImage([410, 200, 440, 220])).filter((v) => v.rule === "image-aspect").length, 0, "等比缩图合法");
+  // 无自然比数据（non-image/未加载）⇒ 跳过，不误报
+  const p2 = cleanPage();
+  p2.blocks.push({ i: 7, kind: "image", bbox: [380, 200, 440, 240] });
+  p2.rendered.set(7, [410, 200, 440, 240]);
+  assert.equal(checkPageGeometry(p2).filter((v) => v.rule === "image-aspect").length, 0);
 });

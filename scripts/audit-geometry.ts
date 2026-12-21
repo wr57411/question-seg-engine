@@ -77,6 +77,8 @@ function selfTestChecker(): string[] {
     { i: 4, bbox: [60, 112.9, 300, 117.9], kind: "text", text: "D. 10" },
     { i: 5, bbox: [60, 130, 300, 142], kind: "text", text: "下一题" },
     { i: 6, bbox: [60, 160, 300, 172], kind: "text", text: "再下一题" },
+    // fb #34：图片块（框 60×40pt，自然长宽比 1.5）
+    { i: 7, bbox: [380, 200, 440, 240], kind: "image" },
   ];
   const clean = new Map<number, number[]>([
     [0, [60, 50, 300, 62]],
@@ -86,6 +88,7 @@ function selfTestChecker(): string[] {
     [4, [240, 100, 285, 109]],
     [5, [60, 130, 300, 142]],
     [6, [60, 160, 300, 172]],
+    [7, [380, 200, 440, 240]],
   ]);
   const base: GeomPageInput = {
     doc: "__selftest__",
@@ -96,6 +99,7 @@ function selfTestChecker(): string[] {
     blocks,
     optionGroups: [{ start: 1, decision: "cols4" }],
     rendered: clean,
+    imageAspect: new Map([[7, 1.5]]),
   };
   const errs: string[] = [];
   const ok = checkPageGeometry(base);
@@ -157,6 +161,12 @@ function selfTestChecker(): string[] {
     if (r) {
       r[1] = 792;
       r[3] = 804;
+    }
+  });
+  expectRule("图片框被缩窄变形（fb #34 图让位只移左缘）", "image-aspect", (m) => {
+    const r = m.get(7);
+    if (r) {
+      r[0] = 405; // 60×40 → 35×40（框比 0.875 vs 图自然比 1.5）
     }
   });
   return errs;
@@ -308,8 +318,9 @@ interface StagesLike {
   pages?: RawPage[];
 }
 
-/** 采集一册成品页所有页的块显示框（归一化分数：x/宽、y/高）。返回 no → 块数组。 */
-async function collectDoc(cdp: Cdp, docId: string, pageCount: number): Promise<Map<number, Array<[number, number, number, number, number]>>> {
+/** 采集一册成品页所有页的块显示框（归一化分数：x/宽、y/高）+ 图片块的自然长宽比（0 = 非图片/未加载）。
+ *  返回 no → 块数组 [bi, x0, y0, x1, y1, naturalAspect]。 */
+async function collectDoc(cdp: Cdp, docId: string, pageCount: number): Promise<Map<number, Array<[number, number, number, number, number, number]>>> {
   const url = `http://127.0.0.1:${PORT}/final/?doc=${encodeURIComponent(docId)}`;
   await cdp.send("Page.navigate", { url });
   let last = -1;
@@ -355,22 +366,25 @@ async function collectDoc(cdp: Cdp, docId: string, pageCount: number): Promise<M
       const blks = [];
       for (const el of canvas.querySelectorAll('.blk[data-bi]')) {
         const r = el.getBoundingClientRect();
+        const im = el.querySelector('img');
+        const na = im && im.naturalWidth > 0 && im.naturalHeight > 0 ? Math.round((im.naturalWidth / im.naturalHeight) * 1e4) / 1e4 : 0;
         blks.push([Number(el.dataset.bi),
           Math.round((r.left - cr.left) / cr.width * 1e5) / 1e5,
           Math.round((r.top - cr.top) / cr.height * 1e5) / 1e5,
           Math.round((r.right - cr.left) / cr.width * 1e5) / 1e5,
-          Math.round((r.bottom - cr.top) / cr.height * 1e5) / 1e5]);
+          Math.round((r.bottom - cr.top) / cr.height * 1e5) / 1e5,
+          na]);
       }
       return [no, blks];
     }))`,
   );
-  const parsed = JSON.parse(raw) as Array<[number, Array<[number, number, number, number, number]> | null]>;
-  const out = new Map<number, Array<[number, number, number, number, number]>>();
+  const parsed = JSON.parse(raw) as Array<[number, Array<[number, number, number, number, number, number]> | null]>;
+  const out = new Map<number, Array<[number, number, number, number, number, number]>>();
   for (const [no, blks] of parsed) if (Array.isArray(blks)) out.set(no, blks);
   return out;
 }
 
-function pageInputOf(docId: string, p: RawPage, pageNo: number, renderedMap: Map<number, number[]>): GeomPageInput {
+function pageInputOf(docId: string, p: RawPage, pageNo: number, renderedMap: Map<number, number[]>, imageAspect?: Map<number, number>): GeomPageInput {
   const W = p.width;
   const H = p.height;
   // 同页块级重复的并集合并（展示层合法变换）：keep 块的期望几何是**两块 bbox 并集**，
@@ -397,6 +411,7 @@ function pageInputOf(docId: string, p: RawPage, pageNo: number, renderedMap: Map
     blocks: blocks0.map((b) => ({ ...b, bbox: mergedBbox.get(b.i) ?? b.bbox })),
     optionGroups: (p.optionMiddle?.groups ?? []).map((g) => ({ start: g.groupStart ?? -1, decision: g.decision })),
     rendered: renderedMap,
+    ...(imageAspect && imageAspect.size ? { imageAspect } : {}),
   };
 }
 
@@ -449,7 +464,7 @@ async function main(): Promise<number> {
       // 每册独立起停 Chrome（实测顺序审 5 册后 Chrome 内存膨胀，第 6 册 eval 无响应会无限挂住；
       // 单册进程 + Cdp.send 120s 超时 ⇒ 卡死显式报错不拖死全量审计）。
       const started = await startChrome();
-      let measured: Map<number, Array<[number, number, number, number, number]>>;
+      let measured: Map<number, Array<[number, number, number, number, number, number]>>;
       try {
         measured = await collectDoc(started.cdp, d.id, pages.length);
       } finally {
@@ -470,9 +485,13 @@ async function main(): Promise<number> {
         const W = p.width;
         const H = p.height;
         const rendered = new Map<number, number[]>();
-        for (const [bi, x0f, y0f, x1f, y1f] of list) rendered.set(bi, [x0f * W, y0f * H, x1f * W, y1f * H]);
+        const imageAspect = new Map<number, number>();
+        for (const [bi, x0f, y0f, x1f, y1f, na] of list) {
+          rendered.set(bi, [x0f * W, y0f * H, x1f * W, y1f * H]);
+          if (na && na > 0) imageAspect.set(bi, na);
+        }
         blocksN += rendered.size;
-        const input = pageInputOf(d.id, p, no, rendered);
+        const input = pageInputOf(d.id, p, no, rendered, imageAspect);
         opts += (input.optionGroups ?? []).filter((g) => g.decision === "cols4" || g.decision === "cols2").length;
         const vs = checkPageGeometry(input);
         for (const v of vs) {

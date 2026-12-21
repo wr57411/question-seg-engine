@@ -19,8 +19,10 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { pipelineSourceMtimes } from "./regression-checks.js";
 
 const STRICT = process.argv.includes("--strict");
+const ROOT = process.cwd();
 const OUT = "data/out";
 
 interface Row {
@@ -127,6 +129,26 @@ if (existsSync(OUT)) {
     }
     if (row.layoutBackend === undefined && existsSync(lPath)) {
       row.note = (row.note ? row.note + "；" : "") + "layout 无 _backend（被 dedup/fuse 改过）";
+    }
+    // 快照新鲜度绑定（B-127）：stages.json 是否早于数据管线源文件（与 regression:check 的
+    // stale-snapshot 同源 pipelineSourceMtimes，避免「questions 新鲜、stages 已过期」漏判）。
+    const sPath = join(dir, "stages.json");
+    const mPath2 = join(dir, "meta.json");
+    if (existsSync(sPath) && existsSync(mPath2)) {
+      try {
+        const m = JSON.parse(readFileSync(mPath2, "utf8")) as { build?: { builtAt?: string } };
+        const builtAt = Date.parse(m.build?.builtAt ?? "");
+        if (Number.isFinite(builtAt)) {
+          const srcs = pipelineSourceMtimes(ROOT, doc);
+          const newest = srcs.reduce((a, b) => (b.mtime > a.mtime ? b : a), { file: "", mtime: 0 });
+          if (newest.mtime > builtAt + 1000) {
+            row.stale = true;
+            row.note = (row.note ? row.note + "；" : "") + `快照 stages.json 早于 ${newest.file}（跑 npm run key-books:update）`;
+          }
+        }
+      } catch {
+        /* meta/stages 读不出时由上方 q/layout 判定负责 */
+      }
     }
     rows.push(row);
   }

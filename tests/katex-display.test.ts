@@ -80,3 +80,13 @@ test("展示层 innerHTML 不再直接使用宽度口径 prettifyLatex（结构�
     assert.equal(bad, null, `${rel} 不得把宽度口径 prettifyLatex 挂到 innerHTML：${bad}`);
   }
 });
+
+
+test("OXR 残留 \\smiles{} 包装：展示层剥离命令并正常渲染内部公式", async () => {
+  const { stripSmilesWrapper } = await import("../stages/latex-display.js");
+  const src = "$\\smiles{x\\sqrt{\\frac{g}{y_{2}-y_{1}}}}$";
+  assert.equal(stripSmilesWrapper(src), "$x\\sqrt{\\frac{g}{y_{2}-y_{1}}}$");
+  const html = prettifyLatexForDisplay(src);
+  assert.ok(html.includes("katex"), "应交给 KaTeX 渲染");
+  assert.ok(!html.includes("smiles"), "不得露出 smiles 命令名");
+});

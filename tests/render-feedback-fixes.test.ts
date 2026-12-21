@@ -397,3 +397,61 @@ test("统一字号不把单行选项/题干顶出可用宽而折行（无新增 
   const fs = parseFloat(fonts[0] ?? "0");
   assert.ok(fs > 12 && fs < 16, `统一字号应落在不折行上限附近，实际 ${fs}px`);
 });
+
+test("密集文本绕图且栏底有余量：保原图不缩、各块同字号绕排（fb #34 p68 q4）", () => {
+  const page = {
+    index: 67,
+    width: 596,
+    height: 851.4,
+    columns: 2,
+    blocks: [
+      { i: 0, kind: "text", bbox: [308, 126, 556, 137.5], text: "A. “地球同步轨道”处的重力加速度为 0" },
+      { i: 1, kind: "text", bbox: [308, 150, 556, 161.5], text: "B. 北斗二号卫星在“墓地轨道”和“同步轨道”" },
+      { i: 2, kind: "text", bbox: [308, 174, 556, 185.5], text: "C. 北斗二号卫星在“同步轨道”上的机械能比在" },
+      { i: 3, kind: "text", bbox: [308, 198, 556, 209.5], text: "D. “实践21号”卫星从“墓地轨道”返回“地球同" },
+      { i: 4, kind: "image", bbox: [450, 128, 550, 206], img: "orbit-t.png" },
+    ],
+    questions: [{ id: "q4", number: "4", blocks: [0, 1, 2, 3, 4], startsHere: true }],
+    discarded: [],
+    uncovered: [],
+    ocrFill: [],
+  };
+  const { wrap } = renderPaper(page as never, { paneW: 760 } as never);
+  const img = findBlk(wrap as never, (n) => n.className.includes("kind-image"))[0]!;
+  const width = ((550 - 450) / 596) * 100;
+  assert.ok(Math.abs(parseFloat(img.style.width ?? "0") - width) < 0.01, `图片不应缩窄：${img.style.width}`);
+  const fonts: string[] = [];
+  for (let bi = 0; bi < 4; bi++) {
+    const node = findBlk(wrap as never, (n) => n.dataset.bi === String(bi))[0]!;
+    assert.equal(node.style.whiteSpace, "normal", `块 ${bi} 应绕排换行`);
+    assert.equal(node.style.height, "auto", `块 ${bi} 高度应自适应`);
+    const span = node.children.find((c) => c.tagName === "span");
+    fonts.push(span?.style.fontSize ?? "");
+  }
+  assert.equal(new Set(fonts).size, 1, `绕排各块字号应一致：${fonts.join(" / ")}`);
+});
+
+test("栏底无余量时不启用保原图绕排：退回缩图兜底避免越页底", () => {
+  const page = {
+    index: 0,
+    width: 596,
+    height: 240,
+    columns: 2,
+    blocks: [
+      { i: 0, kind: "text", bbox: [308, 126, 556, 137.5], text: "A. “地球同步轨道”处的重力加速度为 0" },
+      { i: 1, kind: "text", bbox: [308, 150, 556, 161.5], text: "B. 北斗二号卫星在“墓地轨道”和“同步轨道”" },
+      { i: 2, kind: "text", bbox: [308, 174, 556, 185.5], text: "C. 北斗二号卫星在“同步轨道”上的机械能比在" },
+      { i: 3, kind: "text", bbox: [308, 198, 556, 209.5], text: "D. “实践21号”卫星从“墓地轨道”返回“地球同" },
+      { i: 4, kind: "image", bbox: [450, 128, 550, 206], img: "orbit-t.png" },
+      { i: 5, kind: "text", bbox: [308, 230, 556, 238], text: "贴底说明行" },
+    ],
+    questions: [{ id: "q4", number: "4", blocks: [0, 1, 2, 3, 4], startsHere: true }],
+    discarded: [],
+    uncovered: [],
+    ocrFill: [],
+  };
+  const { wrap } = renderPaper(page as never, { paneW: 760 } as never);
+  const img = findBlk(wrap as never, (n) => n.className.includes("kind-image"))[0]!;
+  const width = ((550 - 450) / 596) * 100;
+  assert.ok(parseFloat(img.style.width ?? "0") < width * 0.7, `无余量时图应走缩图兜底：${img.style.width}`);
+});

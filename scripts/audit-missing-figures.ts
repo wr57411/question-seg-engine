@@ -23,8 +23,10 @@ import { readKeyBooks } from "./key-books.js";
 import { decodePngInk } from "./lib/inline-image-place.js";
 import {
   MISSING_FIGURE_DEFAULTS,
+  classifyMissingFigure,
   findMissingFigures,
   missingFigureKey,
+  type MissingFigureClass,
   type MissingFigureOpts,
 } from "./lib/missing-figures.js";
 
@@ -49,6 +51,8 @@ interface ScanItem {
   w: number;
   h: number;
   density: number;
+  /** B-124 三分类：figure=更像真配图（优先核对）/ formula=公式碎片 / decoration=页眉页脚·二维码等 */
+  cls: MissingFigureClass;
 }
 interface ScanResult {
   doc: string;
@@ -77,7 +81,8 @@ export function scanDoc(docId: string, opts: MissingFigureOpts = MISSING_FIGURE_
       continue;
     }
     const raster = decodePngInk(readFileSync(pgPath));
-    const found = findMissingFigures(raster, { width: p.width, height: p.height, blocks: p.blocks }, opts);
+    const pageObj = { width: p.width, height: p.height, blocks: p.blocks };
+    const found = findMissingFigures(raster, pageObj, opts);
     for (const f of found) {
       const bbox: [number, number, number, number] = [
         Math.round(f.bbox[0] * 10) / 10,
@@ -92,6 +97,7 @@ export function scanDoc(docId: string, opts: MissingFigureOpts = MISSING_FIGURE_
         w: Math.round((bbox[2] - bbox[0]) * 10) / 10,
         h: Math.round((bbox[3] - bbox[1]) * 10) / 10,
         density: Math.round(f.inkDensity * 100) / 100,
+        cls: classifyMissingFigure(f, pageObj, opts),
       });
     }
     scanned++;
@@ -236,10 +242,14 @@ async function main(): Promise<number> {
     console.log("疑似漏图审计（原卷页图成块墨迹簇 vs 快照 image 块）\n");
     for (const d of report) {
       const tag = d.fresh.length ? "✗ 新增" : d.gone.length ? "↓ 改善" : "✓ 通过";
-      console.log(`  ${tag}  ${d.doc}  当前 ${d.current} / 基线 ${d.baseline}${d.skipped.length ? `  ⚠ 跳过 ${d.skipped.length} 页` : ""}`);
+      const cc = { figure: 0, formula: 0, decoration: 0 };
+      for (const it of d.items) cc[it.cls] += 1;
+      console.log(
+        `  ${tag}  ${d.doc}  当前 ${d.current} / 基线 ${d.baseline}${d.skipped.length ? `  ⚠ 跳过 ${d.skipped.length} 页` : ""}  分类：配图 ${cc.figure} / 公式 ${cc.formula} / 装饰 ${cc.decoration}`,
+      );
       for (const k of d.fresh.slice(0, 20)) {
         const it = d.items.find((x) => x.key === k);
-        console.log(`      + ${k}${it ? `  ${it.w}×${it.h}pt density=${it.density}` : ""}`);
+        console.log(`      + ${k}${it ? `  ${it.w}×${it.h}pt density=${it.density} [${it.cls}]` : ""}`);
       }
       if (d.fresh.length > 20) console.log(`      … 其余 ${d.fresh.length - 20} 条见 --json`);
       if (d.gone.length) console.log(`      ↓ 减少 ${d.gone.length} 条（确认后可 --update-baseline 收紧）`);

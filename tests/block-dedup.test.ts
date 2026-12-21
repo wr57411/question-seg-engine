@@ -13,6 +13,9 @@ import {
   DUP_Y_OVERLAP_MIN,
   MERGE_MIN_OVERLAP,
   crossBlockMerges,
+  ghostDuplicateDrops,
+  imageCoveredTextDrops,
+  redundantBracketDrops,
   dedupPlainText,
   isCrossBlockDuplicate,
   longestCommonSubstring,
@@ -194,4 +197,67 @@ test("longestCommonSubstring：基本用例", () => {
   assert.equal(longestCommonSubstring("abcde", "cdefg"), 3);
   assert.equal(longestCommonSubstring("", "abc"), 0);
   assert.equal(longestCommonSubstring("增大", "增大"), 2);
+});
+
+
+// ── 跨两行错位重复块（p59 q9 真实数据）─────────────────────────────────────
+test("p59 q9：错位重复短块被识别并跳过渲染，原文两行保留", () => {
+  // data/out/2026《高考必刷题•》新高考版/stages.json pages[58] blocks 56/57/58
+  const blk56 = { i: 56, kind: "text", bbox: [312.8, 628.7, 556.3, 640.7], text: "的半径为 $R$，引力常量为 $G$。则下列说法正" };
+  const blk57 = { i: 57, kind: "text", bbox: [312.8, 646.0, 556.3, 658.0], text: "确的是：（）" };
+  const ghost = { i: 58, kind: "text", bbox: [318.6, 655.2, 437.1, 665.2], text: "G，则下列说法正确的是" };
+  assert.deepEqual([...ghostDuplicateDrops([blk56, blk57, ghost])], [58]);
+  const plan = mergePlan([blk56, blk57, ghost]);
+  assert.equal(plan.drop.has(58), true);
+  assert.equal(plan.drop.has(56), false);
+  assert.equal(plan.drop.has(57), false);
+});
+
+test("错位重复块反例：正常续行不得被误判", () => {
+  const a = { i: 1, kind: "text", bbox: [10, 100, 200, 112], text: "第一行正常文字内容" };
+  const b = { i: 2, kind: "text", bbox: [10, 114, 200, 126], text: "第二行正常文字内容" };
+  const c = { i: 3, kind: "text", bbox: [10, 128, 120, 138], text: "第三行正常文字内容" };
+  assert.equal(ghostDuplicateDrops([a, b, c]).size, 0);
+});
+
+
+// ── B-120 行尾空括号 + 独立纯括号短块双画 ───────────────────────────────────
+test("B-120：行文本尾已有空括号时，同行纯括号短块被跳过", () => {
+  const line = { i: 38, kind: "text", bbox: [43, 293, 294, 306], text: "断正确的是 （ ）" };
+  const br = { i: 39, kind: "text", bbox: [215, 293, 235, 306], text: "()" };
+  assert.deepEqual([...redundantBracketDrops([line, br])], [39]);
+  const plan = mergePlan([line, br]);
+  assert.equal(plan.drop.has(39), true);
+  assert.equal(plan.drop.has(38), false);
+});
+
+test("B-120 反例：行文本不含括号或括号块独立成行 → 不丢", () => {
+  const line = { i: 1, kind: "text", bbox: [43, 293, 294, 306], text: "普通正文没有括号" };
+  const br = { i: 2, kind: "text", bbox: [215, 293, 235, 306], text: "()" };
+  assert.equal(redundantBracketDrops([line, br]).size, 0);
+  const line2 = { i: 3, kind: "text", bbox: [43, 400, 294, 413], text: "答案为（）" };
+  const br2 = { i: 4, kind: "text", bbox: [215, 293, 235, 306], text: "()" };
+  assert.equal(redundantBracketDrops([line2, br2]).size, 0);
+});
+
+
+// ── 图内文字叠画（2026 深度解析 p34 题4 图 + \smiles 碎片）─────────────────
+test("p34：落在图片块内的公式碎片文本块跳过渲染，图片保留", () => {
+  const img = { i: 2, kind: "image", bbox: [37.3, 65.5, 281.0, 153.6], text: "[图片]" };
+  const t3 = { i: 3, kind: "text", bbox: [144.0, 77.0, 277.4, 84.0], text: "$\\smiles{$\\uparrow..." };
+  const t4 = { i: 4, kind: "text", bbox: [144.0, 87.1, 277.4, 94.2], text: "nd{array}\\Rightarrow B$..." };
+  const outside = { i: 12, kind: "text", bbox: [31.3, 166.3, 63.3, 174.0], text: "A 正确." };
+  const drops = imageCoveredTextDrops([img, t3, t4, outside]);
+  assert.equal(drops.has(3), true);
+  assert.equal(drops.has(4), true);
+  assert.equal(drops.has(12), false);
+  const plan = mergePlan([img, t3, t4, outside]);
+  assert.equal(plan.drop.has(3), true);
+  assert.equal(plan.drop.has(2), false);
+});
+
+test("图内文字叠画反例：内嵌图不吞正文块", () => {
+  const img = { i: 1, kind: "image", bbox: [10, 10, 100, 100], text: "[图片]", inline: true };
+  const txt = { i: 2, kind: "text", bbox: [20, 20, 80, 32], text: "正文文字" };
+  assert.equal(imageCoveredTextDrops([img, txt]).size, 0);
 });

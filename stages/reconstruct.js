@@ -553,16 +553,17 @@ function unifiedBodyFonts(p, baseFont, canvasW, reflow = null) {
  * @param {boolean} [showOcr]
  * @param {boolean} [showCorrections]
  * @param {boolean} [allowFontUnify] 是否允许题内字号统一（安全阀回退时传 false）
- * @param {(() => void) | null} [onUnifyClip] 统一导致块被画布裁切时的回退回调
+ * @param {(() => void) | null} [onUnifyClip] 统一/绕排导致块被画布裁切时的回退回调
+ * @param {boolean} [allowWrap] 是否允许新「保原图绕排」分支（裁切回退时传 false）
  * @returns {(HTMLElement | null)[]}
  */
-export function appendBlockNodes(c, p, canvasW, baseFont, mergeCtx, doc = "", candidateStyle = true, showOcr = true, showCorrections = candidateStyle, allowFontUnify = true, onUnifyClip = null) {
+export function appendBlockNodes(c, p, canvasW, baseFont, mergeCtx, doc = "", candidateStyle = true, showOcr = true, showCorrections = candidateStyle, allowFontUnify = true, onUnifyClip = null, allowWrap = true) {
   // ── 表格（DECISIONS §76）──
   // 表格块自带 bbox（就是表格整块框）。被这个框**完整覆盖**的其它行块，其文本已由网格呈现
   // ⇒ 不再重复画（否则网格上叠一层压平文字，正是用户看到的「几行乱字」）。
   // 判据是**几何包含**（确定性），不是"猜哪些块属于表格"。
   const markerIcons = hasLayoutRule(doc, "question-marker-icon") ? findMarkerIcons(p) : null;
-  const reflow = ENABLE_IMAGE_REFLOW ? reflowAroundImages(p, markerIcons ? markerIcons.icons : null) : new Map();
+  const reflow = ENABLE_IMAGE_REFLOW ? reflowAroundImages(p, markerIcons ? markerIcons.icons : null, allowWrap) : new Map();
   // 页内选择题基准字号（用户 2026-11-26）：取本页所有「A./B./C./D. 开头」的选项块，
   // 各自按行高模型算字号后取中位数 ⇒ 整页选项统一字号，不再逐行被「框宽÷字宽」夹小。
   // 逐行夹会让同类选项字号不一致（第22页题4：A/B/C 2.70px vs D 3.15px），根源是内容长度不同。
@@ -727,6 +728,7 @@ export function appendBlockNodes(c, p, canvasW, baseFont, mergeCtx, doc = "", ca
       // 「右栏选项/非选项」装不下一点时可以就缩字号，避免折行顺延；
       // 左栏跨中线的长选项仍走原「自适应换行」设计（fb #15/#27：允许越过栏中线换行）。
       let canShrinkToFit = unifiedPx === undefined;
+      let shrinkFloor = 0.85;
       if (markerShift > 0) {
         availPt = renderBase.bbox[2] - renderBase.bbox[0];
       } else if (isOption && colCtx.twoCol) {
@@ -734,7 +736,12 @@ export function appendBlockNodes(c, p, canvasW, baseFont, mergeCtx, doc = "", ca
         const bx1 = b.bbox[2];
         const inRight = (bx0 + bx1) / 2 >= colCtx.mid;
         availPt = (inRight ? colCtx.bounds.rightEdge : colCtx.bounds.midEdge) - bx0;
-        if (!inRight) canShrinkToFit = false;
+        // 左栏选项仍允许跨中线长选项换行（fb #15/#27 测试锁），但仅因 1~7% 宽度误差
+        // 就换行会平白多出一行（wrap-growth）：小幅超出也用缩字号装一行。
+        if (!inRight) {
+          canShrinkToFit = true;
+          shrinkFloor = 0.93;
+        }
       } else if (unifiedPx !== undefined) {
         availPt = b.bbox[2] - b.bbox[0];
       }
@@ -749,7 +756,7 @@ export function appendBlockNodes(c, p, canvasW, baseFont, mergeCtx, doc = "", ca
           // 折行会把同栏后续块整体推下（p16 q4 D 选项 → q5/q6 阶梯下移 → q6 被页底裁掉）。
           // 折行只留给真正放不下的长行（如跨栏长选项）。
           const fitPx = (availPt * 0.985 * fontPx) / needPt;
-          if (canShrinkToFit && fitPx >= fontPx * 0.85) {
+          if (canShrinkToFit && fitPx >= fontPx * shrinkFloor) {
             const tspanFit = /** @type {HTMLElement | null} */ (typeof node.querySelector === "function" ? node.querySelector(".txt") : null);
             if (tspanFit) tspanFit.style.fontSize = `${fitPx}px`;
           } else {
@@ -792,7 +799,7 @@ export function appendBlockNodes(c, p, canvasW, baseFont, mergeCtx, doc = "", ca
     if (n) n.dataset.bi = String(i); // 块索引 = p.blocks 下标（stages.json 的 i）
   });
   for (const n of nodes) if (n) c.append(n);
-  applyOverflowShifts(c, p, colCtx, unifiedFonts.size > 0 ? onUnifyClip : null);
+  applyOverflowShifts(c, p, colCtx, unifiedFonts.size > 0 || allowWrap ? onUnifyClip : null);
   return nodes;
 }
 
@@ -1121,16 +1128,19 @@ export function renderPaper(p, opts = {}) {
   if (diagnostics) renderDiscardedInto(c, p, innerW); // 对比栏宽口径：丢弃块也必须用 innerW（R2）
   const baseFont = baseFontOfPage(p.blocks, p.width, innerW);
   /** 画一遍行级块（安全阀回退时 allowUnify=false 重画）；同页块级重复并集合并（Task 15） */
-  const renderInto = (/** @type {boolean} */ allowUnify) => {
-    if (!allowUnify) c.replaceChildren(); // 首次渲染画布为空；回退重画前先清空
+  const renderInto = (/** @type {boolean} */ allowUnify, /** @type {boolean} */ allowWrap = true) => {
+    if (!allowUnify || !allowWrap) c.replaceChildren(); // 首次渲染画布为空；回退重画前先清空
     appendBlockNodes(
       c, p, innerW, baseFont, mergeContext(p), doc, candidateStyle, showOcr, correctionStyle,
       allowUnify,
-      allowUnify ? () => renderInto(false) : null,
+      // 安全阀：字号统一或「保原图绕排」任一导致块被画布底边裁切 ⇒ 两者都撤掉按原逻辑重画。
+      // 重画时 allowUnify=false 且 allowWrap=false，onClip 传 null，不会循环回退。
+      allowUnify || allowWrap ? () => renderInto(false, false) : null,
+      allowWrap,
     );
     if (optionLayout) applyOptionLayout(c, p); // 选项组列布局还原（见 option-columns.js）
   };
-  renderInto(true);
+  renderInto(true, true);
 
   // ⚠️ 号牌**不能**挂在画布内部：`.canvas` 有 `overflow: hidden`（「画布边界裁切」的既定决策，不改），
   // 挂在画布外侧的号牌会被**裁掉**（DOM 里有、位置也对，就是看不见 —— 2026-10-12 实测踩到）。
@@ -1411,7 +1421,7 @@ function findMarkerIcons(p) {
  * @param {Set<number> | null} [ignoreIcons] 不参与绕排的小图标块下标（「题目标注小图标排版」）
  * @returns {Map<number, { bbox: number[], fs: number, autoHeight?: boolean, availPx?: number }>} 块索引 → 新布局（未命中不在表里）
  */
-function reflowAroundImages(p, ignoreIcons = null) {
+function reflowAroundImages(p, ignoreIcons = null, allowWrap = true) {
   /** @type {Map<number, { bbox: number[], fs: number, autoHeight?: boolean, availPx?: number, image?: boolean }>} */
   const layout = new Map();
   const imgs = (p.blocks ?? []).filter((b) => {
@@ -1428,7 +1438,99 @@ function reflowAroundImages(p, ignoreIcons = null) {
   if (!imgs.length) return layout;
   const CM = 28.35; // 1cm = 28.35pt（A4 宽 596pt / 21cm）
 
+  // ── 预扫：栏底有余量时优先「原图不缩 + 文字绕排」（fb #34，2026-12-21）──────────
+  // 旧逻辑总是把图缩窄换单行文字：密集文本下（p68 q4）多个选项依次按原图位重算并
+  // 覆盖同一张图的 layout，最后图被压到 ~40pt；文字还被压成 9pt 与同题不一致。
+  // 现在先估算「保住原图后各块绕排要多占多少高度」，整栏余量足够才整体采用
+  // （同一张图覆盖到的行一起换，避免有的行缩图有的行绕排）。余量不足仍走下面
+  // 的零增长/等比缩图兜底（p59 q6 左栏页底仅余 ~54pt、绕排需 ~73pt ⇒ 不启用）。
+  /** @type {Map<number, Array<{ b: Block, x0: number, y0: number, wrapRight: number, y1: number, fs: number, ems: number, growth: number }>>} */
+  const wrapCands = new Map();
+  const wrappedBlocks = new Set();
+  const midPt = p.width / 2;
+  if (allowWrap) {
+  const colBottom = [0, 0];
+  for (const b of p.blocks ?? []) {
+    if (!Array.isArray(b.bbox)) continue;
+    const side = (b.bbox[0] + b.bbox[2]) / 2 < midPt ? 0 : 1;
+    if (b.bbox[3] > colBottom[side]) colBottom[side] = b.bbox[3];
+  }
+  const slack = [p.height - colBottom[0] - 8, p.height - colBottom[1] - 8];
+  // 每个块的「下一行顶边」：换行后实际多占的高度 = 新高度 - 原行距。原卷行距常比字高多
+  // 6~8pt（2026 p59 q6 行距 21pt、字高 12.7pt），这部分空隙能吸收大部分换行增长，不能按
+  // (lines-1)*fs*1.15 粗算（曾因此误判 q6 余量不足而放弃绕排）。
+  /** @type {Map<number, number>} */
+  const nextTopPt = new Map();
+  const allBs = (p.blocks ?? []).filter((x) => Array.isArray(x.bbox));
+  for (const b of allBs) {
+    const [x0, y0, x1, y1] = b.bbox;
+    let best = Infinity;
+    for (const c of allBs) {
+      // 只取「下一行」的块：块自身底边之下才开始才算下一行；与当前行同高、横向重叠的
+      // 图片（绕排图）顶边落在本行内部，不能当成下一行（会把行距算成 2pt 高估增长）。
+      if (c === b || !(c.bbox[1] >= y1 - 1)) continue;
+      const ox = Math.min(x1, c.bbox[2]) - Math.max(x0, c.bbox[0]);
+      const minW = Math.max(1, Math.min(x1 - x0, c.bbox[2] - c.bbox[0]));
+      if (ox / minW > 0.5 && c.bbox[1] < best) best = c.bbox[1];
+    }
+    if (best < Infinity) nextTopPt.set(b.i, best);
+  }
   for (const b of p.blocks) {
+    if (b.kind !== "text" || !Array.isArray(b.bbox)) continue;
+    const t = String(b.text ?? "").trim();
+    if (!t) continue;
+    const [x0, y0, x1, y1] = b.bbox;
+    if (y1 - y0 > 18) continue; // 只处理单行块（多行/图组标签按行高当字号会算爆，如 p15 图组「甲乙丙丁」）
+    const ems0 = emForReflow(t);
+    if (ems0 < 4) continue;
+    const fs = Math.max(6, y1 - y0);
+    const hits = [];
+    for (const im of imgs) {
+      if (/** @type {any} */ (im).imgPlaced === true) continue;
+      const [ix0, iy0, ix1, iy1] = im.bbox;
+      const oy = Math.min(y1, iy1) - Math.max(y0, iy0);
+      if (oy <= 0 || oy < (y1 - y0) * 0.3) continue;
+      // 只有文字实质压进图区（≥40pt）才值得绕排；只是擦边 ~28pt 的块沿用原有缩字/缩图，
+      // 避免改变既有 p22 q5 一类（测试锁定）的「整题统一缩字、不换行」行为。
+      if (x0 >= ix1 || x0 >= ix0 || x1 - ix0 < 40 || ix0 - x0 < 24) continue;
+      const wrapRight = Math.max(x0 + 16, ix0 - 4);
+      const wrapAvail = wrapRight - x0;
+      if (!(wrapAvail > 0)) continue;
+      const need = ems0 * fs;
+      if (need <= wrapAvail + 0.5) continue; // 一行放得下：交给常规零增长分支
+      const lines = Math.ceil(need / wrapAvail);
+      const newH = lines * fs * 1.15;
+      const pitch = nextTopPt.has(b.i) ? /** @type {number} */ (nextTopPt.get(b.i)) - y0 : y1 - y0;
+      const growth = Math.max(0, newH - pitch);
+      hits.push({ im, wrapRight, growth });
+    }
+    if (hits.length !== 1) continue; // 一行文字同时跨多张图（图组标签等）不进入绕排预扫
+    const h = hits[0];
+    const arr = wrapCands.get(h.im.i) ?? [];
+    arr.push({ b, x0, y0, wrapRight: h.wrapRight, y1, fs, ems: ems0, growth: h.growth });
+    wrapCands.set(h.im.i, arr);
+  }
+  for (const arr of wrapCands.values()) {
+    if (!arr.length) continue;
+    const sides = new Set(arr.map((c) => ((c.b.bbox[0] + c.b.bbox[2]) / 2 < midPt ? 0 : 1)));
+    if (sides.size !== 1) continue;
+    const side = /** @type {number} */ ([...sides][0]);
+    const total = arr.reduce((s, c) => s + c.growth, 0);
+    // 行高/已有 wrap-growth 估算偏乐观：留 1.15× 余量；若仍把块挤出页底，
+    // appendBlockNodes 的 onClip 安全阀会整页回退（allowWrap=false + allowUnify=false）重画，
+    // 因此这里可以放心启用（p67/p82 实测会触发回退，p59 q6 / p68 q4 保留生效）。
+    if (total * 1.15 > slack[side]) continue;
+    slack[side] -= total;
+    for (const c of arr) {
+      if (wrappedBlocks.has(c.b.i)) continue;
+      wrappedBlocks.add(c.b.i);
+      layout.set(c.b.i, { bbox: [c.x0, c.y0, c.wrapRight, c.y1], fs: c.fs, autoHeight: true });
+    }
+  }
+  }
+
+  for (const b of p.blocks) {
+    if (wrappedBlocks.has(b.i)) continue;
     if (b.kind !== "text" || !Array.isArray(b.bbox)) continue;
     const t = String(b.text ?? "").trim();
     if (!t) continue;
@@ -1502,17 +1604,39 @@ function reflowAroundImages(p, ignoreIcons = null) {
         layout.set(b.i, { bbox: [x0, y0, rightPlaced, y1], fs: fsPlaced, autoHeight: true });
         break;
       }
+      // fb #34（2026-12-21）：免费 OXR 图不缩图的**零增长**分支 —— 单行块（bbox 高 ≤18pt）
+      // 被图收窄后，若把字号从 9pt 抬到能在收窄宽度里一行放下的最大字号（≥9pt），
+      // 则该块不换行、框高不变 ⇒ 不触发 applyOverflowShifts 顺延（零溢出风险），
+      // 同时图片保原尺寸（不再右移左缘缩窄）。放不下（<9pt）才退回下面的等比缩图让位。
+      // 注：曾试「非 imgPlaced 图全部收窄换行」实验（2026-12-21），因 OXR 图旁块密集，
+      // 全量 page-overflow 162→307、2026 单册 16→92，已否决（DECISIONS §150）。
+      if (ix0 - x0 >= 24 && y1 - y0 <= 18 && ems0 > 0) {
+        const wrapRight = Math.max(x0 + 16, ix0 - 4);
+        const wrapAvail = wrapRight - x0;
+        const fitFs = (wrapAvail * 0.94) / ems0;
+        if (fitFs >= MIN_BODY_FS_PT && fitFs >= fs * 0.5) {
+          layout.set(b.i, { bbox: [x0, y0, wrapRight, y1], fs: Math.min(fs, fitFs), autoHeight: false });
+          break;
+        }
+      }
       const floorFs = Math.min(fs, MIN_BODY_FS_PT);
       // 要保住 floorFs 字号：框高 boxH 内最多放 maxLines 行，每行需 ems0/maxLines 个 em
       const maxLinesForFs = Math.max(1, Math.floor(boxH / (floorFs * 1.15)));
       const needW = (ems0 / maxLinesForFs) * floorFs;
       const minRight = x0 + needW;
       if (minRight > right && minRight <= x1) {
-        // 当前图太宽 → 缩图（左缘右移），把宽度还给文字，字号保持 floorFs
+        // 当前图太宽 → 缩图（左缘右移），把宽度还给文字，字号保持 floorFs。
+        // 等比缩小（fb #34，2026-12-21）：旧实现只移左缘、高不变（p68 q1 实测 102×81.5 → 42×81.5pt），
+        // 框比图「瘦」 ⇒ CSS `object-fit: contain` 把整图缩进窄框、上下留大片白，图看着更小。
+        // 现在宽、高按同比例收（高度从顶边往下缩），框比 === 图自然长宽比 ⇒ 图填满框、无内嵌留白。
         const newIx0 = Math.min(minRight + 12, ix1 - 4);
         if (newIx0 > ix0 + 1) {
+          const oldW = Math.max(1e-6, ix1 - ix0);
+          const oldH = Math.max(1e-6, iy1 - iy0);
+          const newW = Math.max(1, ix1 - newIx0);
+          const newH = Math.max(1, (oldH * newW) / oldW);
           // fs 对图片无意义，填 0 满足同一 Map 的类型；渲染时走 image 分支，不读它
-          layout.set(im.i, { bbox: [newIx0, iy0, ix1, iy1], image: true, fs: 0 });
+          layout.set(im.i, { bbox: [ix1 - newW, iy0, ix1, iy0 + newH], image: true, fs: 0 });
           layout.set(b.i, { bbox: [x0, y0, newIx0 - 12, y1], fs: floorFs, autoHeight: false });
           break;
         }
@@ -1598,11 +1722,16 @@ export function planOverflowShifts(p, colCtx, canvasH, heightOf, rectOf = null, 
       const baseH = boxH > 0 ? boxH : (((b.bbox[3] - b.bbox[1]) / p.height) * canvasH);
       if (extraPx > 0.01) tops.set(b.i, ((origTopPx + extraPx) / canvasH) * 100);
       const grown = h - baseH;
-      if (grown <= 0.5) continue;
+      // 容差 1.5px（≈0.9pt）：offsetHeight 取整 + 比例换算会给出 ~0.5px 假撑高，
+      // 曾把「图内公式行」（2026 深度解析 p145 i3）当图撑高顺延到图下方（越页底 20pt）。
+      if (grown <= 1.5) continue;
       for (let j = k + 1; j < g.length; j++) {
         if (hOverlap(r, g[j].r) > 0.5) {
           const nextTopPx = g[j].r[1];
-          const need = origTopPx + origH + grown - nextTopPx;
+          // 撑高后本块底边 = origTop + 实际渲染高（rect 已是撑高后的显示高；无 rect 时 heightOf 为准）。
+          // 旧式 origH + grown 在 DOM 路径（rectH === h）会把撑高量算两遍 ⇒ 后续块多下移一个 grown，
+          // 2026-12-21 实测 p59 q6 顺延 92pt（真实增长 49pt）把 q7 挤出页底；改为 max(origH, h) 单计。
+          const need = origTopPx + Math.max(origH, h) - nextTopPx;
           if (need > 0.5) extraPx += need;
           break;
         }

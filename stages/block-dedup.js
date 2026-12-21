@@ -207,6 +207,131 @@ export function crossBlockMerges(blocks) {
   return out;
 }
 
+
+
+
+/**
+ * 文本块落在图片块内部（≥80% 面积被非内嵌图片覆盖）：OXR 既返回整张图（含图内文字），
+ * 又把图内公式/标注再切出文本块，两层叠画 → 叠字。图已包含这些文字，故跳过文本块。
+ * 例：2026 深度解析 p34 题4 解析图为整块图，blocks 3–9 的 `\smiles{}` 公式碎片全在图内。
+ * @param {{i:number,kind?:string,text?:string,bbox:number[],inline?:boolean,inlineHost?:unknown}[]|undefined} blocks
+ * @returns {Set<number>}
+ */
+export function imageCoveredTextDrops(blocks) {
+  const out = new Set();
+  const list = blocks ?? [];
+  const imgs = list.filter(
+    (b) => b && isImage(b) && !b.inline && !b.inlineHost && Array.isArray(b.bbox) && b.bbox.length >= 4,
+  );
+  if (!imgs.length) return out;
+  for (const b of list) {
+    if (!b || isImage(b) || !textOf(b) || !Array.isArray(b.bbox) || b.bbox.length < 4) continue;
+    const [bx0, by0, bx1, by1] = b.bbox;
+    const area = Math.max(1, (bx1 - bx0) * (by1 - by0));
+    const covered = imgs.some((im) => {
+      const [x0, y0, x1, y1] = im.bbox;
+      const iw = Math.max(0, Math.min(bx1, x1) - Math.max(bx0, x0));
+      const ih = Math.max(0, Math.min(by1, y1) - Math.max(by0, y0));
+      return (iw * ih) / area >= 0.8;
+    });
+    if (covered) out.add(b.i);
+  }
+  return out;
+}
+
+/**
+ * B-120 行尾作答括号重复：上游既把 `（ ）` 写进行文本尾，又单读一个只含括号的短块
+ * （bbox 与行尾同行重叠），两处各画一次 → 看起来多了一对括号。判据：
+ *   ① 候选是「只含括号/下划线/空白」的纯括号块；
+ *   ② 同页存在重叠行块（y 重叠 >0.5×较矮块高、x 相交），且其文本**以空括号对结尾**
+ *      （`() / （ ） / ( )`，可带句末标点）。
+ * 命中则跳过纯括号块渲染（括号已随行文本完整显示）。全库 2735 处既有双画均属此形。
+ * @param {{i:number,kind?:string,text?:string,bbox:number[]}[]|undefined} blocks
+ * @returns {Set<number>}
+ */
+export function redundantBracketDrops(blocks) {
+  const out = new Set();
+  const list = (blocks ?? []).filter((b) => b && !isImage(b) && textOf(b) && Array.isArray(b.bbox) && b.bbox.length >= 4);
+  const PURE_BRACKET = /^[\s　()（）\[\]【】_＿—\-]*[)）\]】]\s*$/;
+  const END_EMPTY = /[（(]\s*[）)]\s*[.。，,：:；;]?$/;
+  for (const b of list) {
+    const t = textOf(b).trim();
+    if (!PURE_BRACKET.test(t)) continue;
+    const [bx0, by0, bx1, by1] = b.bbox;
+    const h = by1 - by0;
+    if (h <= 0) continue;
+    const hit = list.some((x) => {
+      if (x === b) return false;
+      const tx = textOf(x).trim();
+      if (!END_EMPTY.test(tx)) return false;
+      const [x0, y0, x1, y1] = x.bbox;
+      const oy = Math.min(by1, y1) - Math.max(by0, y0);
+      const ox = Math.min(bx1, x1) - Math.max(bx0, x0);
+      return oy > 0.5 * Math.min(h, y1 - y0) && ox > 0;
+    });
+    if (hit) out.add(b.i);
+  }
+  return out;
+}
+
+/** 跨两行「错位重复块」归一化：去 LaTeX 命令与标点/空白（与 OCR 重复判据同口径）。 */
+/** @param {string} text */
+function ghostNorm(text) {
+  return String(text)
+    .replace(/\\[A-Za-z]+/g, "")
+    .replace(/[$\\{}_^\s，。：；、（）()·,.;:!?\-—]/g, "")
+    .toLowerCase();
+}
+
+/**
+ * 跨两行错位重复块（p59 q9 叠印根因）：OXR 把上一行尾+下一行的内容又读成一个短块，
+ * 该短块的 bbox 向下错位 ~半行、只与上一行底部轻微重叠（<0.5 块高），文字拼起来等于
+ * 「上一行 + 上一行」的连续子串。此类块**无独有内容**，整块跳过渲染（不是合并）。
+ *
+ * 判据（最严，全库仅 16 命中且皆为重复块）：
+ *   ① 文本块、单行（高 ≤16pt）、归一化文本 ≥6 字符；
+ *   ② 同栏上方取最近的至多两行（x 覆盖候选宽 >70%）；
+ *   ③ 候选只与最近一行底部轻微相交：overlap >0 且 ≤0.5×候选高；
+ *   ④ 前两行首尾相接（gap ≤2pt），拼起来的归一化文本包含候选归一化文本；
+ *   ⑤ 前两行合计文本 ≥ 2×候选文本（排除候选本身是完整正文的短句）。
+ * @param {{i:number,kind?:string,text?:string,bbox:number[]}[]|undefined} blocks
+ * @returns {Set<number>}
+ */
+export function ghostDuplicateDrops(blocks) {
+  const out = new Set();
+  const list = (blocks ?? []).filter((b) => b && !isImage(b) && textOf(b) && Array.isArray(b.bbox) && b.bbox.length >= 4);
+  for (const b of list) {
+    const [bx0, by0, bx1, by1] = b.bbox;
+    const h = by1 - by0;
+    const nb = ghostNorm(textOf(b));
+    if (h <= 0 || h > 16 || nb.length < 6) continue;
+    const prevs = list
+      .filter((x) => {
+        if (x === b) return false;
+        const [x0, y0, x1, y1] = x.bbox;
+        const ox = Math.min(bx1, x1) - Math.max(bx0, x0);
+        return (
+          ox > 0.7 * (bx1 - bx0) &&
+          y0 < by0 + 1 &&
+          y1 <= by1 + 2 * h &&
+          y0 > by0 - 4 * h
+        );
+      })
+      .sort((p, q) => p.bbox[1] - q.bbox[1]);
+    if (prevs.length < 2) continue;
+    const last = prevs[prevs.length - 1];
+    const prev2 = prevs[prevs.length - 2];
+    const ov = Math.min(by1, last.bbox[3]) - Math.max(by0, last.bbox[1]);
+    if (ov <= 0 || ov > 0.5 * h) continue;
+    if (prev2.bbox[3] > last.bbox[1] + 2) continue;
+    const concat = ghostNorm(textOf(prev2)) + ghostNorm(textOf(last));
+    if (!concat.includes(nb)) continue;
+    if (concat.length < nb.length * 2) continue;
+    out.add(b.i);
+  }
+  return out;
+}
+
 /**
  * 由合并计划派生**渲染上下文**（`drop` 集 / `keep` 映射），供 `stages.js` 直接消费。
  *
@@ -225,6 +350,18 @@ export function mergePlan(blocks) {
     if (!m.merged) continue; // 命中但无法合并 → 两块都原样渲染，不丢弃、不保留
     drop.add(m.dropI);
     keep.set(m.keepI, { text: m.text, bbox: m.bbox });
+  }
+  // 跨两行错位重复块（无独有内容）：跳过渲染；若它已是某条合并的承载块则不动
+  for (const i of ghostDuplicateDrops(blocks ?? [])) {
+    if (!keep.has(i)) drop.add(i);
+  }
+  // B-120 行尾空括号 + 独立纯括号短块双画：括号已在行文本尾，跳过纯括号块
+  for (const i of redundantBracketDrops(blocks ?? [])) {
+    if (!keep.has(i)) drop.add(i);
+  }
+  // 图内文字叠画：文本块 ≥80% 落在图片块内 → 图已含文字，跳过文本块
+  for (const i of imageCoveredTextDrops(blocks ?? [])) {
+    if (!keep.has(i)) drop.add(i);
   }
   return { drop, keep };
 }

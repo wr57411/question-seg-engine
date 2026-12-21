@@ -13,6 +13,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { readKeyBooks } from "./key-books.js";
 import { PageContentIndex, normOcrContent } from "./lib/ocr-fill-guard.js";
+import { findFormulaDupImages } from "./lib/formula-image-dup.js";
 
 export interface RegressionHit {
   doc: string;
@@ -100,7 +101,7 @@ function readSnapshot(outRoot: string, doc: string): StageSnapLike | null {
 }
 
 /** 数据管线源文件（改了它们 ⇒ 快照应重导；渲染层 stages/*.js 是运行时加载、不算）。 */
-function pipelineSourceMtimes(root: string, doc: string): { file: string; mtime: number }[] {
+export function pipelineSourceMtimes(root: string, doc: string): { file: string; mtime: number }[] {
   const out: { file: string; mtime: number }[] = [];
   const addFile = (rel: string): void => {
     const p = join(root, rel);
@@ -145,6 +146,13 @@ export function runChecks(root: string = process.cwd()): CheckResult[] {
       id: "missing-image",
       title: "图片块引用的文件必须存在",
       description: "image 块 img 为空或 images/<img> 不存在（缺图/占位符）",
+      hits: [],
+    },
+    {
+      id: "formula-image-duplicate",
+      title: "公式裁图不得与文本 LaTeX 重复（#33 双绘重影）",
+      description:
+        "免费 OXR Picture 把行内公式裁成图、同时又有带 LaTeX 的文本行 ⇒ 画两遍。判据同 scripts/lib/formula-image-dup.ts（行内公式尺码 + 严格公式文本重叠 ≥35% + 非校准图/非内嵌图）；导出阶段应已移除，本项必须为 0",
       hits: [],
     },
     {
@@ -219,6 +227,15 @@ export function runChecks(root: string = process.cwd()): CheckResult[] {
           if (!img || !existsSync(join(outRoot, doc, "images", img))) {
             push("missing-image", doc, pageNo, `块 ${im.i ?? "?"} 图片缺失：${img || "(空)"}`);
           }
+        }
+        // formula-image-duplicate（#33）：快照里不得残留与公式文本重复的公式裁图
+        for (const h of findFormulaDupImages(blocks)) {
+          push(
+            "formula-image-duplicate",
+            doc,
+            pageNo,
+            `图片块 ${blocks[h.index]?.i ?? h.index} 与公式文本重复（重叠 ${Math.round(h.coverage * 100)}%）：${h.text}`,
+          );
         }
         // option-image-overlap
         // 已按原卷页图校准的内嵌图（`imgPlaced`，反馈 #29）：选项文字由展示层绕排收窄成多行，

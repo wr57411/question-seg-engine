@@ -10,6 +10,8 @@ export interface DedupBlock {
   kind?: string;
   text?: string;
   bbox: number[];
+  inline?: boolean;
+  inlineHost?: unknown;
 }
 
 /** 合并计划记录（`merged === null` 表示「命中但无法合并」→ 保留原样不处理）。 */
@@ -41,6 +43,15 @@ export function mergeTexts(a: string, b: string): { text: string; overlap: numbe
 
 /** 两块 bbox 的并集。 */
 export function unionBbox(ba: number[], bb: number[]): number[];
+
+/** 跨两行错位重复块（p59 q9）：文字完全由上方两行拼出且只轻擦上行的短块 → 返回应跳过渲染的 i 集合。 */
+export function ghostDuplicateDrops(blocks: DedupBlock[] | undefined): Set<number>;
+
+/** B-120 行尾空括号重复：只含括号的短块与同行情行尾空括号重叠 → 应跳过渲染的 i 集合。 */
+export function redundantBracketDrops(blocks: DedupBlock[] | undefined): Set<number>;
+
+/** 文本块 ≥80% 面积落在非内嵌图片块内（图已含图内文字）→ 应跳过渲染的 i 集合。 */
+export function imageCoveredTextDrops(blocks: DedupBlock[] | undefined): Set<number>;
 
 /** 本页同页块级重复的合并计划（块内折叠先做、跨块合并后做）。 */
 export function crossBlockMerges(blocks: DedupBlock[] | undefined): MergeRecord[];

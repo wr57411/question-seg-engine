@@ -7,6 +7,7 @@ import { test } from "node:test";
 import type { Raster } from "../scripts/lib/inline-image-place.js";
 import {
   MISSING_FIGURE_DEFAULTS,
+  classifyMissingFigure,
   findInkClusters,
   findMissingFigures,
   missingFigureKey,
@@ -141,4 +142,25 @@ test("默认参数：阈值与尺寸常量明确（避免被静默改松）", ()
   assert.equal(MISSING_FIGURE_DEFAULTS.inkThreshold, 140);
   assert.equal(MISSING_FIGURE_DEFAULTS.minHeightPt, 30);
   assert.equal(MISSING_FIGURE_DEFAULTS.imageOverlapMax, 0.2);
+});
+
+
+test("B-124 三分类：页眉/二维码→decoration，公式行内小簇→formula，普通配图→figure", () => {
+  const mk = (bbox: [number, number, number, number], density = 0.05) => ({
+    bbox,
+    pxW: 100,
+    pxH: 100,
+    inkDensity: density,
+  });
+  const page = {
+    width: PAGE.width,
+    height: PAGE.height,
+    blocks: [
+      { kind: "text", bbox: [100, 200, 300, 215], text: "选项 $a=\\sqrt{\\frac{x}{y}}$" },
+    ],
+  };
+  assert.equal(classifyMissingFigure(mk([40, 70, 80, 110], 0.5), page), "decoration"); // 页眉带
+  assert.equal(classifyMissingFigure(mk([480, 300, 540, 360], 0.4), page), "decoration"); // 小方块高密度
+  assert.equal(classifyMissingFigure(mk([130, 198, 210, 214]), page), "formula"); // 落在公式行内
+  assert.equal(classifyMissingFigure(mk([120, 400, 220, 480]), page), "figure");
 });

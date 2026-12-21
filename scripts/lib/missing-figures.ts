@@ -246,6 +246,40 @@ export function findMissingFigures(
   return out;
 }
 
+
+export type MissingFigureClass = "figure" | "formula" | "decoration";
+
+/**
+ * B-124 余量三分类（只用于逐页核对排序，不改变候选是否入基线）：
+ *   - `decoration`：页眉/页脚带内（marginTop/Bottom 再内缩 40/30pt）或小尺寸高密度方块（二维码/头像/图标）；
+ *   - `formula`：与含二维公式（\frac/\sqrt/...）的文本块重叠 ≥20%，或小簇落在公式行内/紧邻（≤110×55pt）；
+ *   - `figure`：其余更像真配图的候选（优先人工核对）。
+ */
+export function classifyMissingFigure(
+  c: FigCluster,
+  page: MissingFigurePage,
+  opts: MissingFigureOpts = MISSING_FIGURE_DEFAULTS,
+): MissingFigureClass {
+  const [x0, y0, x1, y1] = c.bbox;
+  const w = x1 - x0;
+  const h = y1 - y0;
+  if (y0 < opts.marginTopPt + 40 || y1 > page.height - opts.marginBottomPt - 30) return "decoration";
+  if (w <= 70 && h <= 70 && c.inkDensity >= 0.25) return "decoration";
+  const area = Math.max(1, w * h);
+  const cy = (y0 + y1) / 2;
+  for (const b of page.blocks ?? []) {
+    if (b.kind !== "text" || !Array.isArray(b.bbox) || b.bbox.length < 4 || typeof b.text !== "string") continue;
+    if (!TWO_D_MATH_RE.test(b.text)) continue;
+    const [tx0, ty0, tx1, ty1] = b.bbox as number[];
+    const ow = Math.max(0, Math.min(x1, tx1!) - Math.max(x0, tx0!));
+    const oh = Math.max(0, Math.min(y1, ty1!) - Math.max(y0, ty0!));
+    const cov = (ow * oh) / area;
+    if (cov >= 0.2) return "formula";
+    if (w <= 110 && h <= 55 && x0 >= tx0! - 4 && x1 <= tx1! + 4 && cy >= ty0! - 14 && cy <= ty1! + 14) return "formula";
+  }
+  return "figure";
+}
+
 /** 候选的稳定基线键：`p{页号}|{x0},{y0},{x1},{y1}`（pt 四舍五入到整数）。 */
 export function missingFigureKey(pageIndex: number, bbox: number[]): string {
   return `p${pageIndex}|${Math.round(bbox[0] ?? 0)},${Math.round(bbox[1] ?? 0)},${Math.round(bbox[2] ?? 0)},${Math.round(bbox[3] ?? 0)}`;
