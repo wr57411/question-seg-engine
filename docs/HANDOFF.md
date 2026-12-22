@@ -25,6 +25,16 @@
 
 ## 0. 当前交接（2026-12-14 · B-103 组卷页排版与成品页对齐已完成）
 
+**2026-12-22 A 像素真值行接入主链 + 10 册重导 + B-129 彩色还原收口（`DECISIONS §156`、`B-128/B-129 DONE`）**：
+- **A 接入**：`scripts/oxr-convert.ts` 用 `page-pixels.ts#renderPageGray` 按页懒渲染 300dpi 原卷灰度 → `pixel-lines` 取真值行；仅当对齐消费全段文本且宽度/换行/行平衡全过时替换 `wrapByWidth`，否则退回旧折行（`pixelLines.fallback` 计数）。
+- **新守卫**：`pixel-lines.ts#lineWidthsBalanced`（任意行估算宽 > 墨宽×2.5+24pt 即拒收；保留墨宽 16% 下限；单行直通），修 2023 p149/p231、高考基础练 p36、27主书 p120 四类「长文本配窄带压穿右栏」；`tests/pixel-lines.test.ts` 17/17。
+- **10 册重转/重导完成**：9 册重转（高考基础练答案册仅重导刷新）；颜色后处理 10 册完成。
+- **B-129 彩色**：`scripts/lib/page_colors.py` + `scripts/export-colors.ts` + `stages/reconstruct.js`；本轮修 `mx<250` 漏纯青徽章（27ans p82/p246）、题号徽章只染前缀、无徽章时不满行染浅蓝。27ans 着色块 541→3590。
+- **审计基线**：`audit:geometry` 379→**166**（wrap 111 / page-overflow 41 / order 5 / overlap 3 / col-gutter 5 / x-shift 1 / no-upward-shift 0），29 页换页新增逐页核对为旧账重排/字号收敛；`audit:fidelity` 20 页基线更新（墨量比回到 ~1.0；p141 栏沟 5.76、教材 p154 行位 71.43 已截图复核）。基线已 `--update-baseline` 收紧；`npm run check` 全绿后提交。
+- **项目 skill**：`.workbuddy/skills/qseg-layout-fix/`（SKILL.md + pitfalls + diagnose-page.ts + verify-book.sh），`AGENTS.md` 已登记；`.workbuddy` 提交需 `git add -f`。
+- **遗留**：`B-130` 5 条 column-gutter 残差（数据修复）；`B-131` 答案字母缺失（OXR 上游漏字）。
+
+
 **2026-12-22 column-gutter 1042 条旧压栏收敛（第二顺位完成，`DECISIONS §155`、`B-128`、`B-130`）**：
 - **问题**：1042 条既有 `column-gutter` 的原始 bbox 全都没有越过右栏左缘，是渲染后真实墨迹越过自身 bbox（中位 9.5pt、p90 33.4pt、最大 766pt）；根因是选项统一字号绕过 `clampByWidth`、二维公式豁免夹子、静态 em 宽度模型比浏览器实测窄 3%～15%。
 - **修法（`stages/reconstruct.js`）**：新增内部 `fitTextToBox(root, p)`，在 `applyOverflowShifts` 字体就绪后按与审计 I9 完全同源的判据，用 `.txt` Range 实测墨迹把左栏越沟文字按比例缩进自身显示框（只缩不放、不改高度不顺延）；收缩比 <0.45 的 OCR 错配块跳过登记 `needs_review`。

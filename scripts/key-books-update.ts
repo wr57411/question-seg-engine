@@ -117,7 +117,7 @@ async function reconvertOxr(docId: string): Promise<{ ok: boolean; skipped?: boo
   mkdirSync(tmpDir, { recursive: true });
   try {
     const resp = JSON.parse(readFileSync(respPath, "utf8")) as OxrResponse;
-    const conv = await convertOxrResponse(resp, { docId, outDir: tmpDir });
+    const conv = await convertOxrResponse(resp, { docId, outDir: tmpDir, originPdf: originPdfOf(docId) });
     const s = conv.stats;
     if (s.imageFail > 0) {
       return { ok: false, error: `图片下载失败 ${s.imageFail} 张，保留旧 layout/images（不覆盖好图）` };
@@ -243,6 +243,9 @@ async function main(): Promise<void> {
       return;
     }
     res.exported = true;
+    // B-129 彩色还原后处理：读原卷页图给 stages.json 块补 color 字段（失败不阻断导出，但要出声）
+    const cr = await runNodeAsync("scripts/export-colors.ts", [b.id]);
+    if (!cr.ok) console.log(`  ⚠ ${b.id} 颜色后处理失败（退出码 ${cr.status}）：${(cr.output ?? "").slice(-160)}`);
     res.metaRefreshed = await refreshMeta(b.id);
     Object.assign(res, readMetaStats(b.id));
     done();

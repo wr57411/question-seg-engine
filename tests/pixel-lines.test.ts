@@ -12,6 +12,7 @@ import {
   clustersOfText,
   estimateFontPt,
   extractInkLines,
+  lineWidthsBalanced,
   pruneNonTextLines,
   tokenizeAlign,
   type GrayImg,
@@ -248,4 +249,21 @@ test("clustersOfText：数字逐位计、二维公式整体计 1", () => {
   assert.equal(clustersOfText("2022年"), 5);
   assert.equal(clustersOfText("甲乙"), 2);
   assert.ok(clustersOfText("$a=\\frac{1}{2}$") >= 1);
+});
+test("alignLinesToText：显式换行数=像素行数 → 一行对一行直配，不把 A/B 并成一行", () => {
+  // 教材基础练 p35 实测：4 行选项 A/B/C/D，DP 曾把 A+B 并到第一行、D 裂成两半
+  const lines = [lineOf(20, [8, 8, 8]), lineOf(40, [8, 8, 8]), lineOf(60, [8, 8, 8]), lineOf(80, [8, 8, 8])];
+  const text = "A. 甲\nB. 乙\nC. 丙\nD. 丁";
+  const r = alignLinesToText(text, lines, 10);
+  assert.deepEqual(r.lines.map((l) => l.text), ["A. 甲", "B. 乙", "C. 丙", "D. 丁"]);
+  assert.equal(r.cost, 0);
+});
+
+test("lineWidthsBalanced：整行文本配到续行窄带 → 拒收；正常公式行通过", () => {
+  // 2023 物理 p231：D 行估算 206pt 被配到续行“不变”22pt 带；p149：217pt → 50pt 公式带
+  assert.equal(lineWidthsBalanced([130, 123, 206, 206], [228, 107, 227, 22]), false);
+  assert.equal(lineWidthsBalanced([40, 86, 47, 96, 51, 217], [96, 114, 57, 114, 51, 50]), false);
+  // 正常：长公式行估算略高于墨宽 / 窄墨带配短文本（单独一行不启用上下界）
+  assert.equal(lineWidthsBalanced([100, 145], [100, 120]), true);
+  assert.equal(lineWidthsBalanced([41], [50]), true);
 });

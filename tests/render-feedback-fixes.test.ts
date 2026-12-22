@@ -47,7 +47,7 @@ function makeNode(tagName: string): Stub {
   createTextNode: (t: string) => Object.assign(makeNode("#text"), { textContent: t }),
 };
 
-const { renderPaper, unifiedNoWrapLimitPt } = await import("../stages/reconstruct.js");
+const { renderPaper, unifiedNoWrapLimitPt, isOptionLineText } = await import("../stages/reconstruct.js");
 
 function findBlk(node: Stub, pred: (n: Stub) => boolean, out: Stub[] = []): Stub[] {
   if (node.classList.contains("blk") && pred(node)) out.push(node);
@@ -454,4 +454,50 @@ test("栏底无余量时不启用保原图绕排：退回缩图兜底避免越�
   const img = findBlk(wrap as never, (n) => n.className.includes("kind-image"))[0]!;
   const width = ((550 - 450) / 596) * 100;
   assert.ok(parseFloat(img.style.width ?? "0") < width * 0.7, `无余量时图应走缩图兜底：${img.style.width}`);
+});
+
+test("正文多字母列举「B、C 错误」不按选项行处理（防选项统一字号折行）", () => {
+  assert.equal(isOptionLineText("B、C 错误；当 t=0.1 s 时"), false);
+  assert.equal(isOptionLineText("A、B 两点间距离"), false);
+  assert.equal(isOptionLineText("A. 轻绳的拉力先减小后增大"), true);
+  assert.equal(isOptionLineText("B、如图所示"), true);
+});
+
+test("B-129 彩色还原：块级 bg/fg/lead 字段渲染为样式（不改文本/几何）", () => {
+  const page = {
+    index: 0,
+    width: 596,
+    height: 851,
+    columns: 1,
+    blocks: [
+      {
+        i: 0,
+        kind: "text",
+        bbox: [40, 60, 300, 72],
+        text: "13. D 命题点·简谐运动的图像",
+        color: { lead: { frac: 0.2, fg: "#1234aa" } },
+      },
+      {
+        i: 1,
+        kind: "text",
+        bbox: [40, 80, 300, 92],
+        text: "技巧必背 行星近日点速率",
+        color: { bg: "#e5f4fa", lead: { frac: 0.22, bg: "#3d4b91", fg: "#ffffff" } },
+      },
+    ],
+    questions: [{ id: "q", number: "13", blocks: [0, 1], startsHere: true }],
+    discarded: [],
+    uncovered: [],
+    ocrFill: [],
+  };
+  const { wrap } = renderPaper(page as never, { paneW: 760 } as never);
+  const b0 = findBlk(wrap as never, (n) => n.dataset.bi === "0")[0]!;
+  const t0 = b0.children.find((c) => c.className.includes("txt"))!;
+  assert.match(t0.innerHTML, /color:#1234aa/, "题号前缀应着色");
+  assert.match(t0.innerHTML, /13\./);
+  const b1 = findBlk(wrap as never, (n) => n.dataset.bi === "1")[0]!;
+  assert.equal(b1.style.background, "#e5f4fa", "整块淡色底纹应还原");
+  const t1 = b1.children.find((c) => c.className.includes("txt"))!;
+  assert.match(t1.innerHTML, /color:#ffffff.*background:#3d4b91/, "色底白字标签前缀应还原");
+  assert.match(t1.textContent || t1.innerHTML, /技巧必背|行星近日点/);
 });

@@ -439,11 +439,12 @@ async function main(): Promise<void> {
         // 原始响应落盘：① 便于事后复现/复核 ② inferSource 靠它判定 parser="oxr"
         writeFileSync(cachedOxr, JSON.stringify(resp));
       }
-      const conv = await convertOxrResponse(resp, { docId, outDir, onProgress: (m) => console.log(`  ${m}`) });
+      const conv = await convertOxrResponse(resp, { docId, outDir, originPdf: join(outDir, `${docId}_origin.pdf`), onProgress: (m) => console.log(`  ${m}`) });
       writeFileSync(layoutPath, JSON.stringify(conv.layout, null, 1));
       console.log(
         `  ${conv.stats.pages} 页 · ${conv.stats.lines} 行 · 图片 ${conv.stats.imageOk}/${conv.stats.imageBlocks} 落盘` +
           ` · 字号 p50 ${conv.stats.fontSize.p50}pt` +
+          ` · 像素真值行 ${conv.stats.pixelLines.blocks} 段（退回 ${conv.stats.pixelLines.fallback}）` +
           (conv.stats.dedupeDropped ? ` · 合并重复块 ${conv.stats.dedupeDropped}（补题号 ${conv.stats.dedupeMergedBadge}）` : ""),
       );
       parser = "oxr";

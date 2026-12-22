@@ -470,6 +470,12 @@ function splitLinearTex(inner: string): string[] {
   };
   while (i < inner.length) {
     let frag = "";
+    // 保留 TeX 源码里的空白（`\mu F_N` 的空格不能丢，否则拼回去变成未定义命令 `\muF`）
+    if (/\s/.test(inner[i]!)) {
+      while (i < inner.length && /\s/.test(inner[i]!)) i++;
+      out.push(" ");
+      continue;
+    }
     // 先读一个基元（命令或单字符）
     if (inner[i] === "\\") {
       let k = i + 1;
@@ -596,6 +602,24 @@ export interface AlignResult {
   inkWidths: number[];
 }
 
+/**
+ * 行宽平衡守卫：拒绝「文本行被顺序错配到相邻短尾/公式带」的伪对齐。
+ *
+ * 实测反例（2023 物理 p149/p231、高考基础练 p36）：选项最后一行含分式，像素行带把
+ * 折行的续行（“不变”/公式尾）拆成独立窄带，而 DP 仍按顺序把整行 200pt 文本配到 20–50pt
+ * 窄带；总宽检查因整段公式多而通过，渲染却把整行公式压穿右栏。
+ *   - 上界：估算宽 > 墨迹宽 2.5 倍 + 24pt ⇒ 这条文本不可能装进这条像素带；
+ *   - 下界：像素带 ≥60pt 时，估算宽不得低于墨宽 16%（原 lineBalanceOk）。
+ */
+export function lineWidthsBalanced(estWidths: number[], inkWidths: number[]): boolean {
+  if (estWidths.length <= 1) return true;
+  return estWidths.every((ew, i) => {
+    const iw = Math.max(0, inkWidths[i] ?? 0);
+    if (ew > iw * 2.5 + 24) return false;
+    return iw < 60 || ew >= iw * 0.16;
+  });
+}
+
 /** 全角标点（印刷体实测宽度约为 0.3em，不是 1em：emWidthOf 一律按 1em 会把标点多的行高估） */
 const WIDE_PUNCT = /[\u3000-\u303f\uff00-\uffef、。，；：？！（）【】《》〈〉「」『』“”‘’…—·]/;
 /** 宽标点里接近 1em 的（破折号/省略号） */
@@ -694,6 +718,24 @@ export function alignLinesToText(text: string, lines: InkLine[], fontPt: number)
     else {
       const hs = lines.map((l) => l.y1 - l.y0).filter((h) => h > 2).sort((a, b) => a - b);
       fpt = hs.length ? Math.max(6, Math.min(14, hs[Math.floor(hs.length / 2)]! * 0.85)) : 10;
+    }
+  }
+
+  // 原文显式换行数 == 像素行数：一行对一行直配，不让 DP 把两行并成一行
+  // （答案册/教材选项块：`A...\nB...\nC...\nD...` 会被 DP 拼成 A+B/C/D 半截，几何审计压栏）。
+  {
+    const hard = text.split(/\r?\n+/).map((x) => x.trim()).filter((x) => x.length > 0);
+    if (hard.length === L && L > 1) {
+      const est = hard.map((t) => tokenizeAlign(t).reduce((a, u) => a + unitInkPt(u, fpt), 0));
+      return {
+        lines: hard.map((t, i) => {
+          const l = lines[i]!;
+          return { text: t, x0: l.x0, x1: l.x1, y0: l.y0, y1: l.y1, clusterCount: l.clusters.length };
+        }),
+        cost: 0,
+        estWidths: est,
+        inkWidths,
+      };
     }
   }
 
@@ -904,11 +946,20 @@ export function alignLinesToText(text: string, lines: InkLine[], fontPt: number)
       lastU = k;
       const u = units[k]!;
       if (u.math) {
-        if (!inMath) {
-          s += "$";
-          inMath = true;
+        const atomicDollar = /^\$/.test(u.s);
+        if (atomicDollar) {
+          if (inMath) {
+            s += "$";
+            inMath = false;
+          }
+          s += u.s;
+        } else {
+          if (!inMath) {
+            s += "$";
+            inMath = true;
+          }
+          s += u.s;
         }
-        s += u.s;
       } else {
         if (inMath) {
           s += "$";

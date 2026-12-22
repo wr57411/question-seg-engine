@@ -24,10 +24,20 @@
  * font-metrics），因为「折行与渲染必须同一把尺子」——藏在暗处各写一份才是问题。
  */
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { emWidthOf, renderedTextOf } from "../stages/font-metrics.js";
+import { renderPageGray } from "./lib/page-pixels.js";
+import {
+  alignLinesToText,
+  estimateFontPt,
+  lineWidthsBalanced,
+  extractInkLines,
+  pruneNonTextLines,
+  type GrayImg,
+  type InkLine,
+} from "./lib/pixel-lines.js";
 import { findFormulaDupImages } from "./lib/formula-image-dup.js";
 
 /** 试卷纸宽（pt）。与 MinerU layout.json 的 page_size[0] 同口径；150dpi 光栅 1243px ⇒ 596pt */
@@ -127,6 +137,8 @@ export interface ConvertOptions {
   noImages?: boolean;
   /** 进度回调（daily 用来打点） */
   onProgress?: (msg: string) => void;
+  /** 原卷 PDF（用于像素真值行）；不传/不存在时退回旧的字号折行估算（不静默：stats.pixelFallback 可见） */
+  originPdf?: string | null;
 }
 
 export interface ConvertStats {
@@ -141,6 +153,8 @@ export interface ConvertStats {
   /** 被合并块带徽标题号、而保留块没有时补回的次数 */
   dedupeMergedBadge: number;
   fontSize: { p10: number; p50: number; p90: number };
+  /** 像素真值行（A）接入统计：成功按原卷墨迹拆行的段落数 / 页数 / 退回旧折行的段落数 */
+  pixelLines: { pages: number; blocks: number; fallback: number };
 }
 
 /** 取 pages[]，兼容免费版 / 正式版 / 裸结构三种响应形态 */
@@ -422,27 +436,29 @@ export async function convertOxrResponse(
 
   /** 下载并按内容哈希命名（同图去重；文件名不含特殊字符，符合「裸文件名」契约） */
   async function fetchImage(url: string): Promise<string | null> {
-    try {
-      const resp = await fetch(url, { redirect: "follow" });
-      if (!resp.ok) {
-        imageFail++;
-        return null;
+    // 图片 CDN 偶发单次 fetch 失败（2026 新高考版 1599 张里 1 张偶发失败，重试即 200）；
+    // 重试 3 次仍失败才计入 imageFail 并放弃整册（不覆盖旧产物）。
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const resp = await fetch(url, { redirect: "follow" });
+        if (resp.ok) {
+          const buf = Buffer.from(await resp.arrayBuffer());
+          if (buf.length > 0) {
+            const name = `${createHash("sha1").update(buf).digest("hex").slice(0, 12)}.png`;
+            writeFileSync(join(imagesDir, name), buf);
+            const px = imageSize(buf);
+            if (px) imagePx.set(name, px);
+            imageOk++;
+            return name;
+          }
+        }
+      } catch {
+        /* 单次失败 → 退避重试 */
       }
-      const buf = Buffer.from(await resp.arrayBuffer());
-      if (buf.length === 0) {
-        imageFail++;
-        return null;
-      }
-      const name = `${createHash("sha1").update(buf).digest("hex").slice(0, 12)}.png`;
-      writeFileSync(join(imagesDir, name), buf);
-      const px = imageSize(buf);
-      if (px) imagePx.set(name, px);
-      imageOk++;
-      return name;
-    } catch {
-      imageFail++;
-      return null;
+      if (attempt < 2) await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
     }
+    imageFail++;
+    return null;
   }
 
   const pdfInfo: {
@@ -462,10 +478,39 @@ export async function convertOxrResponse(
   let mergedBadgeTotal = 0;
   const droppedTotal: { page: number; type: string; bbox: number[]; content: string }[] = [];
   const fontSamples: number[] = [];
+  const originPdf = opts.originPdf && existsSync(opts.originPdf) ? opts.originPdf : null;
+  const pixelPages = new Set<number>();
+  let pixelBlocks = 0;
+  let pixelFallback = 0;
+  const grayCache = new Map<number, GrayImg | null>();
+  const pixelGrayOf = (pageIdx: number): GrayImg | null => {
+    if (grayCache.has(pageIdx)) return grayCache.get(pageIdx) ?? null;
+    let img: GrayImg | null = null;
+    if (originPdf) {
+      try {
+        img = renderPageGray(originPdf, pageIdx + 1, 300);
+        pixelPages.add(pageIdx);
+      } catch {
+        img = null;
+      }
+    }
+    grayCache.set(pageIdx, img);
+    return img;
+  };
 
   for (const [pageIdx, page] of pages.entries()) {
     const { w, h } = readPageSize(page);
     const k = scaleOf(w);
+    const pageWPt = A4_WIDTH_PT;
+    const pageHPt = Number(((A4_WIDTH_PT * h) / (w || 1)).toFixed(1));
+    // 像素真值行要挖掉的图片框（OXR picture/figure/image；已按 pt 缩放）
+    const pixelExcludeBoxes: [number, number, number, number][] = [];
+    for (const ob of page.blocks ?? []) {
+      if (!/^(picture|figure|image)$/i.test(String(ob.type ?? ""))) continue;
+      const o = ob.bbox;
+      if (!Array.isArray(o) || o.length < 4) continue;
+      pixelExcludeBoxes.push([(o[0] ?? 0) * k, (o[1] ?? 0) * k, (o[2] ?? 0) * k, (o[3] ?? 0) * k]);
+    }
     const paraBlocks: OutBlock[] = [];
     const discarded: OutBlock[] = [];
     const deduped = dedupeBlocks(page.blocks ?? []);
@@ -644,31 +689,107 @@ export async function convertOxrResponse(
         }
       }
 
-      let fontSize = Math.sqrt((blockHPt * blockWPt) / (LINE_HEIGHT_RATIO * emTotal));
-      fontSize = Math.min(36, Math.max(5, fontSize));
-      let segments = wrapByWidth(text, blockWPt, fontSize);
-      // 用实际折出来的行数校正一次（估算宽度必有误差，一轮即可收敛）
-      fontSize = Math.min(36, Math.max(5, blockHPt / (LINE_HEIGHT_RATIO * Math.max(segments.length, 1))));
-      segments = wrapByWidth(text, blockWPt, fontSize);
-      const lineCount = Math.max(segments.length, 1);
-      const lineH = blockHPt / lineCount;
-      fontSamples.push(fontSize);
-
       // 引擎 BlockKind 只有 text|image|table|formula，**没有 title**（MinerU 原始有 10 个
       // title、引擎产物 0 个 ⇒ 最终都归 text）。figure_caption/choice/equation/blank 同理。
       const outType = lower === "table" ? "table" : "text";
 
-      // 每行**独立成块**（缺陷 D）：块 bbox 高取字号本身（墨迹口径），行位置按 lineH 步进。
-      segments.forEach((seg, i) => {
-        const y0 = bbox[1] + i * lineH;
-        const one: [number, number, number, number] = [bbox[0], y0, bbox[2], y0 + fontSize];
-        paraBlocks.push({
-          type: outType,
-          bbox: one,
-          lines: [{ bbox: one, font_size: fontSize, spans: [{ content: seg, font_size: fontSize }] }],
+      // ── A 像素真值行（DECISIONS §154/§156）：原卷 300dpi 墨迹量真实行位，替换「按字号估算折行」──
+      // 只在 OXR 正文类块（text/choice/title）且整段文本全被对齐器消费时采用；任何异常/缺 PDF
+      // 都退回旧折行（不静默：pixelLines.fallback 计数）。公式/选项单行特判已在上方处理。
+      const oldFont = Math.min(36, Math.max(5, Math.sqrt((blockHPt * blockWPt) / (LINE_HEIGHT_RATIO * emTotal))));
+      let usedPixel = false;
+      if (!isSingleLineOptionRow && ["text", "choice", "title"].includes(lower) && text.trim().length >= 2) {
+        const gray = pixelGrayOf(pageIdx);
+        if (gray) {
+          try {
+            let ink: InkLine[] = extractInkLines(gray, pageWPt, pageHPt, bbox, { excludeBoxes: pixelExcludeBoxes });
+            if (ink.length > 0) {
+              const fontEst = estimateFontPt(ink);
+              const fontPt = fontEst?.fontPt ?? null;
+              ink = pruneNonTextLines(ink, fontPt);
+              if (ink.length > 0) {
+                const aligned = alignLinesToText(text, ink, fontPt ?? 0);
+                const fs = Math.min(36, Math.max(4, fontPt ?? oldFont));
+                const bare = (v: string): string => v.replace(/\s+/g, "").replace(/\$/g, "");
+                const estLineW = emOf(text) * fs;
+                const inkLineW = aligned.lines.reduce((acc, l) => acc + Math.max(0, l.x1 - l.x0), 0);
+                // 宽度合理性：把整张流程图/多行段落粘成 1 条高带时会「一行装下整段字」，
+                // 估算字宽远大于墨迹宽 ⇒ 拒收退回旧折行（6维解析册 p140 流程图实测 5×）
+                const widthOk = inkLineW > 0 && estLineW <= inkLineW * 1.8 + 15;
+                // 原文显式换行数不能多于像素行带数（两行贴太近被并成 1 带时，DP 会把换行软化吞掉）
+                const hardLines = text.split(/\n+/).filter((s) => s.trim().length > 0).length;
+                const newlineOk = !text.includes("\n") || aligned.lines.length >= hardLines;
+                // 行平衡：既防「宽像素带只配几个字」，也防「整行文本配到续行/公式窄带」
+                // （2023 物理 p149/p231、高考基础练 p36 实测：200pt 文本配 20–50pt 带后压穿右栏）。
+                const lineBalanceOk = lineWidthsBalanced(
+                  aligned.estWidths,
+                  ink.map((l) => Math.max(0, l.x1 - l.x0)),
+                );
+                const ok =
+                  aligned.cost !== null &&
+                  widthOk &&
+                  newlineOk &&
+                  lineBalanceOk &&
+                  aligned.lines.length === ink.length &&
+                  aligned.lines.every(
+                    (l) => l.text.trim().length > 0 && ((l.text.match(/\$/g) ?? []).length % 2 === 0),
+                  ) &&
+                  bare(aligned.lines.map((l) => l.text).join("")) === bare(text);
+                if (ok) {
+                  aligned.lines.forEach((l, i) => {
+                    const lineInk = ink[i]!;
+                    const y0 = l.y0;
+                    // x1 留 2%（至少 1.5pt）右安全边，浏览器内联公式实测比静态 em 模型宽 3%–15%，
+                    // 否则贴墨迹宽度的单行会在展示层折成 2 行（6维解析册 p155 i66）
+                    const padX = Math.max(1.5, (l.x1 - l.x0) * 0.02);
+                    const one: [number, number, number, number] = [
+                      Number(l.x0.toFixed(1)),
+                      Number(y0.toFixed(1)),
+                      Number(Math.min(pageWPt - 0.5, l.x1 + padX).toFixed(1)),
+                      Number(Math.max(lineInk.y1, y0 + fs).toFixed(1)),
+                    ];
+                    paraBlocks.push({
+                      type: outType,
+                      bbox: one,
+                      lines: [{ bbox: one, font_size: fs, spans: [{ content: l.text, font_size: fs }] }],
+                    });
+                    lineTotal++;
+                  });
+                  fontSamples.push(fs);
+                  pixelBlocks++;
+                  usedPixel = true;
+                }
+              }
+            }
+          } catch {
+            /* 单段像素对齐异常 ⇒ 退回旧折行（下面计数） */
+          }
+        }
+      }
+
+      if (!usedPixel) {
+        if (["text", "choice", "title"].includes(lower) && text.trim().length >= 2) pixelFallback++;
+        let fontSize = oldFont;
+        let segments = wrapByWidth(text, blockWPt, fontSize);
+        // 用实际折出来的行数校正一次（估算宽度必有误差，一轮即可收敛）
+        fontSize = Math.min(36, Math.max(5, blockHPt / (LINE_HEIGHT_RATIO * Math.max(segments.length, 1))));
+        segments = wrapByWidth(text, blockWPt, fontSize);
+        const lineCount = Math.max(segments.length, 1);
+        const lineH = blockHPt / lineCount;
+        fontSamples.push(fontSize);
+
+        // 每行**独立成块**（缺陷 D）：块 bbox 高取字号本身（墨迹口径），行位置按 lineH 步进。
+        segments.forEach((seg, i) => {
+          const y0 = bbox[1] + i * lineH;
+          const one: [number, number, number, number] = [bbox[0], y0, bbox[2], y0 + fontSize];
+          paraBlocks.push({
+            type: outType,
+            bbox: one,
+            lines: [{ bbox: one, font_size: fontSize, spans: [{ content: seg, font_size: fontSize }] }],
+          });
+          lineTotal++;
         });
-        lineTotal++;
-      });
+      }
 
       // ── 内嵌图的落位（位置是**估算**，不是还原）──────────────────────────────
       // 上游没给这批图坐标，能确定的只有两件事：① 它们在原文里的先后顺序；
@@ -814,7 +935,6 @@ export async function convertOxrResponse(
       }
     }
 
-    const pageHPt = Number(((A4_WIDTH_PT * h) / (w || 1)).toFixed(1));
     pdfInfo.push({
       page_idx: pageIdx,
       page_size: [A4_WIDTH_PT, pageHPt],
@@ -860,6 +980,7 @@ export async function convertOxrResponse(
       dedupeDropped: droppedTotal.length,
       dedupeMergedBadge: mergedBadgeTotal,
       fontSize: { p10: pct(0.1), p50: pct(0.5), p90: pct(0.9) },
+      pixelLines: { pages: pixelPages.size, blocks: pixelBlocks, fallback: pixelFallback },
     },
   };
 }

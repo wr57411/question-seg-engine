@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{{REPORT_TITLE}}</title>
+<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Serif+SC:wght@500;700;900&family=Noto+Sans+SC:wght@300;400;500;700&display=swap">
+<style>
+  :root {
+    --bg: #f6f3ec;
+    --paper: #fffdf8;
+    --ink: #1f1d1a;
+    --muted: #6b665d;
+    --line: #e3dccf;
+    --red: #b3352b;
+    --red-bg: #fbece9;
+    --green: #2f6b46;
+    --green-bg: #eaf3ec;
+    --blue: #2c4b6e;
+    --accent: #b06a1a;
+    --shadow: 0 10px 30px rgba(40, 32, 16, 0.08);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: "Noto Sans SC", -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    font-size: 16px; line-height: 1.75; -webkit-font-smoothing: antialiased;
+  }
+  a { color: inherit; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+
+  /* 顶部导航 */
+  .topbar { position: sticky; top: 0; z-index: 50; background: rgba(246,243,236,.92); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+  .topbar .wrap { display: flex; align-items: center; gap: 18px; height: 56px; overflow-x: auto; }
+  .brand { font-family: "Noto Serif SC", serif; font-weight: 900; font-size: 17px; white-space: nowrap; }
+  .topbar nav { display: flex; gap: 16px; font-size: 14px; white-space: nowrap; }
+  .topbar nav a { text-decoration: none; color: var(--muted); padding: 4px 0; border-bottom: 2px solid transparent; }
+  .topbar nav a:hover { color: var(--ink); border-color: var(--accent); }
+
+  /* 封面 */
+  .hero { padding: 56px 0 34px; }
+  .kicker { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; letter-spacing: .12em; color: var(--accent); text-transform: uppercase; font-weight: 700; }
+  .kicker::before { content: ""; width: 26px; height: 2px; background: var(--accent); }
+  h1 { font-family: "Noto Serif SC", serif; font-size: clamp(32px, 5vw, 52px); line-height: 1.2; margin: 14px 0 16px; font-weight: 900; }
+  .lead { font-size: 19px; color: #3b372f; max-width: 820px; margin: 0 0 26px; }
+  .lead strong { color: var(--ink); }
+  .summary-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 30px; }
+  .stat { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 18px 18px 16px; box-shadow: var(--shadow); }
+  .stat b { display: block; font-family: "Noto Serif SC", serif; font-size: 32px; line-height: 1.15; color: var(--ink); }
+  .stat span { display: block; margin-top: 6px; font-size: 13px; color: var(--muted); line-height: 1.5; }
+  .stat.red b { color: var(--red); }
+  .stat.green b { color: var(--green); }
+  .stat.blue b { color: var(--blue); }
+
+  /* 章节 */
+  section.block { padding: 40px 0 10px; }
+  .sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 8px; }
+  h2 { font-family: "Noto Serif SC", serif; font-size: clamp(24px, 3.4vw, 34px); line-height: 1.3; margin: 0; font-weight: 900; }
+  .sec-note { color: var(--muted); font-size: 14px; margin: 4px 0 24px; }
+
+  /* 改动卡片 */
+  .fix-card { background: var(--paper); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow); padding: 26px; margin-bottom: 26px; }
+  .fix-top { display: flex; align-items: flex-start; gap: 14px; justify-content: space-between; flex-wrap: wrap; margin-bottom: 10px; }
+  .fix-title { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .fix-no { display: inline-flex; width: 32px; height: 32px; align-items: center; justify-content: center; border-radius: 50%; background: var(--ink); color: #fff; font-size: 15px; font-weight: 700; flex: none; }
+  .fix-card h3 { margin: 0; font-family: "Noto Serif SC", serif; font-size: 23px; font-weight: 900; line-height: 1.35; }
+  .tag { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; letter-spacing: .04em; background: var(--green-bg); color: var(--green); border: 1px solid #c8dfcf; white-space: nowrap; }
+  .tag.pending { background: #fdf1e2; color: #8a5312; border-color: #ecd3b0; }
+  .tag.info { background: #eaf0f7; color: var(--blue); border-color: #cfdcea; }
+  .fix-desc { margin: 4px 0 14px; color: #3b372f; font-size: 15.5px; }
+  .fix-desc .was { color: var(--red); font-weight: 500; }
+  .fix-desc .now { color: var(--green); font-weight: 500; }
+  .where { font-size: 13px; color: var(--muted); margin: 0 0 14px; }
+  .shots { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
+  .shot { margin: 0; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); background: #fff; cursor: zoom-in; position: relative; }
+  .shot img { display: block; width: 100%; height: auto; }
+  .shot figcaption { display: flex; align-items: center; gap: 8px; padding: 9px 12px; font-size: 13px; font-weight: 600; border-top: 1px solid var(--line); background: #fbf8f1; }
+  .shot.before figcaption { color: var(--red); background: var(--red-bg); }
+  .shot.after figcaption { color: var(--green); background: var(--green-bg); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
+  .zoom-hint { position: absolute; right: 8px; top: 8px; background: rgba(31,29,26,.72); color: #fff; font-size: 11px; padding: 2px 8px; border-radius: 999px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .shot:hover .zoom-hint { opacity: 1; }
+
+  /* 哨兵卡片 */
+  .guard-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 22px; }
+  .guard { background: var(--paper); border: 1px solid var(--line); border-radius: 16px; padding: 22px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 10px; }
+  .guard h3 { margin: 0; font-family: "Noto Serif SC", serif; font-size: 20px; font-weight: 900; }
+  .guard p { margin: 0; color: #3b372f; font-size: 14.5px; }
+  .guard .num { font-family: "Noto Serif SC", serif; font-size: 30px; font-weight: 900; line-height: 1.1; color: var(--blue); }
+  .guard .num small { font-size: 14px; font-family: "Noto Sans SC", sans-serif; font-weight: 500; color: var(--muted); margin-left: 4px; }
+  .bar { height: 8px; border-radius: 99px; background: #ece6d9; overflow: hidden; }
+  .bar > i { display: block; height: 100%; border-radius: 99px; background: var(--blue); }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; font-size: 13.5px; color: #3b372f; margin: 0; }
+  .kv dt { color: var(--muted); white-space: nowrap; }
+  .kv dd { margin: 0; font-weight: 500; }
+
+  /* 表格 */
+  .table-wrap { margin-top: 22px; overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; background: var(--paper); }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 620px; }
+  th, td { padding: 11px 14px; text-align: left; border-bottom: 1px solid #eee8db; }
+  th { background: #f3eee4; font-weight: 700; white-space: nowrap; }
+  tr:last-child td { border-bottom: 0; }
+  td.n { font-variant-numeric: tabular-nums; }
+
+  /* 待拍板 */
+  .todo-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 22px; }
+  .todo { background: #fffaf0; border: 1px solid #ecd9b9; border-radius: 16px; padding: 22px; }
+  .todo h3 { margin: 0 0 8px; font-size: 18px; font-family: "Noto Serif SC", serif; font-weight: 900; }
+  .todo p { margin: 0; font-size: 14.5px; color: #4a4134; }
+  .todo .ask { display: inline-block; margin-top: 12px; font-size: 13px; font-weight: 700; color: var(--accent); }
+
+  /* 页脚 */
+  .footer { margin-top: 52px; padding: 26px 0 46px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13.5px; }
+  .footer strong { color: var(--ink); }
+  .check-line { display: flex; align-items: center; gap: 8px; color: var(--green); font-weight: 700; }
+
+  /* 灯箱 */
+  .lightbox { position: fixed; inset: 0; z-index: 100; background: rgba(20,18,14,.88); display: none; align-items: center; justify-content: center; padding: 28px; cursor: zoom-out; }
+  .lightbox.open { display: flex; }
+  .lightbox img { max-width: 100%; max-height: 100%; border-radius: 8px; box-shadow: 0 20px 60px rgba(0,0,0,.4); background: #fff; }
+  .lightbox .close { position: fixed; right: 22px; top: 16px; color: #fff; font-size: 30px; line-height: 1; opacity: .85; }
+
+  @media (max-width: 860px) {
+    .summary-grid { grid-template-columns: repeat(2, 1fr); }
+    .guard-grid, .todo-grid { grid-template-columns: 1fr; }
+    .shots { grid-template-columns: 1fr; }
+    .fix-card { padding: 18px; }
+    .hero { padding-top: 36px; }
+  }
+  .shots.stack { grid-template-columns: 1fr; }
+  .shots.stack .shot img { width: 100%; }
+  @media (max-width: 860px) { .shots.stack { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="wrap">
+    <div class="brand">左栏压栏修补汇报</div>
+    <nav>
+      <a href="#fixed">改之前 vs 改之后</a>
+      <a href="#found">还剩哪 5 条</a>
+      <a href="#todo">还没做的</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="hero">
+    <div class="kicker">2026-12-22 · 汇报</div>
+    <h1>左栏的字不再压到右栏上</h1>
+    <p class="lead">
+      以前成品页里有一大批“左栏文字右边压进了右栏”的旧账：<strong>1042 处</strong>。
+      这次在显示时等字体加载完，用一把“真实墨迹尺”量出每行字在屏幕上的实际宽度，
+      只把越线的那一行缩回自己的栏里；<strong>现在只剩 5 处</strong>，而且都是 OCR 把跨栏整段文字塞成重复块的坏数据，不是排版能硬缩好的。
+    </p>
+    <div class="summary-grid">
+      <div class="stat green"><b>1037 处</b><span>左栏压栏旧账已清掉（1042 → 5）</span></div>
+      <div class="stat blue"><b>2,106 页</b><span>10 本重点书全部重新量过</span></div>
+      <div class="stat red"><b>1,416 → 379</b><span>全部旧毛病总数同步减少 1037</span></div>
+      <div class="stat"><b>0 新增</b><span>全量自动检查通过，未弄坏别的地方</span></div>
+    </div>
+  </section>
+
+  <section class="block" id="fixed">
+    <div class="sec-head"><h2>一、改之前 vs 改之后</h2></div>
+    <p class="sec-note">全部是真实成品页截图，同一个位置、同一套缩放；点图片可以放大看细节。</p>
+
+    <article class="fix-card">
+      <div class="fix-top">
+        <div class="fix-title"><span class="fix-no">1</span><h3>选项文字压进右栏</h3></div>
+        <span class="tag">已修好</span>
+      </div>
+      <p class="fix-desc">
+        原来选项统一字号没有按宽度夹住，几个字一长就钻到右栏。
+        <span class="was">改前：B、C、D 选项的尾巴和右栏文字叠在一起。</span>
+        → <span class="now">改后：三个选项都收在左栏内，右栏文字完整露出。</span>
+      </p>
+      <p class="where">示例：物理_教材基础练 · 第 145 页 · 选项 B–D 所在行</p>
+      <div class="shots stack">
+        <figure class="shot before"><img src="assets/text145_before.jpg" alt="改前：选项压进右栏" loading="lazy"><figcaption><span class="dot"></span>改前 · 选项 B/C/D 的右端与右栏正文叠在一起</figcaption><span class="zoom-hint">点击放大</span></figure>
+        <figure class="shot after"><img src="assets/text145_after.jpg" alt="改后：选项收进左栏" loading="lazy"><figcaption><span class="dot"></span>改后 · 选项收进左栏，右栏提示栏完整可见</figcaption><span class="zoom-hint">点击放大</span></figure>
+      </div>
+    </article>
+
+    <article class="fix-card">
+      <div class="fix-top">
+        <div class="fix-title"><span class="fix-no">2</span><h3>带根号的长公式压进右栏</h3></div>
+        <span class="tag">已修好</span>
+      </div>
+      <p class="fix-desc">
+        根号、分式这类二维公式原来整个逃过了宽度夹子，实际比估的宽。
+        <span class="was">改前：左边一行公式的尾巴穿过栏沟，压到右栏“的速度比 D…”上。</span>
+        → <span class="now">改后：这一行收进左栏，右栏从头到尾能读。</span>
+      </p>
+      <p class="where">示例：答案册-合订本 · 第 40 页 · 解析中的长公式行</p>
+      <div class="shots stack">
+        <figure class="shot before"><img src="assets/ans40_before.jpg" alt="改前：长公式压进右栏" loading="lazy"><figcaption><span class="dot"></span>改前 · 根号公式伸到右栏文字上，两栏糊在一起</figcaption><span class="zoom-hint">点击放大</span></figure>
+        <figure class="shot after"><img src="assets/ans40_after.jpg" alt="改后：长公式收进左栏" loading="lazy"><figcaption><span class="dot"></span>改后 · 公式留在左栏自己的位置，右栏完整</figcaption><span class="zoom-hint">点击放大</span></figure>
+      </div>
+    </article>
+
+    <article class="fix-card">
+      <div class="fix-top">
+        <div class="fix-title"><span class="fix-no">3</span><h3>能级差的长公式行不再压栏</h3></div>
+        <span class="tag">已修好</span>
+      </div>
+      <p class="fix-desc">
+        同样是公式行比估的宽，只是一行里塞了更多公式，缩小幅度更大。
+        <span class="was">改前：E<sub>4</sub>−E<sub>1</sub> … 那一行冲进右栏“三束射线穿透能力不同”。</span>
+        → <span class="now">改后：整行收进左栏；代价是这行字会比上下行小一些。</span>
+      </p>
+      <p class="where">示例：2026《高考必刷题•》深度解析 · 第 158 页 · 解析中的能级差公式行</p>
+      <div class="shots stack">
+        <figure class="shot before"><img src="assets/p158_before.jpg" alt="改前：能级差公式压进右栏" loading="lazy"><figcaption><span class="dot"></span>改前 · 公式后半截压在右栏文字上</figcaption><span class="zoom-hint">点击放大</span></figure>
+        <figure class="shot after"><img src="assets/p158_after.jpg" alt="改后：公式收进左栏但字变小" loading="lazy"><figcaption><span class="dot"></span>改后 · 不压栏了，但这一行字明显变小</figcaption><span class="zoom-hint">点击放大</span></figure>
+      </div>
+    </article>
+
+    <article class="fix-card">
+      <div class="fix-top">
+        <div class="fix-title"><span class="fix-no">4</span><h3>小代价：同一题两行字号会看起来不一样</h3></div>
+        <span class="tag pending">先如实告诉你</span>
+      </div>
+      <p class="fix-desc">
+        收窄是按“哪一行越线就缩哪一行”做的，不折行、不动下面位置。所以像这一页选项 A：第一行缩了，下一行没缩。
+        <span class="was">改前：A 的两行一样大，但第一行压进右栏。</span>
+        → <span class="now">改后：不压栏了，但 A 第一行比第二行小一截。</span>
+        全量里缩幅超过 27% 的行有 12 行，这类观感问题先记录，没在显示层再硬改。
+      </p>
+      <p class="where">示例：【4】2023版《高考必刷题合订本（新教材版）》-物理 · 第 125 页 · 第 1 题选项 A 第一行</p>
+      <div class="shots stack">
+        <figure class="shot before"><img src="assets/p125_before.jpg" alt="改前：选项 A 第一行压栏" loading="lazy"><figcaption><span class="dot"></span>改前 · 选项 A 第一行很长，右端伸出左栏</figcaption><span class="zoom-hint">点击放大</span></figure>
+        <figure class="shot after"><img src="assets/p125_after.jpg" alt="改后：选项 A 第一行变小" loading="lazy"><figcaption><span class="dot"></span>改后 · 第一行缩进栏内，但比紧接的第二行小</figcaption><span class="zoom-hint">点击放大</span></figure>
+      </div>
+    </article>
+  </section>
+
+  <section class="block" id="found">
+    <div class="sec-head"><h2>二、为什么以前会漏 & 现在还剩哪 5 条</h2></div>
+    <p class="sec-note">一句话：以前按“字大概多宽”估算，公式和选项实际更宽 3%～15%；现在等字体加载完，用浏览器量真实墨迹右缘，只处理真会压到右栏的行。</p>
+    <div class="guard-grid">
+      <div class="guard">
+        <h3>修法只做一件事</h3>
+        <p>按真实墨迹把越线那行缩进它自己的框里；不折行、不改行高、不顺延下面的内容，所以不会把页底挤爆。</p>
+        <div class="num">1,037 <small>处收进栏内</small></div>
+        <div class="bar"><i style="width: 99.5%"></i></div>
+        <dl class="kv">
+          <dt>自动检查</dt><dd>2,106 页，0 条新增违规</dd>
+          <dt>总旧账</dt><dd>1,416 → 379（其余 374 条是别的老问题，本轮没动）</dd>
+          <dt>缩放保护</dt><dd>需要缩到 45% 以下的不硬缩，跳过留给人看</dd>
+        </dl>
+      </div>
+      <div class="guard">
+        <h3>还剩 5 条，全是同一种坏数据</h3>
+        <p>OCR 把跨栏的整段文字塞进了一个单行框，后面又另存了一份逐行块；硬缩会只剩 2 像素高，折行会把重复文字挤下页底。</p>
+        <div class="num">5 <small>条 / 2 本书</small></div>
+        <div class="bar"><i style="width: 0.5%"></i></div>
+        <dl class="kv">
+          <dt>6维解析册</dt><dd>第 69 页 · 第 4 题；第 99 页 · 第 1 题；第 119 页 · 第 3 题</dd>
+          <dt>高考基础练-答案解析</dt><dd>第 17 页 · 第 1 题；第 37 页 · 第 3 题</dd>
+          <dt>后续</dt><dd>回原卷页图核对后拆块 / 去重（已登记待办）</dd>
+        </dl>
+      </div>
+      <div class="guard">
+        <h3>每一本书的变化</h3>
+        <p>左边是改前压栏处数，右边是改后剩余。</p>
+        <div class="num">8 <small>本清零</small></div>
+        <dl class="kv">
+          <dt>2026 新高考版</dt><dd>93 → 0</dd>
+          <dt>2026 深度解析</dt><dd>285 → 0</dd>
+          <dt>2023 合订本</dt><dd>91 → 0</dd>
+          <dt>答案册</dt><dd>257 → 0</dd>
+          <dt>教材基础练</dt><dd>35 → 0</dd>
+          <dt>6维解析册</dt><dd>84 → 3</dd>
+          <dt>高考基础练</dt><dd>73 → 0</dd>
+          <dt>高考基础练-答案解析</dt><dd>56 → 2</dd>
+          <dt>27版主书</dt><dd>68 → 0</dd>
+          <dt>27版答案解析</dt><dd>0 → 0</dd>
+        </dl>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="residual">
+    <div class="fix-top"><div class="fix-title"><span class="fix-no">!</span><h3>这 5 条残差长什么样（举一例）</h3></div><span class="tag pending">待数据修复</span></div>
+    <p class="fix-desc">
+      示例清单（册名 · 页码 · 题号）：<strong>物理_教材基础连答案6维解析册 · 第 99 页 · 第 1 题选项 C</strong>；同册第 69 页第 4 题、同册第 119 页第 3 题；物理_高考基础练-答案解析 · 第 17 页第 1 题、第 37 页第 3 题。
+      下面这一页改前改后一样：一整段文字被 OCR 合并进左下角一个小框，又横跨到右栏重复铺开，不是“缩一缩”能解决的。
+    </p>
+    <div class="shots stack">
+      <figure class="shot before"><img src="assets/p99_after.jpg" alt="残差页面" loading="lazy"><figcaption><span class="dot"></span>现在仍然这样 · 左下一段文字横跨两栏重复铺开</figcaption><span class="zoom-hint">点击放大</span></figure>
+    </div>
+  </section>
+
+  <section class="block" id="todo">
+    <div class="sec-head"><h2>三、按你定的顺序，还有这些没做</h2></div>
+    <p class="sec-note">你之前定过顺序：先把“按原卷像素定每一行位置”的算法稳定，再做这 1042 条压栏，最后才做彩色徽章。现在前两件按顺序推进，没有跳到第三件。</p>
+    <div class="todo-grid">
+      <div class="todo">
+        <span class="tag pending" style="margin-bottom:10px">待你拍板</span>
+        <h3>① 像素定行算法</h3>
+        <p>底座已经稳定：35 页、596 段、1,943 行全部对齐成功，0 空行。但它还没接进正式生成流程；接进去要重读原卷、重导 10 本书，还要先兜底答案册三栏和长公式。</p>
+        <span class="ask">现在接进主流程，还是继续放着？</span>
+      </div>
+      <div class="todo">
+        <span class="tag pending" style="margin-bottom:10px">待排期</span>
+        <h3>② 5 条重复块数据</h3>
+        <p>位置就是上面那 5 页；它们是 OCR 把整段横跨两栏文字塞进单行框、后面又重复一份，展示层硬缩会缩成 2 像素，折行会挤爆页底。</p>
+        <span class="ask">下一批做数据修复时一起清掉？</span>
+      </div>
+      <div class="todo">
+        <span class="tag info" style="margin-bottom:10px">第三顺位</span>
+        <h3>③ 彩色徽章 / 底色还原</h3>
+        <p>按你批注排在第三，有时间再做，这轮没有动。原卷里的蓝色徽章、底色在成品页里目前几乎全丢。</p>
+        <span class="ask">等前两项收尾后再启动。</span>
+      </div>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <p class="check-line">✓ 全量自动检查已通过（凭证 a589fded82030bcf）</p>
+    <p>
+      代码已提交并推送：<strong>c1ab545</strong>（main）。本页所有“改前 / 改后”图片均来自同一页面的真实成品截图（同位置、同缩放），存在 <code>docs/reports/20261222-gutter-fix/assets/</code>。
+      页脚证据（术语只在证据区出现）：机器里这项检查叫 <code>column-gutter</code>；完整决策与数据见 <strong>docs/DECISIONS.md §155</strong>、<strong>docs/HANDOFF.md</strong>、<strong>docs/BACKLOG.md B-128 / B-130</strong>。
+    </p>
+  </footer>
+</main>
+
+<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="放大查看">
+  <span class="close" aria-hidden="true">×</span>
+  <img id="lightboxImg" alt="">
+</div>
+
+<script>
+  (function () {
+    var box = document.getElementById('lightbox');
+    var img = document.getElementById('lightboxImg');
+    document.querySelectorAll('.shot').forEach(function (fig) {
+      fig.addEventListener('click', function () {
+        var src = fig.querySelector('img');
+        if (!src) return;
+        img.src = src.src;
+        img.alt = src.alt || '';
+        box.classList.add('open');
+      });
+    });
+    box.addEventListener('click', function () { box.classList.remove('open'); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') box.classList.remove('open'); });
+  })();
+</script>
+</body>
+</html>

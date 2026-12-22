@@ -31,7 +31,8 @@ import { planBlankFixes, planPipeTables, isChromeBanner, lineStartPunctFix } fro
  * - `PageQuestion` 是页内 `questions[]`（`blocks` 是块下标，不是块对象）；
  * - `RenderOpts` 是 `renderPaper` 的选项。
  * @typedef {[number, number, number, number]} Rect
- * @typedef {{ i: number, kind?: string, bbox: number[], text?: string, html?: string, img?: string, crop?: string, tableClass?: string, dtype?: string, ocr?: boolean, ocrRepair?: boolean, correction?: boolean }} Block
+ * @typedef {{ bg?: string, fg?: string, lead?: { frac: number, fg?: string, bg?: string } }} BlockColor
+ * @typedef {{ i: number, kind?: string, bbox: number[], text?: string, html?: string, img?: string, crop?: string, tableClass?: string, dtype?: string, ocr?: boolean, ocrRepair?: boolean, correction?: boolean, color?: BlockColor }} Block
  * @typedef {{ bbox: number[], area: number, kind?: string }} Uncovered
  * @typedef {{ bbox: number[], win?: number[], text?: string, source?: string, accepted?: boolean, ratio?: number, crop?: string, raw?: string }} OcrItem
  * @typedef {{ id: string, number: string, blocks: number[], startsHere?: boolean }} PageQuestion
@@ -315,6 +316,38 @@ export function tableNode(b, p, canvasW = CANVAS_W, baseFont = null, doc = "") {
   return node;
 }
 
+/**
+ * 把一行原始文本按「渲染后宽度占比」拆成两段（不拆进 `$...$` 公式里）。
+ * 仅用于 `block.color.lead`（彩色题号/色底标签前缀）；拆不出就返回 null。
+ * @param {string} raw
+ * @param {number} frac
+ * @returns {[string, string] | null}
+ */
+function splitLeadText(raw, frac) {
+  const text = String(raw ?? "");
+  if (!text || !(frac > 0)) return null;
+  const total = emWidthOf(renderedTextOf(text));
+  if (!(total > 0)) return null;
+  const target = total * Math.min(0.9, frac);
+  let best = 0;
+  let inMath = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "\\") {
+      i++;
+      continue;
+    }
+    if (ch === "$") inMath = !inMath;
+    if (!inMath && i > 0) {
+      const w = emWidthOf(renderedTextOf(text.slice(0, i + 1)));
+      if (w <= target) best = i + 1;
+      else break;
+    }
+  }
+  if (best <= 0 || best >= text.length) return null;
+  return [text.slice(0, best), text.slice(best)];
+}
+
 /** 行级块节点（各阶段与对比/成品共用；canvasW 为画布像素宽，用于字号换算）
  *  mergeCtx：本页「同页块级重复」的**并集合并**上下文（block-dedup.js，判据只此一处定义）：
  *   - `drop`：被合并掉的块（其内容已进合并文本）→ 返回 null，调用方跳过（**不丢内容**）；
@@ -353,9 +386,31 @@ export function blockNode(b, p, canvasW = CANVAS_W, baseFont = null, mergeCtx = 
     node.append(img);
   } else {
     // 展示用美化：公式段交 KaTeX（prettifyLatex 仅供宽度/审计口径）
-    const html = prettifyLatexForDisplay(rblk.text ?? "");
+    const rawText = rblk.text ?? "";
+    let html = prettifyLatexForDisplay(rawText);
+    // B-129 彩色还原：导出后处理从原卷页图读出的块级颜色（不改变文本/几何）
+    const color = /** @type {BlockColor | undefined} */ (blk.color);
+    if (color) {
+      if (color.bg) {
+        node.style.background = color.bg;
+        node.style.borderRadius = "2px";
+      }
+      if (color.lead) {
+        const parts = splitLeadText(rawText, color.lead.frac);
+        if (parts) {
+          const st = [
+            color.lead.fg ? `color:${color.lead.fg}` : "",
+            color.lead.bg ? `background:${color.lead.bg};border-radius:2px` : "",
+          ]
+            .filter(Boolean)
+            .join(";");
+          html = `<span${st ? ` style="${st}"` : ""}>${prettifyLatexForDisplay(parts[0])}</span>${prettifyLatexForDisplay(parts[1])}`;
+        }
+      }
+    }
     const txt = el("span", "txt");
     txt.innerHTML = html;
+    if (color?.fg) txt.style.color = color.fg;
     // 宽度安全上限（R3/R5）：行高模型对个别行（页眉页脚/计划用时/短标签）会过冲，
     // 夹到 bbox 宽以免压到相邻块；纯 CJK 未溢出的块不受影响（见 font-metrics.js clampByWidth）。
     // Task 14：传入同页块池，供「同栏挤压」结构判据（框被撑大的碎尾退回基准字号）。
@@ -416,6 +471,16 @@ export function mergeContext(p) {
  * @returns {(HTMLElement | null)[]}
  */
 /**
+ * 选项行文本判据：排除「B、C 错误」这类正文里的多字母列举（与引擎 option-regression 同口径）。
+ * @param {string | undefined | null} text
+ */
+export function isOptionLineText(text) {
+  const t = String(text ?? "").trim();
+  if (!/^[A-D][.．、]/.test(t)) return false;
+  return !/^[A-D][.．、]\s*[A-D]/.test(t);
+}
+
+/**
  * 整题统一字号时「不把任何单行块顶出可用宽」的最大目标字号（pt）。纯函数便于回归锁。
  * 与渲染循环同口径：选项跨中线可用到栏中线/右缘（保守不超过 bbox 宽）；其余按 bbox 宽；
  * 绕排行（wl）与含二维公式的行不参与（它们由 reflow/wlCaps 另行约束）。
@@ -429,7 +494,7 @@ export function unifiedNoWrapLimitPt(lines, bd) {
     const bwPt = x.bbox[2] - x.bbox[0];
     if (!(bwPt > 0) || !(x.em > 0)) continue;
     let availPt = bwPt;
-    if (/^[A-D][.．、]/.test(String(x.text ?? "").trim())) {
+    if (isOptionLineText(x.text)) {
       const inRight = (x.bbox[0] + x.bbox[2]) / 2 >= bd.midEdge;
       availPt = Math.min(bwPt, (inRight ? bd.rightEdge : bd.midEdge) - x.bbox[0]);
     }
@@ -567,7 +632,7 @@ function unifiedBodyFonts(p, baseFont, canvasW, reflow = null) {
       if (!(bwPt > 0) || !(x.em > 0)) continue;
       // 选项跨中线换行按栏可用宽算（与渲染循环同口径）；其余按 bbox 宽
       let availPt = bwPt;
-      if (/^[A-D][.．、]/.test(String(x.b.text ?? "").trim())) {
+      if (isOptionLineText(x.b.text)) {
         const inRight = (x.b.bbox[0] + x.b.bbox[2]) / 2 >= bd.midEdge;
         availPt = Math.min(bwPt, (inRight ? bd.rightEdge : bd.midEdge) - x.b.bbox[0]);
       }
@@ -619,7 +684,7 @@ export function appendBlockNodes(c, p, canvasW, baseFont, mergeCtx, doc = "", ca
   // 逐行夹会让同类选项字号不一致（第22页题4：A/B/C 2.70px vs D 3.15px），根源是内容长度不同。
   const optionBase = (() => {
     const sizes = p.blocks
-      .filter((b) => b.kind === "text" && /^[A-D][.．、]/.test(String(b.text ?? "").trim()))
+      .filter((b) => b.kind === "text" && isOptionLineText(b.text))
       .map((b) => fontForBlock(b, p.width, canvasW, baseFont, p.blocks))
       .filter((n) => n > 0)
       .sort((a, b2) => a - b2);
@@ -765,7 +830,7 @@ export function appendBlockNodes(c, p, canvasW, baseFont, mergeCtx, doc = "", ca
     // 重排块：换 bbox + 按行高定字号（pt→canvas px），不再受窄框夹制
     // 字号与正常块**同源**：用原始 bbox 走 fontForBlock（行高 ×1.03 + 与页基准融合），
     // 不能直接用裁窄后的 bbox（会被宽度项带小），也不能只取 bbox 高（少 1.03 系数）。
-    const isOption = b.kind === "text" && /^[A-D][.．、]/.test(String(b.text ?? "").trim());
+    const isOption = b.kind === "text" && isOptionLineText(b.text);
     const unifiedPx = unifiedFonts.get(b.i);
     const baseFontPx = unifiedPx ?? (isOption && optionBase ? optionBase : undefined);
     const base = wl

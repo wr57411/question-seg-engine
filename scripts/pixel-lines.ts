@@ -6,74 +6,19 @@
  *
  * 只读：不改 data/out 快照、不写仓库；渲染的 300dpi 灰度页临时文件在 os.tmpdir() 自动清理。
  */
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { tmpdir } from "node:os";
+import { renderPageGray } from "./lib/page-pixels.js";
 import {
   alignLinesToText,
   clustersOfText,
   estimateFontPt,
   extractInkLines,
   pruneNonTextLines,
-  type GrayImg,
   type PtBox,
 } from "./lib/pixel-lines.js";
 
 const ROOT = join(import.meta.dirname, "..");
-
-/**
- * 渲染一页为「有效墨迹灰度」：不是直接 -gray（彩色正文会被当成浅灰漏掉，如青色重点字），
- * 而是按 RGB 到白的欧氏距离折算：中性灰像素结果与原灰度一致，彩色饱和字会变深（能被 <160 抓到），
- * 浅色装饰（浅蓝页角丝带）仍高于阈值不误抓。
- */
-function renderPageGray(pdf: string, page: number, dpi: number): GrayImg {
-  const dir = mkdtempSync(join(tmpdir(), "pxline-"));
-  try {
-    // 默认输出二进制 PPM（P6）：去掉 -gray 才有颜色信息
-    execFileSync("pdftoppm", ["-r", String(dpi), "-f", String(page), "-l", String(page), "-singlefile", pdf, join(dir, "p")], {
-      timeout: 120_000,
-    });
-    const buf = new Uint8Array(readFileSync(join(dir, "p.ppm")));
-    let pos = 0;
-    const tok = (): string => {
-      for (;;) {
-        while (pos < buf.length && (buf[pos]! <= 32 || buf[pos] === 35)) {
-          if (buf[pos] === 35) while (pos < buf.length && buf[pos] !== 10) pos++;
-          else pos++;
-        }
-        if (buf[pos] === 35) continue;
-        break;
-      }
-      const s = pos;
-      while (pos < buf.length && buf[pos]! > 32) pos++;
-      return Buffer.from(buf.subarray(s, pos)).toString("ascii");
-    };
-    const magic = tok();
-    if (magic !== "P6") throw new Error(`PPM 头不是 P6：${magic}`);
-    const width = Number(tok());
-    const height = Number(tok());
-    const maxv = Number(tok());
-    if (maxv !== 255) throw new Error(`不支持的 PPM maxval=${maxv}`);
-    pos++; // 跳过 maxval 后的单个空白（不能多吃：像素字节可能 <=32）
-    const n = width * height;
-    const data = new Uint8Array(n);
-    const k = 1 / Math.sqrt(3);
-    for (let i = 0; i < n; i++) {
-      const r = buf[pos + i * 3]!;
-      const g = buf[pos + i * 3 + 1]!;
-      const b = buf[pos + i * 3 + 2]!;
-      const dr = 255 - r;
-      const dg = 255 - g;
-      const db = 255 - b;
-      const v = Math.round(255 - Math.sqrt(dr * dr + dg * dg + db * db) * k);
-      data[i] = v < 0 ? 0 : v > 255 ? 255 : v;
-    }
-    return { width, height, data };
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
 
 interface OxrBlock {
   type?: string;

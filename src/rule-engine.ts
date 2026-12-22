@@ -263,10 +263,12 @@ class Ctx {
    */
   private buildHeadingTimeline(): void {
     for (const page of this.doc.pages) {
+      let pageChapter = false;
       for (const b of page.blocks) {
         if (b.kind !== "text") continue;
         const m = matchFirstLine(b.firstLine);
         if (m.kind === "chapter") {
+          pageChapter = true;
           this.headings.push({ page: page.index, y: b.bbox[1], chapter: m.captured, chapterTitle: m.title ?? "" });
         } else if (m.kind === "section") {
           this.headings.push({
@@ -275,6 +277,25 @@ class Ctx {
             sectionNo: m.captured || (m.indexNumeral ?? ""),
             section: b.text.trim(),
           });
+        }
+      }
+      // 章标题被 OCR 拆成同一行的多个短块（如「第一」+「章」+「质点的直线运动」）时，
+      // 单块都不匹配 CHAPTER_HEAD ⇒ 把页顶同带短块按 x 排序拼回再试一次。
+      if (!pageChapter) {
+        const texts: Array<{ bbox: [number, number, number, number]; text: string }> = [];
+        for (const b of page.blocks) if (b.kind === "text") texts.push({ bbox: [b.bbox[0] ?? 0, b.bbox[1] ?? 0, b.bbox[2] ?? 0, b.bbox[3] ?? 0], text: b.text });
+        if (texts.length) {
+          const topY = Math.min(...texts.map((b) => b.bbox[1]));
+          const band = texts
+            .filter((b) => b.bbox[1] <= topY + 24 && b.text.trim().length > 0 && b.text.trim().length <= 16)
+            .sort((a, b) => a.bbox[0] - b.bbox[0] || a.bbox[1] - b.bbox[1]);
+          if (band.length >= 2) {
+            const joined = band.map((b) => b.text.trim()).join("");
+            const m = matchFirstLine(joined.slice(0, 40));
+            if (m.kind === "chapter") {
+              this.headings.push({ page: page.index, y: topY, chapter: m.captured, chapterTitle: m.title ?? "" });
+            }
+          }
         }
       }
     }
@@ -305,6 +326,13 @@ class Ctx {
   process(entry: IndexedBlock): void {
     this.stats.totalBlocks++;
     const { block, index: blockIndex } = entry;
+    // 章上下文以 (页, y) 时间线为准校正：章标题被 OCR 拆块/目录页提前出现章标题时，
+    // 纯阅读顺序会把上一章状态带进正文页（实测教材 p9 沿用了目录最后一章「原子物理」）。
+    const spatial = this.contextAt(entry.pageIndex, block.bbox[1]);
+    if (spatial.chapter) {
+      this.chapter = spatial.chapter;
+      this.chapterTitle = spatial.chapterTitle;
+    }
 
     if (this.mode === "answers") {
       this.processAnswerBlock(block, blockIndex);

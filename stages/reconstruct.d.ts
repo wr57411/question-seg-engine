@@ -72,6 +72,8 @@ export function uncoveredInto(c: any, p: any, canvasW?: number): void;
 export function renderDiscardedInto(c: any, p: any, canvasW?: number): void;
 export function legend(items: [string, string][]): any;
 
+/** 选项行判据：排除「B、C 错误」这类正文多字母列举。 */
+export function isOptionLineText(text?: string | null): boolean;
 /** 题内统一字号「不把任何单行块顶出可用宽」的最大目标字号（pt，纯函数）。 */
 export function unifiedNoWrapLimitPt(
   lines: Array<{ text?: string; bbox: number[]; em: number; wl?: boolean }>,

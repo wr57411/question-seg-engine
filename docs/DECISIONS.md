@@ -5761,3 +5761,21 @@ OCR+layout 双漏标题行，需逐页图 corrections 或进一步规则治理�
 
 **仍遗留（登记 `B-130`）**：5 条 `column-gutter` 均为 OCR 把跨栏整段文字塞进单行框、后续又有独立行块的重复块（6维解析册 p69 i16、p99 i42、p119 i13；高考基础练-答案解析 p17 i42、p37 i13），硬缩会到约 2px、折行会把重复段挤出页底，属数据修复不在展示层硬处理。A 仍不接入 `oxr-convert.ts`；`B-129` 彩色徽章/底色按第三顺位未动。
 
+
+## 156. A 像素真值行接入主链 + 行宽平衡守卫 + 10 册重导 + B-129 彩色还原收口（2026-12-22）
+
+**背景**：用户确认「A 已经稳定了，那就可以接入主流程，做完这个再做第三顺位的（B-129）」，并要求把版式修复流程沉淀为项目 skill/脚本。
+
+**决策与落地**：
+1. **A 接入主链**（`scripts/oxr-convert.ts`）：正文类块（text/choice/title）通过 `scripts/lib/page-pixels.ts#renderPageGray` 按页懒渲染 300dpi 原卷灰度，`extractInkLines` 取像素真值行，`alignLinesToText` 对齐消费全段文本且宽度/换行/行平衡全过时，才用像素行替换 `wrapByWidth`；任何异常/缺 PDF 退回旧折行并计入 `pixelLines.fallback`（不静默）。
+2. **行宽平衡守卫**（`scripts/lib/pixel-lines.ts#lineWidthsBalanced`）：多行块任意行「估算宽 > 墨宽×2.5 + 24pt」即拒收；保留原规则「墨宽 ≥60pt 时估算宽不得 < 墨宽 16%」；单行块直通。防的是把选项折行/分式尾切成 20–50pt 窄带后，DP 把 200pt 长文本顺序错配到窄带（2023 p149/p231、高考基础练 p36、27主书 p120 四例实测）。单测 `tests/pixel-lines.test.ts` 17/17。
+3. **10 本重点书全部重转/重导**：9 册用最终代码重转（`物理_高考基础练-答案解析` 扫描 0 可疑块，仅重导刷新），颜色后处理自动接在导出后。
+4. **B-129 彩色徽章/底色还原**：`scripts/lib/page_colors.py` 从原卷 RGB 页图推导块级 `color` 字段（`bg/fg/lead`），`scripts/export-colors.ts` 写回 `stages.json`，`stages/reconstruct.js#blockNode` 只改样式不改文本/几何。本轮补：① 彩色墨迹阈值 `mx<250`（原 `<238` 漏掉纯青徽章填充 `(0,173,239)`，27版答案解析 p82/p246 整页无色）；② 题号行首徽章按竖直密集列只染前缀（避免整行标题涂蓝）；③ 徽章未检出且题号前缀只看到浅蓝下划线时保守不涂（避免整行染浅蓝）。27版答案解析着色块 541→3590。
+5. **审计与基线**：`audit:geometry` 总违规 **379→166**（wrap-growth 316→111、page-overflow 45→41、order-monotonic 7→5、new-overlap 6→3、column-gutter 5→5、no-upward-shift 0；新增 x-shift-without-resize 1：答案册 p28 i60）。逐册/逐页核对 29 页新换页违规，确认为 A 接入后的旧账重排与合法字号收敛，非新增布局破坏；`audit:fidelity` 20 页基线更新（墨量比普遍回到 ~1.0，原卷字号还原；p141 栏沟 5.76、教材 p154 行位 71.43 人工截图复核后登记）。两份基线 `--update-baseline` 收紧。
+6. **项目 skill**：`.workbuddy/skills/qseg-layout-fix/`（`SKILL.md` + `references/pitfalls.md` + `scripts/diagnose-page.ts` + `scripts/verify-book.sh`），并在 `AGENTS.md` 查询表登记；覆盖单页诊断、守卫检查、全册重导/审计/基线流程。
+7. **遗留**：`B-131` 答案字母缺失（27版答案解析 976 题号块 184 无紧邻字母；OXR 上游漏字，需补字流程）；`B-130` 5 条 column-gutter 残差（OCR 重复/跨栏合并块）；5 条 `fidelity` 抽样页既有水平已登记基线。
+
+**补充（同日收尾）**：
+- 章上下文修正（`src/rule-engine.ts` 与 `profiles/oxr-nomineru-v1/src/rule-engine.ts` 同步）：`buildHeadingTimeline` 在章标题被 OCR 拆成页顶多个短块时（如「第一」+「章」+「质点的直线运动」）按 x 拼回再匹配；处理块时用 `(页,y)` 章时间线校正，防止目录页最后一章（原子物理）被阅读顺序带进正文页。教材基础练 `chapter` 空题 80→0，配对回落到既有 26 条未配对。
+- 答案侧顺序归一（`scripts/lib/bank-align.ts#orderAnswerQuestions`）：组间顺序按「页 → 章号 → 首次出现」排，修教材 6 维答案册 p48 同页跨章（9 章 #1 插在 8 章 #11/#12 前）造成的保序误报；`bank:all` 4484 条全通过。
+- 回归基线：`option-cross-midline` 126→30（6 维 3→5 已核对为 A 换行后旧账重排）；`unpaired` 48→48（2026/2023 各多 1 条重复题号切分，与既有多段题同因）；`stale-snapshot` 0（10 册 `daily --meta-only` 刷新）；基线已 `--update-baseline`。

@@ -28,6 +28,7 @@ const raw = JSON.parse(readFileSync(responsePath, "utf8")) as OxrResponse;
 const { layout, stats } = await convertOxrResponse(raw, {
   docId,
   outDir: join("data", "out", docId),
+  originPdf: join("data", "out", docId, "origin.pdf"),
   noImages,
 });
 
@@ -43,3 +44,4 @@ if (!noImages) {
   }
 }
 console.log(`  字号反推 p10/p50/p90 = ${stats.fontSize.p10} / ${stats.fontSize.p50} / ${stats.fontSize.p90} pt`);
+console.log(`  像素真值行：${stats.pixelLines.pages} 页 / ${stats.pixelLines.blocks} 段（退回旧折行 ${stats.pixelLines.fallback} 段）`);

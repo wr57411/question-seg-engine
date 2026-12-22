@@ -118,7 +118,19 @@ export function orderAnswerQuestions<T extends AlignQuestion>(rows: T[]): T[] {
     groups.get(k)!.push({ q, raw });
   });
   const out: T[] = [];
-  for (const list of groups.values()) {
+  // 组间顺序：页码 → 章号（数字）→ 首次出现位置。单看首次出现会把「同页后半
+  // 才开始的新章」排到同页前面续列的老章之前（教材 6 维答案册 p48：第 9 章 #1
+  // 排在页底左栏，第 8 章 #11/#12 在右栏，原数组把 9 章组插在 8 章两段之间）。
+  const ordered = [...groups.values()].sort((a, b) => {
+    const pg = (l: { q: T }[]) => Math.min(...l.map((x) => x.q.source?.pageIndex ?? 999999));
+    const pa = pg(a), pb = pg(b);
+    if (pa !== pb) return pa - pb;
+    const ca = Number.parseInt(String(a[0]?.q.chapter ?? ""), 10);
+    const cb = Number.parseInt(String(b[0]?.q.chapter ?? ""), 10);
+    if (Number.isInteger(ca) && Number.isInteger(cb) && ca !== cb) return ca - cb;
+    return (a[0]?.raw ?? 0) - (b[0]?.raw ?? 0);
+  });
+  for (const list of ordered) {
     list.sort((x, y) => {
       const px = x.q.source?.pageIndex ?? -1;
       const py = y.q.source?.pageIndex ?? -1;
