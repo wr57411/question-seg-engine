@@ -1822,6 +1822,75 @@ export function planOverflowShifts(p, colCtx, canvasH, heightOf, rectOf = null, 
 }
 
 /**
+ * 挂载后按**真实墨迹**收窄左栏文字（DECISIONS §155）：静态宽度模型
+ * （`clampByWidth` 的 em 表）对 KaTeX、二维公式与统一字号选项会低估实际宽 3%～15%，
+ * 页面上表现为左栏文字右缘越过右栏左缘（`audit:geometry` 的 column-gutter）。
+ * 用与审计同源的 Range 实测，只处理「双栏页、左栏块、渲染框仍在左半、墨迹越过右栏左缘」的块；
+ * 按「墨迹宽收进自身 bbox」的比例缩字号（只缩不放，不改高度/不顺延，避免折行引起后续块下移与页底裁切）。
+ * 收缩比 < 0.45 的块属 OCR 把整段/跨栏文字塞进单行框（且后续行块另存一份），硬缩会到 2px、
+ * 折行会把重复行挤爆页底，跳过留给数据修复（needs_review）。
+ * 由 applyOverflowShifts 在字体就绪后调用（幂等：仍超才会继续收）。
+ * @param {HTMLElement} root 画布（.canvas）
+ * @param {Page} p 整页快照
+ */
+function fitTextToBox(root, p) {
+  if (typeof document === "undefined" || typeof window === "undefined") return;
+  if (typeof root.querySelectorAll !== "function" || typeof root.getBoundingClientRect !== "function") return;
+  if (!((p.columns ?? 1) >= 2) || !Array.isArray(p.blocks)) return;
+  const cr = root.getBoundingClientRect();
+  if (!(cr.width > 0)) return;
+  const mid = p.width / 2;
+  const LOOSE = 2;
+  let leftMax = 0;
+  let rightMin = Infinity;
+  for (const b of p.blocks) {
+    if (!Array.isArray(b.bbox)) continue;
+    const x0 = b.bbox[0] ?? 0;
+    const x1 = b.bbox[2] ?? 0;
+    const cx = (x0 + x1) / 2;
+    if (cx < mid && x1 <= mid + LOOSE) leftMax = Math.max(leftMax, x1);
+    else if (cx >= mid && x0 >= mid - 6) rightMin = Math.min(rightMin, x0);
+  }
+  if (!(leftMax > 0 && Number.isFinite(rightMin) && rightMin - leftMax >= 4)) return;
+  const blockByI = new Map(p.blocks.map((b) => [b.i, b]));
+  const MIN_FIT_RATIO = 0.45;
+  const TOL_PX = 0.35;
+  const toPt = (/** @type {number} */ x) => ((x - cr.left) / cr.width) * p.width;
+  for (const el of Array.from(root.querySelectorAll(".blk[data-bi]"))) {
+    const node = /** @type {HTMLElement} */ (el);
+    if (!node || typeof node.querySelector !== "function") continue;
+    if (node.classList && (node.classList.contains("blk-vertical") || node.classList.contains("blk-pipe-table") || node.classList.contains("blk-blank-rule"))) continue;
+    const bi = Number(node.dataset?.bi);
+    const b = blockByI.get(bi);
+    if (!b || (b.kind ?? "text") !== "text" || !Array.isArray(b.bbox)) continue;
+    if ((b.bbox[0] + b.bbox[2]) / 2 >= mid) continue;
+    const txt = /** @type {HTMLElement | null} */ (node.querySelector(".txt"));
+    if (!txt || !txt.textContent || !txt.textContent.trim()) continue;
+    const nr = node.getBoundingClientRect();
+    if (!(nr.width > 1)) continue;
+    if (toPt(nr.right) > mid + LOOSE) continue;
+    const measure = () => {
+      try {
+        const rg = document.createRange();
+        rg.selectNodeContents(txt);
+        const r = rg.getBoundingClientRect();
+        return r && r.width > 0 ? r : null;
+      } catch {
+        return null;
+      }
+    };
+    let ink = measure();
+    if (!ink || !(toPt(ink.right) > rightMin + LOOSE)) continue;
+    const fs = parseFloat(window.getComputedStyle(txt).fontSize || "0");
+    if (!(fs > 0)) continue;
+    const factor = (nr.right - ink.left) / Math.max(1e-6, ink.right - ink.left);
+    if (!(factor > 0) || factor < MIN_FIT_RATIO) continue;
+    const next = Math.max(1, fs * factor * 0.995);
+    if (next < fs - 0.01) txt.style.fontSize = `${next}px`;
+  }
+}
+
+/**
  * 把 planOverflowShifts 的结果应用到已挂载的 DOM（等布局稳定后执行；rAF + isConnected 重试）。
  * @param {HTMLElement} c 内容画布
  * @param {Page} p 整页快照
@@ -1849,6 +1918,10 @@ function applyOverflowShifts(c, p, colCtx, onClip = null) {
       if (el.dataset.baseTop === undefined) el.dataset.baseTop = el.style.top;
       else el.style.top = el.dataset.baseTop;
     }
+    // 真实墨迹宽度收窄（见 fitTextToBox）：必须在量高度之前做，令折行撑高进入同一次顺延。
+    // 等字体就绪再做（否则会用回退字体量宽、把字号误缩）；fonts.ready 后会重入 run()。
+    const fontsStatus = document.fonts && /** @type {any} */ (document.fonts).status;
+    if (!document.fonts || fontsStatus === "loaded") fitTextToBox(c, p);
     for (const b of p.blocks ?? []) {
       if (!Array.isArray(b.bbox)) continue;
       const el = /** @type {HTMLElement | null} */ (c.querySelector(`[data-bi="${b.i}"]`));
