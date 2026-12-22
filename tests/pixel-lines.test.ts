@@ -12,8 +12,10 @@ import {
   clustersOfText,
   estimateFontPt,
   extractInkLines,
+  pruneNonTextLines,
   tokenizeAlign,
   type GrayImg,
+  type InkLine,
 } from "../scripts/lib/pixel-lines.js";
 
 /** 合成灰度页：白底 255，按 pt 坐标画黑块（pt→px 由 pageW/pageH 换算） */
@@ -52,15 +54,61 @@ test("extractInkLines：两行三字块 → 2 条行带 × 3 个字块", () => {
   assert.ok(Math.abs(lines[0]!.x1 - 54) <= 0.8);
 });
 
-test("extractInkLines：行内上下标小缝（≤0.7pt）并入同一行带；两行间白缝（5pt）不并", () => {
+test("extractInkLines：窄上标与主行白缝 ≤3pt 且落在主带内 → 并回同一行（碎片合并）", () => {
   const W = 200;
   const H = 200;
   const img = makePage(W, H, 4);
-  // 主带 y 20–28，上方小标 y 17.5–20（缝 0pt 接触），下方 28–30
-  drawRect(img, W, H, 20, 20, 60, 28);
-  drawRect(img, W, H, 40, 15.5, 46, 18); // 上标（与主带间缝 ~2pt? 2*4=8px > 0.7pt*4=2.8px，不并）
+  // 主带 3 个字块 y 20–28 x 20–54；上标 y 15.5–18（与主带缝 2pt），水平落在主带范围内
+  for (let i = 0; i < 3; i++) drawRect(img, W, H, 20 + i * 12, 20, 30 + i * 12, 28);
+  drawRect(img, W, H, 34, 15.5, 40, 18);
   const lines = extractInkLines(img, W, H, [10, 10, 90, 40]);
-  assert.equal(lines.length, 2, "上标与主带白缝 >0.7pt 时不应强行合并（保持保守）");
+  assert.equal(lines.length, 1, "上标是同一行的字，应并回主行带");
+  // 但若与主行隔得远（>3pt），仍应是独立带（不误并）
+  const img2 = makePage(W, H, 4);
+  for (let i = 0; i < 3; i++) drawRect(img2, W, H, 20 + i * 12, 20, 30 + i * 12, 28);
+  drawRect(img2, W, H, 34, 8, 40, 12); // 白缝 8pt
+  const lines2 = extractInkLines(img2, W, H, [10, 5, 90, 40]);
+  assert.equal(lines2.length, 2, "白缝 >3pt 的上下带不应合并");
+});
+
+test("extractInkLines：excludeBoxes 内的插图块不参与行带与字块", () => {
+  const W = 200;
+  const H = 100;
+  const img = makePage(W, H, 4);
+  for (let i = 0; i < 3; i++) drawRect(img, W, H, 20 + i * 12, 20, 30 + i * 12, 30);
+  drawRect(img, W, H, 90, 15, 140, 50); // 段落框内的插图块
+  const withEx = extractInkLines(img, W, H, [10, 10, 170, 60], { excludeBoxes: [[90, 15, 140, 50]] });
+  assert.equal(withEx.length, 1);
+  assert.equal(withEx[0]!.clusters.length, 3);
+  assert.ok(withEx[0]!.x1 < 60, "排除框里的插图不应进入 x1");
+  const without = extractInkLines(img, W, H, [10, 10, 170, 60]);
+  assert.ok(without.some((l) => l.x1 > 80), "不传 excludeBoxes 时插图块会被当成墨迹");
+});
+
+test("extractInkLines：横跨相邻字块的长图线（连通域大跨度）被清掉，不会把字粘成巨块", () => {
+  const W = 200;
+  const H = 100;
+  const img = makePage(W, H, 4);
+  for (let i = 0; i < 3; i++) drawRect(img, W, H, 20 + i * 12, 20, 30 + i * 12, 30);
+  drawRect(img, W, H, 60, 24, 160, 25); // 与文字同一行带、长 100pt 的图线
+  const lines = extractInkLines(img, W, H, [10, 10, 170, 50]);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0]!.clusters.length, 3, "图线被清理后只剩 3 个字块");
+  assert.ok(lines[0]!.x1 < 60);
+});
+
+test("pruneNonTextLines：标题下装饰细带（<0.25×字号）与白字徽章碎点（无字号 <3pt）被丢弃", () => {
+  const W = 200;
+  const H = 120;
+  const img = makePage(W, H, 4);
+  drawRect(img, W, H, 20, 20, 70, 40); // 标题行带高 20pt
+  drawRect(img, W, H, 20, 50, 120, 54); // 装饰横线带高 4pt（与标题隔 10pt）
+  const lines = extractInkLines(img, W, H, [10, 10, 170, 90]);
+  assert.equal(lines.length, 2);
+  assert.equal(pruneNonTextLines(lines, 20).length, 1, "字号 20pt 时 4pt 装饰带应被丢弃");
+  // 无字号（白字蓝底徽章量不到字号）：只有 <3pt 碎点时整块应被清空
+  const onlyTiny = lines.map((l) => ({ ...l, y1: l.y0 + 2 }));
+  assert.equal(pruneNonTextLines(onlyTiny, null).length, 0);
 });
 
 test("estimateFontPt：CJK 单字块宽聚峰 ≈ 字号", () => {
@@ -148,6 +196,52 @@ test("alignLinesToText：线性公式可跨行断，输出成对 `$…$`", () =>
   assert.ok(r.cost !== null, "公式跨行断应对齐成功");
   assert.equal(r.lines[0]!.text, "甲乙$x-$");
   assert.equal(r.lines[1]!.text, "$v^{2}$丙丁");
+});
+
+/** 直接构造像素行带（不画图）：给定每行字块宽（pt） */
+function lineOf(y: number, widths: number[]): InkLine {
+  let x = 20;
+  const clusters = widths.map((w) => {
+    const c = { x0: x, x1: x + w, w };
+    x += w + 2;
+    return c;
+  });
+  return {
+    y0: y,
+    y1: y + 10,
+    x0: clusters[0]!.x0,
+    x1: clusters[clusters.length - 1]!.x1,
+    clusters,
+    inkPx: 100,
+  };
+}
+
+test("alignLinesToText：单行段落直通（字块再少也不判死）", () => {
+  const r = alignLinesToText("甲", [lineOf(20, [10])], 10);
+  assert.equal(r.cost, 0);
+  assert.equal(r.lines[0]!.text, "甲");
+});
+
+test("alignLinesToText：字号量不到（fontPt=0）时用字块宽中位兜底", () => {
+  const lines = [lineOf(20, [10, 10, 10]), lineOf(40, [10, 10, 10])];
+  const r = alignLinesToText("甲乙丙丁戊己", lines, 0);
+  assert.ok(r.cost !== null, "字号为 0 不应导致整段失败");
+  assert.deepEqual(r.lines.map((l) => l.text), ["甲乙丙", "丁戊己"]);
+});
+
+test("alignLinesToText：二维公式被切成 >5 个字块也能对齐（maxM 从 5 放宽到 14）", () => {
+  const lines = [lineOf(20, [10, 10, 10, 10]), lineOf(40, [5, 5, 5, 5, 5, 5, 5, 5])];
+  const r = alignLinesToText("甲乙丙丁$$a=\\frac{1}{2}$$", lines, 10);
+  assert.ok(r.cost !== null, "8 块二维公式不应因旧上限 5 判死");
+  assert.ok(r.lines[1]!.text.includes("\\frac{1}{2}"), `行2=${r.lines[1]!.text}`);
+});
+
+test("alignLinesToText：标点比字块多（窄单元不占字块）仍能对齐", () => {
+  // 像素 2 行共 3 个字块：第 1 行 2 块（甲、乙），第 2 行 1 块（丙）；文本多一个顿号
+  const lines = [lineOf(20, [10, 10]), lineOf(40, [10])];
+  const r = alignLinesToText("甲、乙丙", lines, 10);
+  assert.ok(r.cost !== null, "多一个窄标点不应判死");
+  assert.deepEqual(r.lines.map((l) => l.text), ["甲、乙", "丙"]);
 });
 
 test("clustersOfText：数字逐位计、二维公式整体计 1", () => {

@@ -56,14 +56,22 @@ export interface ExtractOptions {
   minLineInkPx?: number;
   /** 段落框外扩（pt），防 OXR 框偏紧裁掉墨迹边缘（默认 1.0） */
   padPt?: number;
+  /** 排除区域（pt）：插图/图表块 bbox；这些区域里的墨迹不参与行带/字块统计 */
+  excludeBoxes?: PtBox[];
+  /** 贴近行带的小碎片合并阈值（pt）：上标/上划线/分式分母等的窄带（默认 3.0） */
+  fragmentGapPt?: number;
+  /** 小于该高度的独立墨带视为横线/噪点丢弃（pt，默认 1.5） */
+  minBandHeightPt?: number;
 }
 
-export const DEFAULT_EXTRACT: Required<ExtractOptions> = {
+export const DEFAULT_EXTRACT: Required<Omit<ExtractOptions, "excludeBoxes">> = {
   inkThreshold: 160,
   bandMergePt: 0.7,
   clusterGapPt: 0.45,
   minLineInkPx: 24,
   padPt: 1.0,
+  fragmentGapPt: 3.0,
+  minBandHeightPt: 1.5,
 };
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -96,32 +104,187 @@ export function extractInkLines(
   const W = img.width;
   const data = img.data;
   const thr = o.inkThreshold;
+  const bwPx = X1 - X0 + 1;
+  const bhPx = Y1 - Y0 + 1;
+  // 排除区域（图片/图表 bbox）：印成 0/1 掩码，行/列投影都跳过
+  const excluded = new Uint8Array(bwPx * bhPx);
+  for (const ex of o.excludeBoxes ?? []) {
+    const ex0 = clamp(Math.floor(ex[0] * sx), X0, X1);
+    const ex1 = clamp(Math.ceil(ex[2] * sx), X0, X1);
+    const ey0 = clamp(Math.floor(ex[1] * sy), Y0, Y1);
+    const ey1 = clamp(Math.ceil(ex[3] * sy), Y0, Y1);
+    if (ex1 <= ex0 || ey1 <= ey0) continue;
+    for (let y = ey0; y <= ey1; y++) {
+      const base = (y - Y0) * bwPx;
+      for (let x = ex0; x <= ex1; x++) excluded[base + (x - X0)] = 1;
+    }
+  }
+  // 二值墨迹掩码（已排除图片块）
+  const inkMask = new Uint8Array(bwPx * bhPx);
+  for (let y = 0; y < bhPx; y++) {
+    const base = (Y0 + y) * W + X0;
+    const mb = y * bwPx;
+    for (let x = 0; x < bwPx; x++) {
+      if (!excluded[mb + x] && data[base + x]! < thr) inkMask[mb + x] = 1;
+    }
+  }
+
+  // 图形清理：原书里的波浪下划线、题内插图边框/尺规线常横跨整行，会把整行字连成一个巨块。
+  // 用连通域删掉「跨度 > 5×字宽中位（至少 32pt）」的大线段/大图形；正常汉字、公式分式横线远小于它。
+  {
+    const labels = new Int32Array(bwPx * bhPx);
+    const spans: number[] = [0];
+    let nextLabel = 0;
+    const stack: number[] = [];
+    for (let start = 0; start < inkMask.length; start++) {
+      if (!inkMask[start] || labels[start]) continue;
+      nextLabel++;
+      let minX = bwPx;
+      let maxX = -1;
+      let minY = bhPx;
+      let maxY = -1;
+      labels[start] = nextLabel;
+      stack.push(start);
+      while (stack.length) {
+        const idx = stack.pop()!;
+        const iy = Math.floor(idx / bwPx);
+        const ix = idx - iy * bwPx;
+        if (ix < minX) minX = ix;
+        if (ix > maxX) maxX = ix;
+        if (iy < minY) minY = iy;
+        if (iy > maxY) maxY = iy;
+        // 8 邻域：斜向细线也连成同域
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = iy + dy;
+          if (ny < 0 || ny >= bhPx) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            if (!dx && !dy) continue;
+            const nx = ix + dx;
+            if (nx < 0 || nx >= bwPx) continue;
+            const ni = ny * bwPx + nx;
+            if (inkMask[ni] && !labels[ni]) {
+              labels[ni] = nextLabel;
+              stack.push(ni);
+            }
+          }
+        }
+      }
+      spans.push(Math.max(maxX - minX + 1, maxY - minY + 1) / sx);
+    }
+    if (spans.length > 2) {
+      const sorted = spans.slice(1).sort((a, b) => a - b);
+      // p60 接近单笔画/单字大小；不能用 p95（一张插图有若干长线段时会把 p95 抬到图上）
+      const p60 = sorted[Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * 0.6))]!;
+      const maxSpanPt = Math.max(5 * p60, 32);
+      const drop = spans.map((sp) => sp > maxSpanPt);
+      for (let i = 0; i < inkMask.length; i++) {
+        const lb = labels[i]!;
+        if (lb && drop[lb]) inkMask[i] = 0;
+      }
+    }
+  }
+  const isInk = (x: number, y: number): boolean => inkMask[(y - Y0) * bwPx + (x - X0)] === 1;
 
   // ── 1. 水平投影：每行墨迹像素数 → 行带（白缝合并 bandMergePt 以内）──
-  const rowInk: number[] = new Array(Y1 - Y0 + 1).fill(0);
+  const rowInk: number[] = new Array(bhPx).fill(0);
+  const rowMinX: number[] = new Array(bhPx).fill(Infinity);
+  const rowMaxX: number[] = new Array(bhPx).fill(-1);
   for (let y = Y0; y <= Y1; y++) {
     let c = 0;
-    const base = y * W;
-    for (let x = X0; x <= X1; x++) if (data[base + x]! < thr) c++;
-    rowInk[y - Y0] = c;
+    let mn = Infinity;
+    let mx = -1;
+    for (let x = X0; x <= X1; x++) {
+      if (isInk(x, y)) {
+        c++;
+        if (x < mn) mn = x;
+        if (x > mx) mx = x;
+      }
+    }
+    const i = y - Y0;
+    rowInk[i] = c;
+    if (c) {
+      rowMinX[i] = mn;
+      rowMaxX[i] = mx;
+    }
   }
-  const rawBands: [number, number][] = [];
+  interface RawBand {
+    a: number;
+    b: number;
+    x0: number;
+    x1: number;
+  }
+  const rawBands: RawBand[] = [];
   let start = -1;
-  for (let i = 0; i <= rowInk.length; i++) {
-    const on = i < rowInk.length && rowInk[i]! > 0;
+  for (let i = 0; i <= bhPx; i++) {
+    const on = i < bhPx && rowInk[i]! > 0;
     if (on && start < 0) start = i;
     if (!on && start >= 0) {
-      rawBands.push([start, i - 1]);
+      let x0 = Infinity;
+      let x1 = -1;
+      for (let j = start; j < i; j++) {
+        if (rowMinX[j]! < x0) x0 = rowMinX[j]!;
+        if (rowMaxX[j]! > x1) x1 = rowMaxX[j]!;
+      }
+      rawBands.push({ a: start, b: i - 1, x0, x1 });
       start = -1;
     }
   }
   const mergeGapPx = Math.max(0, o.bandMergePt * sy);
-  const bands: [number, number][] = [];
+  let bands: RawBand[] = [];
   for (const b of rawBands) {
     const last = bands.at(-1);
-    if (last && b[0] - last[1] - 1 <= mergeGapPx) last[1] = b[1];
-    else bands.push([b[0], b[1]]);
+    if (last && b.a - last.b - 1 <= mergeGapPx) {
+      last.b = b.b;
+      last.x0 = Math.min(last.x0, b.x0);
+      last.x1 = Math.max(last.x1, b.x1);
+    } else {
+      bands.push({ ...b });
+    }
   }
+
+  // 碎片合并：上标/上划线/分式分母等窄带常与主行差 1–3pt 白缝。
+  // 只要窄带水平落在相邻行带内（或宽度 < 邻带 35%），就并回同一行；否则留作独立带。
+  // 高大二维公式（如 \frac 套 \frac）的分子/分母可离主带 7–10pt 且比主带矮、水平内缩：
+  // 这类「内缩窄矮片」也并回主行，否则公式会被拆成多条空行/错行（行首文字被配到分子上）。
+  const fragGapPx = Math.max(0, o.fragmentGapPt * sy);
+  const strayFormulaGapPx = 10 * sy;
+  const minBandHpx = Math.max(1, o.minBandHeightPt * sy);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let i = 1; i < bands.length; i++) {
+      const A = bands[i - 1]!;
+      const B = bands[i]!;
+      const gap = B.a - A.b - 1;
+      const aw = A.x1 - A.x0 + 1;
+      const bw = B.x1 - B.x0 + 1;
+      const ah = A.b - A.a + 1;
+      const bh = B.b - B.a + 1;
+      const narrow = aw <= bw ? A : B;
+      const wide = aw <= bw ? B : A;
+      const narrowW = Math.min(aw, bw);
+      const wideW = Math.max(aw, bw);
+      const narrowH = Math.min(ah, bh);
+      const wideH = Math.max(ah, bh);
+      const inside = narrow.x0 >= wide.x0 - 2 && narrow.x1 <= wide.x1 + 2;
+      // 只看左侧内缩：段落末行/下一行总是从左边 x0 起，不会被当成分式碎片；
+      // 矮片还须明显矮于主带（<45% 高），普通上下标/小字行不会被 8pt 缝隙并进来。
+      const leftInset = narrow.x0 - wide.x0;
+      const smallPiece = inside && narrowW < 0.35 * wideW;
+      const formulaPiece = smallPiece && leftInset >= 0.15 * wideW && narrowH < 0.45 * wideH && gap <= strayFormulaGapPx;
+      if (smallPiece && (gap <= fragGapPx || formulaPiece)) {
+        A.a = Math.min(A.a, B.a);
+        A.b = Math.max(A.b, B.b);
+        A.x0 = Math.min(A.x0, B.x0);
+        A.x1 = Math.max(A.x1, B.x1);
+        bands.splice(i, 1);
+        i--;
+        changed = true;
+      }
+    }
+  }
+  // 未并进任何正文行的细横带（下划线/公式横线残片）直接丢弃
+  bands = bands.filter((b) => b.b - b.a + 1 >= minBandHpx);
 
   // 不退行：单行里的二维公式会让带变高，但答案册实测带高≠两行（342–365pt 是一条含 \frac 的正文行），
   // 故不做「高带硬切」，避免把一行公式行切碎。
@@ -130,15 +293,17 @@ export function extractInkLines(
   // ── 2. 每条行带内列投影切字块 ──
   const out: InkLine[] = [];
   const clusterGapPx = Math.max(0, o.clusterGapPt * sx);
-  for (const [ba, bb] of finalBands) {
+  for (const band of finalBands) {
+    const ba = band.a;
+    const bb = band.b;
     const ry0 = Y0 + ba;
     const ry1 = Y0 + bb;
-    const colInk: number[] = new Array(X1 - X0 + 1).fill(0);
+    const colInk: number[] = new Array(bwPx).fill(0);
     let inkPx = 0;
     for (let y = ry0; y <= ry1; y++) {
       const base = y * W;
       for (let x = X0; x <= X1; x++) {
-        if (data[base + x]! < thr) {
+        if (isInk(x, y)) {
           colInk[x - X0]!++;
           inkPx++;
         }
@@ -198,6 +363,18 @@ export function extractInkLines(
     });
   }
   return out;
+}
+
+/** 剔除非文字细带（标题下装饰横线、公式残线、白字色底徽章里的碎点），避免出现空文本行 */
+export function pruneNonTextLines(lines: InkLine[], fontPt: number | null): InkLine[] {
+  if (fontPt && fontPt > 0) {
+    const minH = Math.max(2, 0.25 * fontPt);
+    return lines.filter((l) => l.y1 - l.y0 >= minH);
+  }
+  // 量不到字号（装饰标题/白字色底）：以本块最高行带为参照，矮于 30% 且不足 3pt 的碎带丢弃
+  const maxH = Math.max(0, ...lines.map((l) => l.y1 - l.y0));
+  const minH = Math.max(3, 0.3 * maxH);
+  return lines.filter((l) => l.y1 - l.y0 >= minH);
 }
 
 export interface FontEstimate {
@@ -493,7 +670,32 @@ export function alignLinesToText(text: string, lines: InkLine[], fontPt: number)
   while (units.length && units[0]!.hardBreak) units.shift();
   while (units.length && units[units.length - 1]!.hardBreak) units.pop();
   const L = lines.length;
-  if (!L || !units.length || !(fontPt > 0)) return { lines: [], cost: null, estWidths: [], inkWidths };
+  if (!L || !units.length) return { lines: [], cost: null, estWidths: [], inkWidths };
+
+  // 单行段落（短标题/单行解析）：无需 DP，整段文本就是这一行
+  if (L === 1) {
+    const l = lines[0]!;
+    return {
+      lines: [{ text: text.replace(/\s*\n\s*/g, " ").trim(), x0: l.x0, x1: l.x1, y0: l.y0, y1: l.y1, clusterCount: l.clusters.length }],
+      cost: 0,
+      estWidths: [],
+      inkWidths,
+    };
+  }
+
+  // 字号兜底：短段/粗体标题可能量不到峰，用字块宽或行高中位数代替（只影响对齐代价，不改行几何）
+  let fpt = fontPt;
+  if (!(fpt > 0)) {
+    const ws = lines
+      .flatMap((l) => l.clusters.map((c) => c.w))
+      .filter((w) => w >= 2 && w <= 30)
+      .sort((a, b) => a - b);
+    if (ws.length) fpt = ws[Math.floor(ws.length / 2)]!;
+    else {
+      const hs = lines.map((l) => l.y1 - l.y0).filter((h) => h > 2).sort((a, b) => a - b);
+      fpt = hs.length ? Math.max(6, Math.min(14, hs[Math.floor(hs.length / 2)]! * 0.85)) : 10;
+    }
+  }
 
   // 展平字块：每个字块记所属行与宽（pt）
   const cl: { line: number; w: number }[] = [];
@@ -505,8 +707,8 @@ export function alignLinesToText(text: string, lines: InkLine[], fontPt: number)
   const C = cl.length;
   if (!C) return { lines: [], cost: null, estWidths: [], inkWidths };
   const n = units.length;
-  const isLineEnd = (c: number): boolean => lineEnd.includes(c); // c = 已消费字块数；落在行边界
-  const lineStartSet = new Set<number>([0, ...lineEnd.slice(0, -1)]);
+  const lineEndSet = new Set<number>(lineEnd);
+  const isLineEnd = (c: number): boolean => lineEndSet.has(c); // c = 已消费字块数；落在行边界
 
   interface Opt {
     k: number; // 消耗单元数
@@ -521,7 +723,7 @@ export function alignLinesToText(text: string, lines: InkLine[], fontPt: number)
     const curLine = cl[c]?.line ?? -1;
     const unit = units[u]!;
     if (unit.hardBreak) return out;
-    const w = unitInkPt(unit, fontPt);
+    const w = unitInkPt(unit, fpt);
     const t = unit.s.trim();
     // ① 1 单元 ↔ 1 字块
     out.push({
@@ -539,8 +741,14 @@ export function alignLinesToText(text: string, lines: InkLine[], fontPt: number)
       maxM = Math.min(t.length, 4);
       mPenalty = 0.1;
     } else if (unit.math) {
-      maxM = 5;
+      // 二维公式（\frac / \sqrt）在 300dpi 下可能被切成十几块，旧上限 5 会直接死路
+      maxM = Math.min(14, C - c);
       mPenalty = 0.06;
+    }
+    if (!maxM) {
+      // 通用兜底：单个汉字/标点偶发被切成两块（字缝未并净），允许 2 块但加罚
+      maxM = Math.min(2, C - c);
+      mPenalty = 0.16;
     }
     for (let m = 2; m <= maxM; m++) {
       out.push({
@@ -560,18 +768,19 @@ export function alignLinesToText(text: string, lines: InkLine[], fontPt: number)
         },
       });
     }
-    // ③ 2 个窄单元 ↔ 1 字块（如 `7.` `()` 连成一个墨团）
-    if (u + 1 < n && cl[c] && cl[c]!.line === curLine) {
-      const u2 = units[u + 1]!;
-      if (!u2.hardBreak) {
-        const w1 = w;
-        const w2 = unitInkPt(u2, fontPt);
-        if (w1 + w2 <= 1.6 * fontPt && w1 <= 1.0 * fontPt && w2 <= 1.0 * fontPt) {
-          const cw = cl[c]!.w;
-          const sum = w1 + w2;
-          if (Math.abs(sum - cw) / Math.max(sum, cw, 1) <= 0.35) {
-            out.push({ k: 2, m: 1, cost: () => widthCost(sum, cw) + 0.08 });
-          }
+    // ③ 2..6 个相邻单元 ↔ 1 字块：印刷体把 `7.` `()` `（1）` 或 `-μmg` 连成一个墨团；
+    // 只按总宽匹配（容差 0.45），两个汉字（2em）对 1em 字块不会误并。
+    if (cl[c] && cl[c]!.line === curLine) {
+      let sumW = w;
+      for (let kk = 2; kk <= 6 && u + kk - 1 < n; kk++) {
+        const uu = units[u + kk - 1]!;
+        if (uu.hardBreak || uu.space) break;
+        sumW += unitInkPt(uu, fpt);
+        if (sumW > 3.2 * fpt) break;
+        const cw = cl[c]!.w;
+        const tol = Math.abs(sumW - cw) / Math.max(sumW, cw, 1);
+        if (tol <= 0.45) {
+          out.push({ k: kk, m: 1, cost: () => widthCost(sumW, cw) + 0.05 * (kk - 1) });
         }
       }
     }
@@ -583,39 +792,55 @@ export function alignLinesToText(text: string, lines: InkLine[], fontPt: number)
   const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(C + 1).fill(INF));
   const prev: ({ u: number; c: number; m: number; k: number } | null)[][] = Array.from({ length: n + 1 }, () => new Array(C + 1).fill(null));
   dp[0]![0] = 0;
-  const hardBreakPenalty = (u: number, c: number): number => {
-    // 到达 (u,c) 之后：若下一个单元是 hardBreak，必须 c 落在行边界
-    return 0;
-  };
-  void hardBreakPenalty;
   for (let u = 0; u <= n; u++) {
     for (let c = 0; c <= C; c++) {
       const base = dp[u]![c]!;
       if (!Number.isFinite(base)) continue;
+      // 孤立墨块兜底：跳过 1 个字块（噪点/图边残留/多切出来的标点碎片），加罚；
+      // 正常对齐每步代价 ≈0.02–0.2，只有死路或对不齐时才会走这里。
+      if (c < C) {
+        const cand = base + 0.55;
+        if (cand < dp[u]![c + 1]!) {
+          dp[u]![c + 1] = cand;
+          prev[u]![c + 1] = { u, c, m: 1, k: 0 };
+        }
+      }
+      if (u >= n) continue;
       // 空白单元：不消耗字块，零代价透传
-      if (u < n && units[u]!.space) {
+      if (units[u]!.space) {
         if (base < dp[u + 1]![c]!) {
           dp[u + 1]![c] = base;
           prev[u + 1]![c] = { u, c, m: 0, k: 1 };
         }
         continue;
       }
-      // 吞掉 hardBreak：仅当当前在行边界（即一行的结束位置）
-      if (u < n && units[u]!.hardBreak) {
-        if (isLineEnd(c) && c > 0) {
-          const cand = base;
-          if (cand < dp[u + 1]![c]!) {
-            dp[u + 1]![c] = cand;
-            prev[u + 1]![c] = { u, c, m: 0, k: 1 };
-          }
+      // 吞掉 hardBreak：落在行边界零罚；与像素行数不一致时允许软通过（罚 0.8），不整段失败
+      if (units[u]!.hardBreak) {
+        const hbCost = isLineEnd(c) && c > 0 ? 0 : 0.8;
+        if (base + hbCost < dp[u + 1]![c]!) {
+          dp[u + 1]![c] = base + hbCost;
+          prev[u + 1]![c] = { u, c, m: 0, k: 1 };
         }
         continue;
       }
-      if (c >= C || u >= n) continue;
+      // 窄单元兜底：字块数比单元少时（标点/引号/公式窄符号），允许不占字块挂到当前行
+      const curUnit = units[u]!;
+      const narrowAbsorb =
+        curUnit.noStart ||
+        curUnit.em <= 0.65 ||
+        (curUnit.math && unitInkPt(curUnit, fpt) <= 1.2 * fpt);
+      if (narrowAbsorb) {
+        const cand = base + 0.3;
+        if (cand < dp[u + 1]![c]!) {
+          dp[u + 1]![c] = cand;
+          prev[u + 1]![c] = { u, c, m: 0, k: 1 };
+        }
+      }
+      if (c >= C) continue;
       // 行边界检查：若 c 是行结束位置，检查「新行行首」罚（下一单元）
       let breakPen = 0;
       if (isLineEnd(c) && c > 0) {
-        if (u < n && !units[u]!.hardBreak && units[u]!.noStart) breakPen += 0.3;
+        if (units[u]!.noStart) breakPen += 0.3;
         const pu = units[u - 1];
         if (pu && !pu.hardBreak && /([（【《「『〈(\[{"“‘])$/.test(pu.s)) breakPen += 0.05;
       }
@@ -623,19 +848,16 @@ export function alignLinesToText(text: string, lines: InkLine[], fontPt: number)
         if (u + opt.k > n) continue;
         // 不跨越行边界：transition 的最后一个字块必须不越过当前行的末尾
         if (c + opt.m > C) continue;
-        const endLine = cl[c + opt.m - 1]!.line;
         // 若中间跨行（字块属于不同行）不允许
         let cross = false;
         for (let j = 0; j < opt.m; j++) if (cl[c + j]!.line !== cl[c]!.line) cross = true;
         if (cross) continue;
-        // 若结束位置不在一行的末尾，允许（同帧多步）；若恰好等于行末尾则允许换行
         const add = opt.cost(c);
         if (add === null) continue;
-        void endLine;
         const nc = c + opt.m;
-        // 如果下一个单元是 hardBreak，则必须落在行边界
-        if (u + opt.k < n && units[u + opt.k]!.hardBreak && !isLineEnd(nc)) continue;
-        const cand = base + add + breakPen;
+        // 下一个单元是 hardBreak 但没落在行边界：加罚放行，避免整段 null
+        const hbPen = u + opt.k < n && units[u + opt.k]!.hardBreak && !isLineEnd(nc) ? 0.8 : 0;
+        const cand = base + add + breakPen + hbPen;
         if (cand < dp[u + opt.k]![nc]!) {
           dp[u + opt.k]![nc] = cand;
           prev[u + opt.k]![nc] = { u, c, m: opt.m, k: opt.k };

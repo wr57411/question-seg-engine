@@ -25,6 +25,12 @@
 
 ## 0. 当前交接（2026-12-14 · B-103 组卷页排版与成品页对齐已完成）
 
+**2026-12-22 用户批注定优先级 + A 像素真值行算法稳定化（`DECISIONS §154`）**：
+- **用户批注顺序**：① A 像素真值行算法先稳定（原话「不稳定的东西接入还会有别的麻烦」）⇒ 暂不接入 `oxr-convert.ts`、不替换 `wrapByWidth`；② `column-gutter` 1042 条旧压栏第二顺位；③ `B-129` 彩色徽章/底色还原第三顺位、有时间再做。
+- **A 稳定化已做**（`scripts/lib/pixel-lines.ts` + CLI `scripts/pixel-lines.ts` + `tests/pixel-lines.test.ts` 15 例，未接入导出主链）：① 图像排除框合并 OXR 图片块 + stages `image` 块；② 有效墨迹改按 RGB 到白距离折算（青色重点字能抓到、浅蓝装饰丝带不误抓）；③ 连通域大跨度图形/波浪线清理；④ 行带碎片合并（含分式内缩窄矮片）；⑤ 新增 `pruneNonTextLines` 剔装饰细带/白字徽章碎点；⑥ 对齐 DP 容错：单行直通、字号兜底、长二维公式放宽 `maxM=14`、2–6 单元并一块、孤立字块跳过、`hardBreak` 软化、窄单元吸收、内容先剥离 Markdown 图片描述。
+- **实测（35 页 / 6 本 / 596 段 / 1943 行）**：`failedAlign=0`、空文本行 `0`；此前 11 页基线 192 段与扩展 24 页 404 段均清零。单测 `tests/pixel-lines.test.ts` 15/15。
+- **仍待用户拍板的下一步**：A 是否/何时接入 `oxr-convert.ts` 替换 `wrapByWidth`（需读 `origin.pdf` 重导 10 册并先解决答案册三栏/公式密兜底）；`1042` 条压栏按哪册先修；彩色徽章需导出期补颜色字段。
+
 **2026-12-22 成品页保真 A+B 落地（`DECISIONS §153`，报告 `docs/dev/bgx/reports/20261222-REPORT-成品页保真A+B实施与B②⑤⑥体检.md`）**：
 - **A 像素真值行底座（只读原型，暂未替换 `wrapByWidth`）**：`scripts/lib/pixel-lines.ts` + CLI `scripts/pixel-lines.ts` + `tests/pixel-lines.test.ts` 8 例；p20 一致 6/9、对齐 11/15；答案册 p50 一致 13/20、对齐 6/13（4 段 cost=null）⇒ 待用户拍板是否接入 `oxr-convert.ts`（需读 origin.pdf 重导 10 册）。
 - **B④ 四小修**：填空横线 inline-block 下划线（`stages/latex-display.js`）；`stages/page-fixes.js`（空白块去重合并 / `isChromeBanner` / `lineStartPunctFix` 行首标点悬挂）；长句不放大守卫（`stages/font-metrics.js`，全库 494 块）；`stages/reconstruct.js` 集成；截图复核 p269/p211/2026 p58（`tmp/dbg/b4/`）。

@@ -5732,3 +5732,15 @@ OCR+layout 双漏标题行，需逐页图 corrections 或进一步规则治理�
 8. **B⑤ 彩色徽章原型**：`scripts/lib/color_regions.py` 扫原卷彩色连通区——27版答案解析 p134 q4 扫到 6 个蓝区（x 0.084–0.152 / y≈0.319）而 OXR 文本无答案字母，且 fidelity colorRatio 抽样页几乎全 0 ⇒ 展示层整体丢色；渲染层还原需导出期为块补颜色字段并重导，登记 `B-129`。
 9. **验证**：`npx tsc --noEmit` / viewer tsc 绿；`tests/page-fixes.test.ts` 5、`font-metrics`、`latex-display`、`dts-drift`、`fidelity-rules` 6、`geometry-invariants` 全绿；`stages/reconstruct.d.ts` 补 `tablePageCropNode`；`npm run check` EXIT 0（凭证 `a5e125caa1c42cb6`，`tmp/.check-stamp`）；`scripts/regression-checks.ts` 的 `AUDIT_ONLY` 增列 `fidelity-rules.ts`/`pixel-lines.ts`（只读审计不产出快照，不触发 stale-snapshot）；截图复核标题页 `tmp/dbg/heading/`（2023 p175、2026 p123）。
 
+
+## 154. 用户批注定优先级 + A 像素真值行算法稳定化（2026-12-22）
+
+**背景**：用户对前一轮回复加了三处批注，明确后续顺序：① A 像素真值行「先把算法稳定下来，要不然接入还会有别的麻烦」（不稳定的东西不接入）；② `column-gutter` 1042 条旧压栏「留在第二个顺序做」；③ `B-129` 彩色徽章/底色还原「留在第三顺序，有时间再做」。因此本轮只做 A 的稳定化，不接入 `oxr-convert.ts`、不改 1042 条、不做彩色还原。
+
+**A 稳定化（`scripts/lib/pixel-lines.ts` / `scripts/pixel-lines.ts` / `tests/pixel-lines.test.ts`）**：
+1. **剔除插图与装饰**：`excludeBoxes` 同时取 OXR `picture/image/figure` 与 stages `image` 块（OXR 常漏标图）；连通域清理跨度 `> max(5×p60, 32pt)` 的大线段/波浪线/图形；`pruneNonTextLines` 在 CLI 侧剔装饰细带（有字号要求带高 ≥`0.25×fontPt`；量不到字号要求 ≥`max(3, 0.3×最高行带)`，用于白字蓝底徽章/装饰标题）。
+2. **彩色正文按「有效墨迹」抓取**：CLI 不再用 `pdftoppm -gray`（会把青色重点字当浅灰漏掉），改默认 PPM 颜色并按 RGB 到白欧氏距离 `/√3` 折算成灰度——中性灰与原灰度一致、彩色饱和字变深能过 `<160` 阈值、浅蓝页角装饰仍在阈值外。实测 27版答案解析 p33 青色「关键点」行可正常对齐，同时 2023 p33 浅蓝丝带不误抓。
+3. **行带碎片合并**：保留「白缝 ≤3pt 且水平落在宽邻带内、宽 <35%」碎片合并；对二维公式内缩窄矮片（左侧内缩 ≥15% 宽邻带、宽 <35%、高 <45%、白缝 ≤10pt，如 `\frac` 套 `\frac` 的分子/分母）并回主行，避免公式被拆成空行/行首字被配到分子上；普通上下标与末行不满足左侧内缩/高度比不会被误并。
+4. **对齐 DP 容错**：单行段落直通（`cost=0`）；字号量不到（`fontPt=0`）时用字块宽/行高中位兜底；数学公式 `maxM` 5→14；单个汉字/标点允许 2 字块兜底；相邻 2..6 个窄单元 ↔ 1 字块（总宽容差 0.45）；允许跳过孤立字块（罚 0.55）；`hardBreak` 不在行边界时软化罚 0.8 放行；窄单元（`noStart`/`em≤0.65`/公式窄符号）不占字块挂当前行（罚 0.3）。CLI 对齐前先剥离 OCR 塞进正文的 Markdown 图片描述 `![…](url)`（纯图片块直接跳过，不算对齐失败）。
+5. **实测结果**：35 页（6 本重点书：11 页原基线 + 24 页扩展抽样）共 **596 段 / 1943 行**：`failedAlign=0`、空文本行 `0`；扩展抽样曾暴露的 4 个失败块（2023 p33/p165、2026 p77/p123/p165、27ans p33 等）均归零；`tests/pixel-lines.test.ts` 15/15（新增 excludeBoxes、连通域清图线、碎片合并、prune 细带、单行直通、字号兜底、长二维公式、窄单元吸收等用例）。
+6. **未做/边界**：未接入导出主链（不替换 `wrapByWidth`）；A 是否接入、接入前答案册三栏/公式密兜底仍需用户拍板；B-128 的 1042 条压栏与 B-129 彩色徽章按用户批注保持第二/第三顺位。
