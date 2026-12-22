@@ -49,6 +49,7 @@ npm run check       # 全部门: typecheck x2 + test + audits + check-stamp；�
 | 为什么这么定口径 | `docs/DECISIONS.md` 对应 §（顶部索引） |
 | 漏题/假题/归因争议 | `.route-eval/registry-qseg.json` 选路线；结构异常先查流水线 |
 | 工程纪律教训 | `tasks/lessons.md` L1–L9 |
+| 向用户汇报（说看不懂/要网页/看改前改后） | `.workbuddy/skills/plain-visual-report/SKILL.md` |
 
 > 2026-12-10 消融实测（9 次重复，A 全量/B 红线子集/C 极简同分）后根指令已按此表修剪：
 > 能进测试的规则已进测试（见上表），本文件只保留判断类条目。证据 `tmp/ablation/`（预注册协议+探针结果）。
