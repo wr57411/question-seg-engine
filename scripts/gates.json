@@ -99,6 +99,14 @@
       "fast": false
     },
     {
+      "id": "pixel-fidelity",
+      "tier": "T3",
+      "rule": "成品页像素保真（重点书抽样页：原卷页图 vs 无头 Chrome 成品页截图的栏沟进墨/墨量比/行位覆盖率/页底溢出/彩色保真；scripts/fidelity-baseline.json 登记既有水平，变坏=红；内置判据自检防死门）",
+      "enforcedBy": "scripts/audit-fidelity.ts + scripts/lib/fidelity-rules.ts + scripts/lib/fidelity_metrics.py（npm run audit:fidelity，已接入 npm run check）",
+      "test": "tests/fidelity-rules.test.ts",
+      "fast": false
+    },
+    {
       "id": "missing-figures",
       "tier": "T3",
       "rule": "疑似漏图（原卷页图成块墨迹簇未被任何 image 块认领）：重点书题册全页独立 oracle（scripts/missing-figure-baseline.json 登记既有候选；新增=红；源码见 scripts/lib/missing-figures.ts，已接入 npm run check）",

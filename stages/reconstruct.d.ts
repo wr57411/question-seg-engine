@@ -77,6 +77,8 @@ export function unifiedNoWrapLimitPt(
   lines: Array<{ text?: string; bbox: number[]; em: number; wl?: boolean }>,
   bd: { midEdge: number; rightEdge: number },
 ): number;
+/** 表格保底原图节点（网格解析失败/单元格含插图时用原卷页图按 bbox 裁切，B⑦）。 */
+export function tablePageCropNode(b: any, p: any, doc: string): any;
 /** 整页重建：返回 `{ wrap, canvas, innerW }`。 */
 export function renderPaper(p: any, opts: PaperOptions): { wrap: any; canvas: any; innerW: number };
 

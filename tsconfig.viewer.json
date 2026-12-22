@@ -39,6 +39,7 @@
     "final/feedback.js",
     "stages/option-columns.js",
     "stages/table-html.js",
-    "stages/doc-layout-rules.js"
+    "stages/doc-layout-rules.js",
+    "stages/page-fixes.js"
   ]
 }

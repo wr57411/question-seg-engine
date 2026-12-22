@@ -459,3 +459,36 @@ test("fontForBlock：结构判据**只缩小不放大** —— 比基准更小�
   assert.equal(isCrampedLine(tiny, [tiny, next]), true, "前提：确实命中结构判据");
   assert.equal(fontForBlock(tiny, PAGE_W, PANE_W, 8.74, [tiny, next]), byH); // 命中但不放大
 });
+
+test("fontForBlock：长句不放大守卫（#3）—— 正文长行框被撑高（h 13.6 vs 基准 9.6）→ 退回基准", () => {
+  const CANVAS = 760;
+  const base = fontFromLineHeight((9.6 / PAGE_W) * CANVAS); // 2026 深度解析 p58 页基准
+  const b61 = { kind: "text", text: "此过程煤块相对传送带向下发生的相对位移", bbox: [321.3, 288.1, 573, 301.7] };
+  const F = fontForBlock(b61, PAGE_W, CANVAS, base, [b61]);
+  approx(F, base, 0.01, "长句框被撑大（1.43×）应压回基准");
+  // 标题模式 + 长文本（第2节…h 15.3 → 1.42×）豁免：标题层级归 B⑥，不在这里压平
+  const title = { kind: "text", text: "第2节 力的合成与分解 牛顿第三定律", bbox: [0, 0, 250, 15.3] };
+  const Ft = fontForBlock(title, PAGE_W, CANVAS, base, [title]);
+  assert.ok(Ft > base * 1.3, `标题块不应被长句守卫压平（实际 ${Ft} vs base ${base}）`);
+  // 短块（<14 全角字）不命中守卫
+  const short = { kind: "text", text: "刷提分", bbox: [0, 0, 50, 15.3] };
+  assert.ok(fontForBlock(short, PAGE_W, CANVAS, base, [short]) > base * 1.3);
+});
+
+test("B⑥ 标题层级下限：标题模式短块 ≥ 基准 1.3×（像素实测 14.1/10.5、10.6/8.2）；长标题/正文不套用", () => {
+  const pageWidth = 600;
+  const canvasW = 600;
+  const baseFont = 10; // px
+  // 行高偏紧的「专题」标题：原行高推算 < 13 ⇒ 下单到 13
+  const title = { text: "专题 3 现代科学仪器", bbox: [50, 100, 220, 110] };
+  const f = fontForBlock(title, pageWidth, canvasW, baseFont, []);
+  assert.ok(f >= 13 - 1e-9, `标题字号应 ≥ 1.3×基准，实得 ${f}`);
+  // 普通正文块仍按行高/基准，不被抬高
+  const body = { text: "如图所示，一质量为 m 的物体静止在水平面上", bbox: [50, 100, 240, 110] };
+  const fb = fontForBlock(body, pageWidth, canvasW, baseFont, []);
+  assert.ok(fb <= baseFont * 1.05, `正文不应被标题下限抬高，实得 ${fb}`);
+  // 标题模式但超长（>24 全角字）不套用下限（避免误伤整句）
+  const long = { text: "专题 3 现代科学仪器在现代物理实验与工程测量中的综合应用实例分析", bbox: [50, 100, 500, 110] };
+  const fl = fontForBlock(long, pageWidth, canvasW, baseFont, []);
+  assert.ok(fl <= baseFont * 1.3, `超长标题句不套下限，实得 ${fl}`);
+});

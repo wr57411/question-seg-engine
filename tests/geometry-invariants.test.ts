@@ -352,3 +352,41 @@ test("新增规则 image-aspect（fb #34）：图片框被缩窄/拉扁必被抓
   p2.rendered.set(7, [410, 200, 440, 240]);
   assert.equal(checkPageGeometry(p2).filter((v) => v.rule === "image-aspect").length, 0);
 });
+
+test("新增规则 column-gutter（B③ 栏边界红线）：左栏墨迹越过右栏左缘必抓，停在栏沟内不报，单栏页跳过", () => {
+  const twoCol = (): GeomPageInput => ({
+    doc: "t",
+    pageNo: 1,
+    width: 600,
+    height: 800,
+    columns: 2,
+    blocks: [
+      { i: 0, bbox: [50, 50, 280, 62], kind: "text", text: "左栏一行" },
+      { i: 1, bbox: [320, 50, 550, 62], kind: "text", text: "右栏一行" },
+    ],
+    rendered: new Map<number, number[]>([
+      [0, [50, 50, 280, 62]],
+      [1, [320, 50, 550, 62]],
+    ]),
+    textInk: new Map<number, number[]>([
+      [0, [50, 50, 280, 62]],
+      [1, [320, 50, 550, 62]],
+    ]),
+  });
+  assert.equal(checkPageGeometry(twoCol()).filter((v) => v.rule === "column-gutter").length, 0, "合法两栏零违规");
+  // 墨迹长进栏沟但未到右栏左缘（280→300 < 320-1）⇒ 仍合法
+  const gut = twoCol();
+  gut.textInk!.set(0, [50, 50, 300, 62]);
+  assert.equal(checkPageGeometry(gut).filter((v) => v.rule === "column-gutter").length, 0, "栏沟内不报");
+  // 墨迹越过右栏左缘 320+1 ⇒ 必抓（防死门）
+  const bad = twoCol();
+  bad.textInk!.set(0, [50, 50, 332, 62]);
+  const vs = checkPageGeometry(bad).filter((v) => v.rule === "column-gutter");
+  assert.equal(vs.length, 1, "压栏必须命中 column-gutter");
+  assert.ok(vs[0]!.detail.includes("压栏"), vs[0]!.detail);
+  // 单栏页即便墨迹很宽也不触发（规则只适用双栏）
+  const one = twoCol();
+  one.columns = 1;
+  one.textInk!.set(0, [50, 50, 400, 62]);
+  assert.equal(checkPageGeometry(one).filter((v) => v.rule === "column-gutter").length, 0, "单栏不适用");
+});

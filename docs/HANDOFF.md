@@ -25,6 +25,23 @@
 
 ## 0. 当前交接（2026-12-14 · B-103 组卷页排版与成品页对齐已完成）
 
+**2026-12-22 成品页保真 A+B 落地（`DECISIONS §153`，报告 `docs/dev/bgx/reports/20261222-REPORT-成品页保真A+B实施与B②⑤⑥体检.md`）**：
+- **A 像素真值行底座（只读原型，暂未替换 `wrapByWidth`）**：`scripts/lib/pixel-lines.ts` + CLI `scripts/pixel-lines.ts` + `tests/pixel-lines.test.ts` 8 例；p20 一致 6/9、对齐 11/15；答案册 p50 一致 13/20、对齐 6/13（4 段 cost=null）⇒ 待用户拍板是否接入 `oxr-convert.ts`（需读 origin.pdf 重导 10 册）。
+- **B④ 四小修**：填空横线 inline-block 下划线（`stages/latex-display.js`）；`stages/page-fixes.js`（空白块去重合并 / `isChromeBanner` / `lineStartPunctFix` 行首标点悬挂）；长句不放大守卫（`stages/font-metrics.js`，全库 494 块）；`stages/reconstruct.js` 集成；截图复核 p269/p211/2026 p58（`tmp/dbg/b4/`）。
+- **B⑦ 表格保底**：`tablePageCropNode` 原卷页图按 bbox 裁切（`b.html` 含 `<img` 或解析不出行）+ `planPipeTables` 拉平竖线表还原网格；教材 p134 / p38 对照原卷一致；`tests/table-render.test.ts` 两例改保底口径；`stages/reconstruct.d.ts` 补声明。
+- **B③ 栏边界红线**：`geometry-invariants` 新增 `column-gutter`（双栏页左栏 Range 墨迹越过右栏左缘 +2pt 即红；排除通栏/跨栏块）；`audit-geometry` 采集 `.txt` 墨迹并注入自检变异；全量 2106 页登记既有 1042 条（`geometry-baseline.json` 共 1416 条）。
+- **B① 像素尺子**：`scripts/audit-fidelity.ts` + `scripts/lib/fidelity_metrics.py` + `scripts/lib/fidelity-rules.ts` + `scripts/fidelity-baseline.json`（重点 10 册 20 页），已接入 `npm run check` 与 `gates.json`（`pixel-fidelity` T3）；实测墨量比 0.82–1.61、栏沟进墨最高 3.82%、行位覆盖 62.5–100%、彩色比 0–0.089。
+- **B②⑤⑥**：`scripts/audit-typography.ts` 300dpi 聚档（正文档 8/8.5/10/10.5/11pt，标题比 1.25–1.55）；标题下限 1.3×基准（`font-metrics.js`，含 profile 同源副本同步）；`scripts/lib/color_regions.py` 原型证据（27版答案解析 p134 q4 蓝徽章 6 区；渲染还原待 B-129）。
+- **未闭合（BACKLOG B-128/B-129）**：A 未替换 `wrapByWidth`；column-gutter 1042 条与 fidelity 既有水平待按册收敛；B⑤ 彩色字段需导出期补采并重导；答案字母缺失属上游 OCR 漏字。
+- **验证**：`npm run check` 全绿（`tmp/.check-stamp`）。
+
+**2026-12-21 保真体检 +「OXR 无行级坐标」解法验证（只读分析，未改代码；待用户选择方案）**：
+- **成品页保真体检（60 页抽样/35 页人眼/12 张取样放大图，报告已发布 `http://127.0.0.1:3425/a/ifhsjho6ltl5oafdadqkext23a/`）**：内容大体齐全、行位准；但 10 类问题：答案字母丢失（27版答案解析 p134 q4，全册 976 题号块 184 无字母，`oxr-response.json` 即无）、填空横线锯齿（`\_` 1,979 块）、正文变大字（2026 深度解析 p58）、表格挤坏/拉平（教材 p134/p38）、页顶提示条成正文（2023 p211）、行首标点（2023 p211）、字偏大 21% 致左右栏相贴（2023 p20；成品 12.73pt vs 原卷 10.5pt；字块宽 10.1–10.8pt 实测）、同页字号忽大忽小（27版主书 p41）、标题不放大、颜色/标签/页眉页脚全丢。主因：OXR 只给文字+**段落级**框、字号按框高/填满框宽反推；补丁链（`wrapByWidth` 拆行→绕排/统一字号/顺延）互相绕过；质量门全是数据/DOM 级无像素对照；PDF 内嵌 255–300dpi 原图未用（页图 121dpi）。
+- **行级坐标验证（用户焦点）**：OXR 段落 `content` 无换行；快照每行是 `scripts/oxr-convert.ts#wrapByWidth` 按估算字宽贪心模拟折行。p20 题 7 题干 5 行**断点 5 行全错**；原卷题号悬挂（首行 x0=55.1、续行 67.3pt），现状 5 行全取 53.2pt。**新路**：300dpi 原卷页在段落框内做水平投影切行带 + 列投影切字块（`scripts/ink-lines.ts#splitInkLines` 已有同类能力）——p20 题 7 第 1 行切出 22 个字块 = OXR 22 个单元一一对应，汉字块宽 10.1–10.8pt 直接得原卷五号 10.5pt。DOM 就地注入「像素真值行」（行 x0/x1/y0 + 10.5pt + 真实断行 + `justify`/`textAlignLast:start` + 末行 letter-spacing）：第 1–4 行文字右缘 294.1/293.2/294.4/292.2pt 与原卷墨迹右缘**完全一致**，行内对齐偏差 8.6%→5.7%（`spike/out/cmp-justify2.jpg` 三方对比）。整页：p20 9 段行数一致 6、行左缘一致 1/21、字块吻合 4/21；**答案册 p50（三栏）失败**（行数一致 4/20、左缘 0/14）⇒ 三栏/小字/公式密需整页按栏行带 + 公式规则，暂不可推广。
+- **不触已否决**：`N-11` 否的是「换 PP-StructureV3 模型行框混入补行」；像素墨迹行带是原图像素真值非另一模型框。V3 行框不可校准（§110）亦不回头。
+- **证据附录**：[`docs/dev/bgx/reports/20261221T221120+0800-REPORT-成品页保真体检与行级坐标方案验证.md`](dev/bgx/reports/20261221T221120+0800-REPORT-成品页保真体检与行级坐标方案验证.md)；原始数据/脚本 `tmp/review-fidelity-20261221/`（`pairs/`、`crops/`、`spike/`，git 忽略）。
+- **未闭合/待用户选**：A=像素真值行做行级坐标主方案（先 p20 + 答案册整页按栏切带原型→再定是否替换 `wrapByWidth`）；B=体检建议七项（`audit:fidelity` 像素尺子 / 字号实测聚档 / 栏边界红线 / 四个小修 / 彩色徽章识别 / 标题层级 / 表格保底用原图）。未写 DECISIONS/BACKLOG 编号（待拍板按跨分支编号现算）。报告页「+13~21%」以 **+21%** 为准（报告页未重发）。
+
 **2026-12-21 反馈 #33/#34 三轮：剩余 B-120/B-124/B-127 收口（`DECISIONS §152`）**：
 - **p59 q9 叠印（`ghostDuplicateDrops`）**：`stages/block-dedup.js#mergePlan` 新增窄规则——单行短块（≤16pt、归一化≥6字）只与上一行底部轻微相交（overlap ≤0.5×块高）且文本等于上方连续两行拼接子串（且两行总长≥2×候选）→ 视为跨两行错位重复块跳过渲染；全库命中 16 处（均为重复块），p59 q9 block58 消失，原文 56/57 保留。
 - **B-120 行尾空括号双画（`redundantBracketDrops`）**：纯括号短块与同行文本尾（以 `（）/()` 结尾）重叠时跳过纯括号块；全库 2735 处双画消除（p85 等页面只剩行尾单对括号）。

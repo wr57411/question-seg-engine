@@ -307,6 +307,32 @@ const LINE_INFLATION_MIN = 1.4;
  * 用 0.4 把「擦边」排除，避免把标题旁边的栏外标签当成同栏邻行。 */
 const LINE_OVERLAP_MIN = 0.4;
 
+/** 长句不放大守卫（成品页保真 #3，2026-12-21）：**正文长句**的行高模型不准往上放。
+ *
+ * 现象：2026 深度解析 p58 右栏块 61「此过程煤块 A 相对传送带向下发生的相对」框高 13.6pt、
+ * 页面基准 9.6pt —— 同栏 6 档字号（7.2–13.6pt，差 1.9×），长句被放大加粗；
+ * p142 块 35/36 同类（h 17.4）。根因：bbox 高被行距/相邻公式撑大，而 fontW 也跟着偏大
+ * （框比文字宽），reconcileFont 的「宽高比 ≤1.3」看不出问题，直接采信 fontH。
+ *
+ * 判据：全角字数 ≥ 14（长行不可能是标题）+ F > 1.3 × baseFont + 非标题模式（`第N节`/`专题`/
+ * `实验 N` 等，留给标题层级 B⑥）⇒ 退回基准字号（只缩不放）。实测全库命中 494 块，
+ * 例：2026 新高考版 p10 b58 D 选项（h 15.6 vs 基准 11.7）→ 回正文号，同栏不再参差。
+ * 为什么不只比 baseFont：title 类短块（全角字数 <14）与标题模式块豁免；按扫描结果
+ * 第 8–13 字才出现正文行 → 14 是「不会误伤标题」的最小安全档（`实验 2 探究…` 20 字靠模式豁免）。 */
+const LONG_LINE_GUARD_MIN_FW = 14;
+const LONG_LINE_GUARD_RATIO = 1.3;
+const HEADING_LIKE = /^(第\s*[0-9一二三四五六七八九十]+\s*[节章单元讲]|专题|实验\s*\d|模块|章末|期末|高考|必刷|突破点|方法|微专题|题型)/;
+
+/**
+ * B⑥ 标题层级下限（像素实测，2026-12-22）：标题块字号不得小于页面基准的 1.3 倍。
+ * 依据：300dpi 原卷像素行实测（scripts/pixel-lines.ts fontPt）——
+ *   · 2023 合订本 p175：「专题 3 现代科学仪器」14.1pt vs 正文 10.5pt → 1.34×
+ *   · 2026 深度解析 p123：标题 10.6pt vs 正文 8.2pt → 1.29×
+ * 现有 fontForBlock 靠行高推算，部分标题框行高偏紧被压回正文量级（专题/节标题不放大）；
+ * 标题模式且短（≤ 24 全角字）时给下限 1.3×基准（只放大不缩小；宽度仍由 clampByWidth 兜底）。 */
+const HEADING_MIN_RATIO = 1.3;
+const HEADING_MAX_FW = 24;
+
 /** 块 bbox 被撑大的**结构判据·条件一**（Task 14）：同页存在一个「同栏、纵向挤在一起」的文本块。
  *
  * 定义：存在另一文本块 A（非图片、有文本），使
@@ -382,6 +408,23 @@ export function fontForBlock(block, pageWidth, canvasW, baseFont, pageBlocks) {
     F > baseFont &&
     fontH >= LINE_INFLATION_MIN * baseFont &&
     isCrampedLine(block, pageBlocks)
+  ) {
+    return baseFont;
+  }
+  // B⑥ 标题层级下限：标题模式短块不得小于基准 1.3×（像素实测 14.1/10.5、10.6/8.2）
+  if (
+    baseFont &&
+    HEADING_LIKE.test(String(block.text ?? "").trim()) &&
+    fullWidthCount(block.text ?? "") <= HEADING_MAX_FW
+  ) {
+    return Math.max(F, baseFont * HEADING_MIN_RATIO);
+  }
+  // 长句不放大守卫（成品页保真 #3）：正文长行不因框被撑高而放大
+  if (
+    baseFont &&
+    F > baseFont * LONG_LINE_GUARD_RATIO &&
+    fullWidthCount(block.text ?? "") >= LONG_LINE_GUARD_MIN_FW &&
+    !HEADING_LIKE.test(String(block.text ?? "").trim())
   ) {
     return baseFont;
   }

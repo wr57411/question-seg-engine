@@ -52,6 +52,8 @@ export interface GeomPageInput {
   rendered: Map<number, number[]>;
   /** 图片块 i → 图片自然长宽比（naturalWidth/naturalHeight）；缺项 = 无数据（非图片/未加载），跳过 image-aspect 判 */
   imageAspect?: Map<number, number> | undefined;
+  /** 文本块 i → 渲染后文字**墨迹**框 [x0,y0,x1,y1]（pt，Range 实测，比 bbox 显示框更贴真实文字右缘）；缺项跳过 */
+  textInk?: Map<number, number[]> | undefined;
 }
 
 export interface GeometryViolation {
@@ -74,6 +76,7 @@ export const GEOMETRY_RULES = [
   "wrap-growth",
   "page-overflow",
   "image-aspect",
+  "column-gutter",
 ] as const;
 
 const fx = (n: number): string => (Math.round(n * 10) / 10).toFixed(1);
@@ -308,6 +311,44 @@ export function checkPageGeometry(page: GeomPageInput): GeometryViolation[] {
       }
     }
   }
+  // I9 column-gutter（栏边界红线，成品页保真 #7/#3，2026-12-21）：双栏页左栏文字**墨迹**右缘不得越过右栏左缘。
+  // 原卷两栏间有空白栏沟；成品页字号被宽度模型放大 / 溢出时文字越过栏沟压住右栏（60 页样本 17 页栏沟消失）。
+  // 口径：右栏左缘 R = 右栏块原 bbox 的最小 x0；左栏块（bbox 中心 < 页宽/2）渲染文字墨迹右缘 > R + 1pt ⇒ 违规。
+  // 用 Range 实测墨迹（不是 bbox 显示框）：bbox 宽可能合法未越界而文字溢出（.txt 无裁切）。
+  if ((page.columns ?? 1) >= 2 && page.textInk && page.textInk.size) {
+    const mid = page.width / 2;
+    const LOOSE = 2; // 容差：栏线/亚像素取整
+    let leftMax = 0;
+    let rightMin = Infinity;
+    for (const b of blocks) {
+      const x0 = b.bbox[0] ?? 0;
+      const x1 = b.bbox[2] ?? 0;
+      const cx = (x0 + x1) / 2;
+      // 只统计「完全落在本栏」的块：跨栏通栏块（bbox 越过中线）两边都不算，避免把整页宽块当右栏
+      if (cx < mid && x1 <= mid + LOOSE) leftMax = Math.max(leftMax, x1);
+      else if (cx >= mid && x0 >= mid - 6) rightMin = Math.min(rightMin, x0);
+    }
+    if (leftMax > 0 && Number.isFinite(rightMin) && rightMin - leftMax >= 4) {
+      for (const b of blocks) {
+        if ((b.kind ?? "text") !== "text") continue;
+        const ink = page.textInk.get(b.i);
+        if (!ink) continue;
+        const r = page.rendered.get(b.i);
+        // 左栏且渲染显示框也留在左半（排除通栏/跨栏长选项等有意跨栏块）
+        if (!r || (r[2] ?? 0) > mid + LOOSE) continue;
+        const cx = ((b.bbox[0] ?? 0) + (b.bbox[2] ?? 0)) / 2;
+        if (cx >= mid) continue;
+        if ((ink[2] ?? 0) > rightMin + LOOSE) {
+          add(
+            "column-gutter",
+            `左栏文字墨迹右缘 ${fx(ink[2] ?? 0)} 越过右栏左缘 ${fx(rightMin)}（压栏 ${fx((ink[2] ?? 0) - rightMin)}pt）`,
+            b.i,
+          );
+        }
+      }
+    }
+  }
+
   // I7 page-overflow：任何块的显示框不得越出页面底边/右边（页底裁切=内容丢失，G1）。
   // 允许 1.5pt 容差；页眉/页脚等贴边块仍按真实显示框判。文本下移顺延把块推出页底即违规。
   for (const b of blocks) {

@@ -105,10 +105,15 @@ test("tableNode：产出 <table>，行/单元格数量与 rowspan/colspan 正确
   assert.equal(tds[1]!.colSpan, 2, "第二个单元格 colspan=2");
 });
 
-test("tableNode：解析不出行时返回 null（调用方退回文本渲染，不丢内容）", () => {
+test("tableNode：解析不出行时退回原卷页图裁切（B⑦ 表格保底，不丢内容）", () => {
   const b = tableBlock(0, "<p>不是表格</p>", [0, 0, 100, 50]);
-  const p = { ...page, blocks: [b] };
-  assert.equal(tableNode(b, p, 760, 12), null);
+  const p = { ...page, index: 0, blocks: [b] };
+  const node = tableNode(b, p, 760, 12, "doc-id") as Stub;
+  assert.ok(node, "解析失败必须退回原卷裁图节点，而不是返回 null 丢表格");
+  assert.match(node.className, /blk-table-img/);
+  const imgs = findAll(node, "img");
+  assert.equal(imgs.length, 1, "退回节点用原卷页图裁切");
+  assert.equal(String(imgs[0]!.src), "/data/out/doc-id/pages/page-001.png");
 });
 
 test("appendBlockNodes：表格块画网格，被它覆盖的行块被跳过（不叠压平文字）", () => {
@@ -133,13 +138,14 @@ test("appendBlockNodes：表格外的正文块不受影响（几何包含判据�
   assert.ok(nodes[1], "只部分重叠的块必须保留（否则会丢内容）");
 });
 
-test("tableNode：单元格图片渲染为 <img>，src 指向该卷 images 目录", () => {
+test("tableNode：单元格含插图 ⇒ 整表保底原卷裁图（B⑦：网格挤坏图/列宽时对照原卷不失真）", () => {
   const b = tableBlock(0, '<table><tr><td>图<img src="curve.jpg"/></td></tr></table>', [0, 0, 200, 100]);
-  const p = { ...page, blocks: [b] };
+  const p = { ...page, index: 0, blocks: [b] };
   const node = tableNode(b, p, 760, 12, "doc-id") as Stub;
+  assert.match(node.className, /blk-table-img/);
   const imgs = findAll(node, "img");
-  assert.equal(imgs.length, 1, "表格内的插图必须画出来（对照原卷：不能丢）");
-  assert.match(String(imgs[0]!.src ?? ""), /\/data\/out\/doc-id\/images\/curve\.jpg/);
+  assert.equal(imgs.length, 1, "整表裁图必须画出原卷内容（图与文字都在原图里）");
+  assert.equal(String(imgs[0]!.src), "/data/out/doc-id/pages/page-001.png");
 });
 
 test("appendBlockNodes：图片型整表渲染裁图并抑制框内行文本（fb-20261126T022222-cxkb）", () => {

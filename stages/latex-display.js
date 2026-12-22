@@ -373,6 +373,8 @@ const MIN_REPEAT = 6;
 /** @param {string} text */
 export function collapseImmediateRepeat(text) {
   if (typeof text !== "string") return text;
+  // 纯填空横线块（`\_\_\_...`）是等长单元重复，不是「复制两遍的句子」——折叠会把 6 段折成 3 段
+  if (isBlankOnlyText(text)) return text;
   const maxK = Math.floor(text.length / 2);
   for (let k = MIN_REPEAT; k <= maxK; k++) {
     if (text.slice(0, k) === text.slice(k, 2 * k)) {
@@ -498,10 +500,47 @@ function renderMathDisplay(tex) {
   return html;
 }
 
-/** 非公式文本片段：转义 + 选项标记间距（与 prettifyLatex 相同的展示层变换）。
+/** 填空横线单元：`\_`（LaTeX 转义下划线，OXR 最常用）、半角 `_`、全角 `＿`。
+ * 两个及以上相邻（允许中间夹空格）视为一条填空横线（见 `isBlankOnlyText` / `displayTextChunk`）。 */
+const BLANK_RUN_SRC = "(?:\\\\_|_|＿)(?:[ \\t]*(?:\\\\_|_|＿))+";
+
+/** 文本里是否含一条填空横线（≥2 个下划线单元）。跨块对齐用（reconstruct / page-fixes）。
+ * @param {string} text @returns {boolean} */
+export function hasInlineBlank(text) {
+  return new RegExp(BLANK_RUN_SRC).test(String(text ?? ""));
+}
+
+/** 整块是否**只有**填空横线（如 p269 的 `\_\_\_\_\_\_\_\_\_\_` 独立块）。
+ * @param {string} text @returns {boolean} */
+export function isBlankOnlyText(text) {
+  const t = String(text ?? "").replace(/\s+/g, "");
+  return t.length >= 2 && /^(?:\\_|_|＿)+$/.test(t);
+}
+
+/** 填空横线 → 干净下划线 span（成品页保真 #2，2026-12-21）。
+ * 原来 `\_\_\_` 原样漏出反斜杠 → 锯齿状乱码；改成一个 inline-block 的 1px 下边框。
+ * 宽度按单元数 × 0.52em（原卷一条横线 ≈ 5–6 个字宽 = 10 单元 × 0.52em，p269 实测 54pt/5em）。
+ * @param {string} m 匹配到的横线串 */
+function blankSpan(m) {
+  const n = (m.match(/\\_|_|＿/g) || []).length;
+  const w = Math.max(2, n * 0.52).toFixed(2);
+  return `<span class="blk-blank" style="display:inline-block;width:${w}em;border-bottom:1.1px solid currentColor;vertical-align:-0.1em;height:0.9em;margin:0 0.06em;"></span>`;
+}
+
+/** 非公式文本片段：填空横线 → 下划线 span；其余转义 + 选项标记间距（与 prettifyLatex 相同的展示层变换）。
  * @param {string} s @returns {string} */
 function displayTextChunk(s) {
-  return spaceEmptyParens(separateOptionMarks(escapeHtml(s)));
+  const re = new RegExp(BLANK_RUN_SRC, "g");
+  let out = "";
+  let last = 0;
+  let m;
+  while ((m = re.exec(s))) {
+    out += escapeHtml(s.slice(last, m.index));
+    out += blankSpan(m[0]);
+    last = m.index + m[0].length;
+  }
+  out += escapeHtml(s.slice(last));
+  return spaceEmptyParens(separateOptionMarks(out));
 }
 
 /**

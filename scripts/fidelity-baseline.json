@@ -1,0 +1,213 @@
+{
+ "version": 1,
+ "updatedAt": "2026-12-22T00:13:33.000Z",
+ "note": "成品页像素尺子基线（scripts/audit-fidelity.ts 生成）：原卷页图 vs 成品页截图的 gutter/inkRatio/rowCoverage/bottomInk/colorRatio。变坏=红；禁止不查明原因直接洗白。",
+ "docs": {
+  "物理_教材基础练": {
+   "52": {
+    "origInk": 0.07918,
+    "inkRatio": 1.0877,
+    "colorRatio": 0.0142,
+    "rowCoverage": 0.75,
+    "rowBands": 4,
+    "bottomInk": -0.03957,
+    "gutterW": 0
+   },
+   "154": {
+    "origInk": 0.07335,
+    "inkRatio": 1.2759,
+    "colorRatio": 0,
+    "rowCoverage": 0.8571,
+    "rowBands": 7,
+    "bottomInk": -0.05238,
+    "gutterW": 0
+   }
+  },
+  "2026《高考必刷题•》新高考版": {
+   "66": {
+    "origInk": 0.10184,
+    "inkRatio": 1.0346,
+    "colorRatio": 0.0019,
+    "rowCoverage": 0.913,
+    "rowBands": 23,
+    "bottomInk": -0.00029,
+    "gutterW": 0
+   },
+   "198": {
+    "origInk": 0.07742,
+    "inkRatio": 1.0634,
+    "colorRatio": 0,
+    "rowCoverage": 0.9474,
+    "rowBands": 19,
+    "bottomInk": -0.0001,
+    "gutterW": 0
+   }
+  },
+  "2026《高考必刷题•》深度解析": {
+   "43": {
+    "origInk": 0.06762,
+    "inkRatio": 1.1269,
+    "colorRatio": 0.0575,
+    "rowCoverage": 0.9545,
+    "rowBands": 22,
+    "bottomInk": 0,
+    "gutterW": 0
+   },
+   "128": {
+    "origInk": 0.07875,
+    "inkRatio": 1.2676,
+    "colorRatio": 0,
+    "rowCoverage": 0.9697,
+    "rowBands": 33,
+    "bottomInk": 0,
+    "gutterW": 0.013,
+    "gutterInk": 0.0071,
+    "gutterOrigInk": 0.00005
+   }
+  },
+  "【4】2023版《高考必刷题合订本（新教材版）》-物理-OXR": {
+   "72": {
+    "origInk": 0.07809,
+    "inkRatio": 1.3918,
+    "colorRatio": 0,
+    "rowCoverage": 0.9677,
+    "rowBands": 31,
+    "bottomInk": -0.00005,
+    "gutterW": 0
+   },
+   "214": {
+    "origInk": 0.06728,
+    "inkRatio": 1.3337,
+    "colorRatio": null,
+    "rowCoverage": 0.9048,
+    "rowBands": 21,
+    "bottomInk": 0,
+    "gutterW": 0.013,
+    "gutterInk": 0.02054,
+    "gutterOrigInk": 0.00072
+   }
+  },
+  "答案册-合订本-OXR": {
+   "47": {
+    "origInk": 0.0733,
+    "inkRatio": 1.3212,
+    "colorRatio": null,
+    "rowCoverage": 0.9524,
+    "rowBands": 21,
+    "bottomInk": -0.00014,
+    "gutterW": 0.014,
+    "gutterInk": 0.0241,
+    "gutterOrigInk": 0
+   },
+   "141": {
+    "origInk": 0.09145,
+    "inkRatio": 1.6103,
+    "colorRatio": null,
+    "rowCoverage": 0.9688,
+    "rowBands": 32,
+    "bottomInk": 0,
+    "gutterW": 0.014,
+    "gutterInk": 0.03822,
+    "gutterOrigInk": 0.0001
+   }
+  },
+  "物理_教材基础连答案6维解析册": {
+   "44": {
+    "origInk": 0.08315,
+    "inkRatio": 1.2577,
+    "colorRatio": 0,
+    "rowCoverage": 0.9355,
+    "rowBands": 31,
+    "bottomInk": -0.01327,
+    "gutterW": 0
+   },
+   "130": {
+    "origInk": 0.08932,
+    "inkRatio": 1.1236,
+    "colorRatio": 0.0067,
+    "rowCoverage": 0.625,
+    "rowBands": 8,
+    "bottomInk": -0.02486,
+    "gutterW": 0
+   }
+  },
+  "物理_高考基础练": {
+   "40": {
+    "origInk": 0.0725,
+    "inkRatio": 1.4429,
+    "colorRatio": 0,
+    "rowCoverage": 0.9667,
+    "rowBands": 30,
+    "bottomInk": -0.08368,
+    "gutterW": 0
+   },
+   "118": {
+    "origInk": 0.106,
+    "inkRatio": 0.981,
+    "colorRatio": 0,
+    "rowCoverage": 0.625,
+    "rowBands": 8,
+    "bottomInk": -0.02682,
+    "gutterW": 0
+   }
+  },
+  "物理_高考基础练-答案解析": {
+   "23": {
+    "origInk": 0.08485,
+    "inkRatio": 1.3068,
+    "colorRatio": 0,
+    "rowCoverage": 0.9,
+    "rowBands": 20,
+    "bottomInk": -0.00591,
+    "gutterW": 0
+   },
+   "69": {
+    "origInk": 0.07337,
+    "inkRatio": 1.0459,
+    "colorRatio": 0.0014,
+    "rowCoverage": 0.8667,
+    "rowBands": 15,
+    "bottomInk": -0.00232,
+    "gutterW": 0
+   }
+  },
+  "物理-高考必刷题合订本27版- 主书": {
+   "63": {
+    "origInk": 0.11131,
+    "inkRatio": 0.8694,
+    "colorRatio": 0,
+    "rowCoverage": 0.9474,
+    "rowBands": 19,
+    "bottomInk": 0,
+    "gutterW": 0
+   },
+   "187": {
+    "origInk": 0.11213,
+    "inkRatio": 0.8291,
+    "colorRatio": 0,
+    "rowCoverage": 0.9474,
+    "rowBands": 19,
+    "bottomInk": 0,
+    "gutterW": 0
+   }
+  },
+  "物理-高考必刷题合订本27版-答案解析": {
+   "83": {
+    "origInk": 0.02256,
+    "inkRatio": 1.3498,
+    "colorRatio": 0.089,
+    "rowCoverage": 0.973,
+    "rowBands": 37,
+    "bottomInk": 0
+   },
+   "247": {
+    "origInk": 0.09455,
+    "inkRatio": 1.3022,
+    "colorRatio": 0,
+    "rowCoverage": 1,
+    "rowBands": 56,
+    "bottomInk": 0
+   }
+  }
+ }
+}

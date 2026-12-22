@@ -1,8 +1,22 @@
 # BGX 开发治理资料索引
 
-- 更新时间：2026-12-07T17:55:00+08:00
+- 更新时间：2026-12-22T09:30:00+08:00
 - 技能版本：bgx 2.2.0
 - 项目：question-seg-engine（主入口仍是 [`docs/HANDOFF.md`](../../HANDOFF.md)，本索引只是 bgx 产物的从属导航）
+
+## 成品页保真 A+B 实施（2026-12-22 09:30）
+
+- 状态：**已实施，`npm run check` 全绿**（`DECISIONS §153`）；交接正文 [`docs/HANDOFF.md` §0](../../HANDOFF.md)。
+- 结论：A 像素真值行底座 + 原型（暂不替换 `wrapByWidth`）；B 七项落地——四小修（填空横线/空白块/提示条/行首标点/长句不放大）、表格保底原卷页图+拉平表还原、`column-gutter` 栏边界红线（既有 1042 条入基线）、`audit:fidelity` 像素尺子（20 页基线，接 check + gates `pixel-fidelity`）、B② 字号聚档（正文档 8/8.5/10/10.5/11pt）、B⑥ 标题下限 1.3×、B⑤ 彩色徽章原型证据（colorRatio 抽样页 0–0.089）。
+- 报告：[REPORT-成品页保真A+B实施与B②⑤⑥体检](reports/20261222-REPORT-成品页保真A+B实施与B②⑤⑥体检.md)；计划：[PLAN-成品页保真A+B实施](plans/20261221T222500+0800-PLAN-成品页保真A+B实施.md)（已完成）。
+- 待办：`B-128`（A 集成 + 基线收敛）、`B-129`（彩色徽章渲染集成 + 答案字母缺失）；测试/基线：`tests/fidelity-rules.test.ts`、`tests/geometry-invariants.test.ts`、`tests/page-fixes.test.ts`、`tests/pixel-lines.test.ts`、`scripts/fidelity-baseline.json`、`scripts/geometry-baseline.json`。
+
+## 成品页保真体检与行级坐标方案验证（2026-12-21 22:12）
+
+- 状态：**只读分析完成，待用户选择方案**；未改生产代码/快照，未提交；交接正文 [`docs/HANDOFF.md` §0](../../HANDOFF.md)。
+- 结论：60 页抽样/35 页人眼审板得 10 类保真问题（答案字母丢失、填空横线锯齿、正文变大字、表格挤坏、页内垃圾、行首标点、字偏大 21% 致栏相贴、字号忽大忽小、标题不放大、颜色样式全丢）；行级坐标验证：OXR 段落无换行、现状每行为模拟折行（p20 题 7 题干 5 行断点全错、原卷悬挂缩进未还原）；**300dpi 原卷页像素切行带 + 字块**可做真值（22 字块=22 单元、字块宽得原卷五号 10.5pt；DOM 注入样品右缘与原卷完全一致、行内偏差 8.6%→5.7%）；答案册 p50（三栏）试金石失败（行数 4/20、左缘 0/14）⇒ 不可直接推广。不触 N-11 否决（非另一模型行框；V3 行框不可校准 §110 亦不回头）。
+- 证据：[REPORT](reports/20261221T221120+0800-REPORT-成品页保真体检与行级坐标方案验证.md)；原始数据/脚本 `tmp/review-fidelity-20261221/`（报告页 artifact `ifhsjho6ltl5oafdadqkext23a`；三方对比 `spike/out/cmp-justify2.jpg`）。报告页「+13~21%」以 **+21%** 为准（报告页未重发）。
+- 下一步：用户选 A（像素真值行→行级坐标主方案，先 p20 + 答案册按栏切带原型）或 B（体检七项：`audit:fidelity` 像素尺子 / 字号实测 / 栏边界红线 / 四个小修 / 彩色徽章 / 标题层级 / 表格保底原图）；未写 DECISIONS/BACKLOG 编号。
 
 ## 基准改钉与 T06 收口（2026-12-07 17:55）—— v4
 

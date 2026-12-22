@@ -169,6 +169,31 @@ function selfTestChecker(): string[] {
       r[0] = 405; // 60×40 → 35×40（框比 0.875 vs 图自然比 1.5）
     }
   });
+  // B③ column-gutter：双栏页左栏墨迹越过右栏左缘必须被抓（防恒绿死门）
+  const twoColBase = {
+    doc: "__selftest__",
+    pageNo: 1,
+    width: 600,
+    height: 800,
+    columns: 2,
+    blocks: [
+      { i: 0, bbox: [50, 50, 280, 62], kind: "text", text: "左栏一行" },
+      { i: 1, bbox: [320, 50, 550, 62], kind: "text", text: "右栏一行" },
+    ],
+    rendered: new Map<number, number[]>([
+      [0, [50, 50, 280, 62]],
+      [1, [320, 50, 550, 62]],
+    ]),
+    textInk: new Map<number, number[]>([
+      [0, [50, 50, 280, 62]],
+      [1, [320, 50, 550, 62]],
+    ]),
+  };
+  const twoColBad = new Map([...twoColBase.textInk].map(([k, v]) => [k, [...v]] as [number, number[]]));
+  twoColBad.set(0, [50, 50, 332, 62]);
+  if (!checkPageGeometry({ ...twoColBase, textInk: twoColBad }).some((v) => v.rule === "column-gutter")) {
+    errs.push("变异「左栏墨迹压右栏」未被检查器抓成 column-gutter");
+  }
   return errs;
 }
 
@@ -320,7 +345,14 @@ interface StagesLike {
 
 /** 采集一册成品页所有页的块显示框（归一化分数：x/宽、y/高）+ 图片块的自然长宽比（0 = 非图片/未加载）。
  *  返回 no → 块数组 [bi, x0, y0, x1, y1, naturalAspect]。 */
-async function collectDoc(cdp: Cdp, docId: string, pageCount: number): Promise<Map<number, Array<[number, number, number, number, number, number]>>> {
+interface MeasuredBlk {
+  bi: number;
+  r: [number, number, number, number];
+  na: number;
+  ink?: [number, number, number, number];
+}
+
+async function collectDoc(cdp: Cdp, docId: string, pageCount: number): Promise<Map<number, MeasuredBlk[]>> {
   const url = `http://127.0.0.1:${PORT}/final/?doc=${encodeURIComponent(docId)}`;
   await cdp.send("Page.navigate", { url });
   let last = -1;
@@ -368,23 +400,53 @@ async function collectDoc(cdp: Cdp, docId: string, pageCount: number): Promise<M
         const r = el.getBoundingClientRect();
         const im = el.querySelector('img');
         const na = im && im.naturalWidth > 0 && im.naturalHeight > 0 ? Math.round((im.naturalWidth / im.naturalHeight) * 1e4) / 1e4 : 0;
+        let ink = null;
+        const t = el.querySelector('.txt');
+        if (t && t.textContent && t.textContent.trim()) {
+          try {
+            const rg = document.createRange();
+            rg.selectNodeContents(t);
+            const rr = rg.getBoundingClientRect();
+            if (rr.width > 0 && rr.height > 0) {
+              ink = [
+                Math.round((rr.left - cr.left) / cr.width * 1e5) / 1e5,
+                Math.round((rr.top - cr.top) / cr.height * 1e5) / 1e5,
+                Math.round((rr.right - cr.left) / cr.width * 1e5) / 1e5,
+                Math.round((rr.bottom - cr.top) / cr.height * 1e5) / 1e5,
+              ];
+            }
+          } catch {}
+        }
         blks.push([Number(el.dataset.bi),
           Math.round((r.left - cr.left) / cr.width * 1e5) / 1e5,
           Math.round((r.top - cr.top) / cr.height * 1e5) / 1e5,
           Math.round((r.right - cr.left) / cr.width * 1e5) / 1e5,
           Math.round((r.bottom - cr.top) / cr.height * 1e5) / 1e5,
-          na]);
+          na, ink]);
       }
       return [no, blks];
     }))`,
   );
-  const parsed = JSON.parse(raw) as Array<[number, Array<[number, number, number, number, number, number]> | null]>;
-  const out = new Map<number, Array<[number, number, number, number, number, number]>>();
-  for (const [no, blks] of parsed) if (Array.isArray(blks)) out.set(no, blks);
+  const parsed = JSON.parse(raw) as Array<
+    [number, Array<[number, number, number, number, number, number, [number, number, number, number] | null]> | null]
+  >;
+  const out = new Map<number, MeasuredBlk[]>();
+  for (const [no, blks] of parsed) {
+    if (!Array.isArray(blks)) continue;
+    out.set(
+      no,
+      blks.map(([bi, x0, y0, x1, y1, na, ink]) => ({
+        bi,
+        r: [x0, y0, x1, y1],
+        na,
+        ...(ink ? { ink } : {}),
+      })),
+    );
+  }
   return out;
 }
 
-function pageInputOf(docId: string, p: RawPage, pageNo: number, renderedMap: Map<number, number[]>, imageAspect?: Map<number, number>): GeomPageInput {
+function pageInputOf(docId: string, p: RawPage, pageNo: number, renderedMap: Map<number, number[]>, imageAspect?: Map<number, number>, textInk?: Map<number, number[]>): GeomPageInput {
   const W = p.width;
   const H = p.height;
   // 同页块级重复的并集合并（展示层合法变换）：keep 块的期望几何是**两块 bbox 并集**，
@@ -412,6 +474,7 @@ function pageInputOf(docId: string, p: RawPage, pageNo: number, renderedMap: Map
     optionGroups: (p.optionMiddle?.groups ?? []).map((g) => ({ start: g.groupStart ?? -1, decision: g.decision })),
     rendered: renderedMap,
     ...(imageAspect && imageAspect.size ? { imageAspect } : {}),
+    ...(textInk && textInk.size ? { textInk } : {}),
   };
 }
 
@@ -464,7 +527,7 @@ async function main(): Promise<number> {
       // 每册独立起停 Chrome（实测顺序审 5 册后 Chrome 内存膨胀，第 6 册 eval 无响应会无限挂住；
       // 单册进程 + Cdp.send 120s 超时 ⇒ 卡死显式报错不拖死全量审计）。
       const started = await startChrome();
-      let measured: Map<number, Array<[number, number, number, number, number, number]>>;
+      let measured: Map<number, MeasuredBlk[]>;
       try {
         measured = await collectDoc(started.cdp, d.id, pages.length);
       } finally {
@@ -486,12 +549,14 @@ async function main(): Promise<number> {
         const H = p.height;
         const rendered = new Map<number, number[]>();
         const imageAspect = new Map<number, number>();
-        for (const [bi, x0f, y0f, x1f, y1f, na] of list) {
-          rendered.set(bi, [x0f * W, y0f * H, x1f * W, y1f * H]);
-          if (na && na > 0) imageAspect.set(bi, na);
+        const textInk = new Map<number, number[]>();
+        for (const m of list) {
+          rendered.set(m.bi, [m.r[0] * W, m.r[1] * H, m.r[2] * W, m.r[3] * H]);
+          if (m.na && m.na > 0) imageAspect.set(m.bi, m.na);
+          if (m.ink) textInk.set(m.bi, [m.ink[0] * W, m.ink[1] * H, m.ink[2] * W, m.ink[3] * H]);
         }
         blocksN += rendered.size;
-        const input = pageInputOf(d.id, p, no, rendered, imageAspect);
+        const input = pageInputOf(d.id, p, no, rendered, imageAspect, textInk);
         opts += (input.optionGroups ?? []).filter((g) => g.decision === "cols4" || g.decision === "cols2").length;
         const vs = checkPageGeometry(input);
         for (const v of vs) {

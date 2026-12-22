@@ -23,6 +23,7 @@ import { mergePlan } from "./block-dedup.js";
 import { stackContents, tagStackPlacements } from "./tag-layout.js";
 import { parseTableHtml } from "./table-html.js";
 import { hasLayoutRule } from "./doc-layout-rules.js";
+import { planBlankFixes, planPipeTables, isChromeBanner, lineStartPunctFix } from "./page-fixes.js";
 
 /**
  * 本渲染器消费的快照形状（只声明**读过**的字段，不追求与引擎 schema 完全一致）：
@@ -34,7 +35,7 @@ import { hasLayoutRule } from "./doc-layout-rules.js";
  * @typedef {{ bbox: number[], area: number, kind?: string }} Uncovered
  * @typedef {{ bbox: number[], win?: number[], text?: string, source?: string, accepted?: boolean, ratio?: number, crop?: string, raw?: string }} OcrItem
  * @typedef {{ id: string, number: string, blocks: number[], startsHere?: boolean }} PageQuestion
- * @typedef {{ width: number, height: number, blocks: Block[], questions: PageQuestion[], columns?: number, discarded?: Block[], uncovered?: Uncovered[], ocrFill?: OcrItem[] }} Page
+ * @typedef {{ index?: number, width: number, height: number, blocks: Block[], questions: PageQuestion[], columns?: number, discarded?: Block[], uncovered?: Uncovered[], ocrFill?: OcrItem[] }} Page
  * @typedef {{ text: string, short: string, name: string, color: string }} TagLike
  * @typedef {{ key: string, q: PageQuestion, tags: TagLike[], side: "left" | "right", topPx: number }} TagEntry
  * @typedef {{ doc?: string, paneW: number, diagnostics?: boolean, uncovered?: boolean, candidateStyle?: boolean, correctionStyle?: boolean, optionLayout?: boolean, onChipClick?: ((q: PageQuestion, p: Page) => void) | null, resolveTags?: ((q: PageQuestion, p: Page) => TagLike[] | null) | null, ocrFill?: boolean, showOcr?: boolean, assignmentBadge?: ((q: PageQuestion, p: Page) => { topics: number, categories: number } | null) | null }} RenderOpts
@@ -197,6 +198,34 @@ export function tableColWidths(rows, cols) {
 }
 
 /**
+ * 表格「保底原图」（成品页保真 #4，2026-12-21）：从原卷页图 `pages/page-NNN.png` 按 bbox 裁出表格区域。
+ * 为什么不另存裁图：页图已在快照目录里（121dpi），用绝对定位 + overflow:hidden 即可无损裁切；
+ * 也不改快照（免重导）。单元格带插图 / 网格解析失败时比硬压网格忠实得多
+ * （教材基础练 p134 七列含 6 张原理图：网格里图缩成小方块、「速度选择器」列 2–3 字/行）。
+ * @param {Block} b
+ * @param {Page} p
+ * @param {string} doc
+ * @returns {HTMLElement | null}
+ */
+export function tablePageCropNode(b, p, doc) {
+  const pageNo = (typeof p.index === "number" ? p.index : 0) + 1;
+  const [x0, y0, x1, y1] = b.bbox;
+  const bw = x1 - x0;
+  const bh = y1 - y0;
+  if (!(bw > 0 && bh > 0)) return null;
+  const node = posStyle(el("div", "blk blk-table blk-table-img kind-table"), b.bbox, p.width, p.height);
+  node.title = "表格保底原图（原卷页图裁切：网格解析失败 / 单元格含插图）";
+  node.style.overflow = "hidden";
+  const img = /** @type {HTMLImageElement} */ (el("img"));
+  const rel = `pages/page-${String(pageNo).padStart(3, "0")}.png`;
+  img.src = `/data/out/${enc(doc)}/${rel}`;
+  img.alt = "表格原图";
+  img.style.cssText = `position:absolute;max-width:none;width:${((p.width / bw) * 100).toFixed(3)}%;height:auto;left:${((-x0 / bw) * 100).toFixed(3)}%;top:${((-y0 / bh) * 100).toFixed(3)}%;`;
+  node.append(img);
+  return node;
+}
+
+/**
  * @param {Block} b
  * @param {Page} p
  * @param {number} [canvasW]
@@ -220,8 +249,16 @@ export function tableNode(b, p, canvasW = CANVAS_W, baseFont = null, doc = "") {
     return node;
   }
   if (!b.html) return null;
+  // 单元格含插图 ⇒ 保底原图（#4）：网格里的图会被压成 64px 小图、列宽被字宽算法挤坏
+  if (/<img\b/i.test(b.html)) {
+    const crop = tablePageCropNode(b, p, doc);
+    if (crop) return crop;
+  }
   const { rows, cols } = parseTableHtml(b.html);
-  if (!rows.length) return null;
+  if (!rows.length) {
+    const crop = tablePageCropNode(b, p, doc);
+    return crop;
+  }
   const node = posStyle(el("div", "blk blk-table kind-table"), b.bbox, p.width, p.height);
   node.title = "上游表格（按 spans[].html 的 rowspan/colspan 还原网格）";
   // 初始用**页面正文字号**（表格字与原卷正文接近同号，2026-10-29 对照原卷实测）。
@@ -305,6 +342,9 @@ export function blockNode(b, p, canvasW = CANVAS_W, baseFont = null, mergeCtx = 
   // （测试 stub DOM 可能没有 dataset：可选写入）
   if (node.dataset) node.dataset.baseTop = node.style.top;
   node.title = m ? `${blk.text} ｜（上游把本行读成两个重叠块，已合并）` : (blk.text ?? "");
+  // 行首标点悬挂（成品页保真 #6）：本行开头的收尾标点挂到上一行行尾（只改显示，不改数据）
+  const punctFix = lineStartPunctFix(b, p.blocks ?? []);
+  const rblk = punctFix.strip !== undefined ? { ...blk, text: punctFix.strip } : blk;
   if (blk.kind === "image" && blk.img) {
     const img = /** @type {HTMLImageElement} */ (el("img"));
     img.src = `/data/out/${enc(doc)}/images/${enc(blk.img)}`;
@@ -313,7 +353,7 @@ export function blockNode(b, p, canvasW = CANVAS_W, baseFont = null, mergeCtx = 
     node.append(img);
   } else {
     // 展示用美化：公式段交 KaTeX（prettifyLatex 仅供宽度/审计口径）
-    const html = prettifyLatexForDisplay(blk.text ?? "");
+    const html = prettifyLatexForDisplay(rblk.text ?? "");
     const txt = el("span", "txt");
     txt.innerHTML = html;
     // 宽度安全上限（R3/R5）：行高模型对个别行（页眉页脚/计划用时/短标签）会过冲，
@@ -338,10 +378,16 @@ export function blockNode(b, p, canvasW = CANVAS_W, baseFont = null, mergeCtx = 
       }
     }
     const forced = /** @type {any} */ (b).__forceFontPx;
-    txt.style.fontSize = `${typeof forced === "number" && forced > 0 ? forced : clampByWidth(fontForBlock(blk, p.width, canvasW, baseFont, p.blocks), blk, p.width, canvasW)}px`;
+    txt.style.fontSize = `${typeof forced === "number" && forced > 0 ? forced : clampByWidth(fontForBlock(rblk, p.width, canvasW, baseFont, p.blocks), rblk, p.width, canvasW)}px`;
     node.append(txt);
+    if (punctFix.hang) {
+      // 后续行以收尾标点开头（被 OXR 切到下一行）：绝对定位悬挂在本行右缘外，不参与行内排版
+      const hp = el("span", "blk-hang-punct", punctFix.hang);
+      hp.style.cssText = `position:absolute;left:100%;top:0;line-height:1.15;white-space:nowrap;font-family:var(--serif);font-size:${txt.style.fontSize};`;
+      node.append(hp);
+    }
     // 竖排块（R4）：字号已按 bboxW 定，排布方向也要竖排，否则文字仍横向越出窄框
-    if (isVerticalText(blk.bbox, blk.text ?? "")) node.classList.add("blk-vertical");
+    if (isVerticalText(blk.bbox, rblk.text ?? "")) node.classList.add("blk-vertical");
   }
   return node;
 }
@@ -563,6 +609,10 @@ export function appendBlockNodes(c, p, canvasW, baseFont, mergeCtx, doc = "", ca
   // ⇒ 不再重复画（否则网格上叠一层压平文字，正是用户看到的「几行乱字」）。
   // 判据是**几何包含**（确定性），不是"猜哪些块属于表格"。
   const markerIcons = hasLayoutRule(doc, "question-marker-icon") ? findMarkerIcons(p) : null;
+  // 填空横线（#2）：独立 `\_\_\_` 块——被内联横线正文覆盖则丢；上下叠块合并成一条横线
+  const blankFix = planBlankFixes(p.blocks);
+  // 被拉平的竖线数据表（#4）：连续 `a | b | c` 行合成 HTML 网格
+  const pipeFix = planPipeTables(p.blocks);
   const reflow = ENABLE_IMAGE_REFLOW ? reflowAroundImages(p, markerIcons ? markerIcons.icons : null, allowWrap) : new Map();
   // 页内选择题基准字号（用户 2026-11-26）：取本页所有「A./B./C./D. 开头」的选项块，
   // 各自按行高模型算字号后取中位数 ⇒ 整页选项统一字号，不再逐行被「框宽÷字宽」夹小。
@@ -658,7 +708,37 @@ export function appendBlockNodes(c, p, canvasW, baseFont, mergeCtx, doc = "", ca
   const wrappedOptions = new Set();
   const nodes = p.blocks.map((b) => {
     if (!showOcr && b.ocr && !b.ocrRepair) return null; // OCR 补入行：开关关则隐藏；自动补回的缺失选项(ocrRepair)必须保留，否则关掉就丢内容
-    if (coveredByTable.has(b.i) || duplicateText.has(b.i)) return null;
+    if (coveredByTable.has(b.i) || duplicateText.has(b.i) || blankFix.drop.has(b.i) || pipeFix.drop.has(b.i)) return null;
+    // 页顶提示条/版式标签（#5）：不是题目内容，不入成品页（数据不动，只不画）
+    if (isChromeBanner(b, p.height)) return null;
+    // 合并后的独立填空横线：按并集框画一条 1px 下划线
+    const pt = pipeFix.tables.get(b.i);
+    if (pt) {
+      const node = posStyle(el("div", "blk blk-line blk-pipe-table"), pt.bbox, p.width, p.height);
+      node.title = "被上游拉平的数据表（展示层按 `|` 还原为网格）";
+      const table = el("table");
+      const fs = baseFont || fontForBlock(b, p.width, canvasW, baseFont, p.blocks) || 12;
+      table.style.cssText = `width:100%;height:100%;border-collapse:collapse;font-size:${fs}px;line-height:1.15;`;
+      for (const row of pt.rows) {
+        const tr = el("tr");
+        for (const cell of row) {
+          const td = /** @type {HTMLTableCellElement} */ (el("td"));
+          td.style.cssText = "border:1px solid rgba(0,0,0,.55);padding:0 3px;text-align:center;vertical-align:middle;white-space:nowrap;font-family:var(--serif);";
+          td.innerHTML = prettifyLatexForDisplay(cell);
+          tr.append(td);
+        }
+        table.append(tr);
+      }
+      node.append(table);
+      return node;
+    }
+    const rb = blankFix.rule.get(b.i);
+    if (rb) {
+      const cy = (rb[1] + rb[3]) / 2;
+      const bn = posStyle(el("div", "blk blk-line blk-blank-rule"), [rb[0], cy - 0.5, rb[2], cy + 0.5], p.width, p.height);
+      bn.title = `填空横线（原块文案：${b.text ?? ""}）`;
+      return bn;
+    }
     if (b.kind === "table" && (b.crop || b.html)) {
       const tn = tableNode(b, p, canvasW, baseFont, doc);
       if (tn) return tn;

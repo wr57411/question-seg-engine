@@ -9,6 +9,10 @@ export function prettifyLatexForDisplay(text: string): string;
 export function separateOptionMarks(text: string): string;
 export function spaceEmptyParens(text: string): string;
 export function collapseImmediateRepeat(text: string): string;
+/** 文本里是否含填空横线（≥2 个下划线单元） */
+export function hasInlineBlank(text: string): boolean;
+/** 整块是否只有填空横线 */
+export function isBlankOnlyText(text: string): boolean;
 export const KNOWN_COMMANDS: Set<string>;
 export const STRUCTURAL_COMMANDS: Set<string>;
 export function findCommandAmbiguities(text: string): { command: string; alternative: string; index: number }[];
