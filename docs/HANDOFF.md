@@ -28,7 +28,7 @@
 - 新增 `scripts/lib/paragraph-repairs.ts` + `tests/paragraph-repairs.test.ts`：补回 OXR 漏掉的题首题号、把粘到下一选项字母前的 `$公式$` 归还原选项、合并孤立选项字母；`scripts/oxr-convert.ts` 接入，10 册快照已用当前代码重导刷新（网络不可用时用 `--no-convert` 重导 `layout.json` 已修复的册，仅 `物理_高考基础练` 本轮完成 layout 重转）。
 - `stages/reconstruct.js` 右栏选项允许含 `\sqrt` 二维公式自适应换行，修 p6 第1题 B 选项被右缘截断。
 - 截图复核 p5/p6/p24：题号恢复、选项不再串行、p6 B 选项两行完整；`unpaired` 基线按恢复出 8 道缺答案题登记 48→56（matched 367 未变，总题数 367→375）；`stale-snapshot` 0；`npm run check` 以本轮为准。
-- 未完成：p5 圆周轨迹图/正弦曲线图（OXR 未出图块）与专题横幅/虚线框装饰还原，留在后续项。
+- 矢量图：p5 圆周轨迹图（第2题）与 a-t 正弦曲线图（第3题）经原卷页图裁图 + corrections `insert+imgPlaced` 补回，已重导截图确认；专题横幅/虚线框等装饰样式仍待后续。
 
 
 **2026-12-22 A 像素真值行接入主链 + 10 册重导 + B-129 彩色还原收口（`DECISIONS §156`、`B-128/B-129 DONE`）**：

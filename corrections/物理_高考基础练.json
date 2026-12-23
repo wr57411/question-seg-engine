@@ -6,8 +6,8 @@
     "replace": 0,
     "split": 0,
     "replaceRegion": 0,
-    "insert": 25,
-    "total": 25,
+    "insert": 27,
+    "total": 27,
     "disabled": 0,
     "replaceText": 0
   },
@@ -410,6 +410,36 @@
       "auto": "free-oxr",
       "from": "混合补图：付费 SoMark 漏图，免费 OXR Picture 检出并匹配疑似漏图簇（自动匹配，2026-12-18 对比实验 7/7 vs 0/7）",
       "evidence": "free OXR Picture bbox→pt [48.3,31.6,135.3,85.2]；从原卷页图 pages/page-151.png 裁图 146x90+81+53（候选簇重叠 1）",
+      "verified": true
+    },
+    {
+      "page": 5,
+      "kind": "insert",
+      "img": "corr-p005-circle.png",
+      "bbox": [
+        174.0,
+        513.8,
+        287.3,
+        625.8
+      ],
+      "imgPlaced": true,
+      "from": "原卷页图裁图补回被 OXR 漏掉的圆周轨迹图（p5 第2题）",
+      "evidence": "回原卷 pages/page-005.png 核对：圆周轨迹图（M/N/P/Q）位于左栏选项右侧；OXR layout 无对应 image 块；裁图 190x188+292+862",
+      "verified": true
+    },
+    {
+      "page": 5,
+      "kind": "insert",
+      "img": "corr-p005-sine.png",
+      "bbox": [
+        417.2,
+        416.0,
+        569.2,
+        490.5
+      ],
+      "imgPlaced": true,
+      "from": "原卷页图裁图补回被 OXR 漏掉的正弦曲线图（p5 第3题）",
+      "evidence": "回原卷 pages/page-005.png 核对：a-t 正弦曲线图位于右栏选项右侧；OXR layout 无对应 image 块；裁图 255x125+700+698",
       "verified": true
     }
   ]
