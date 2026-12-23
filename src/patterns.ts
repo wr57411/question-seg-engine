@@ -501,9 +501,10 @@ export function matchFirstLine(line: string, expectedNext: number | null = null,
      * `2、1.40.保持光的入射方向…` 是 #4 题干中段碎读，却经顿号分支被认成题号 2 切出假题。
      * 分隔符后紧跟数字且题号不续接 expectedNext，或无上下文 ⇒ 按续行拒；正好续上才放行。
      */
+    const listEnum = /^[1-9]\d{0,2}\s*、\s*\d[\u4e00-\u9fff]/.test(s);
     if (/^[1-9]\d{0,2}\s*[、.．)）]\s*\d/.test(s)) {
       const num = Number(arabic[1] ?? arabic[2] ?? "");
-      if (expectedNext === null || num !== expectedNext) {
+      if (listEnum || expectedNext === null || num !== expectedNext) {
         return { ok: false, kind: "other" };
       }
     }

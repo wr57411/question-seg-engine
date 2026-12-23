@@ -502,9 +502,10 @@ export function matchFirstLine(line: string, expectedNext: number | null = null,
      * 判据：分隔符（、.．)）后紧跟数字，且读出的题号不是 expectedNext（或无上下文）⇒ 按续行拒；
      * 序号正好续上则放行（真题号后是数字答案的形态仍须能切）。
      */
+    const listEnum = /^[1-9]\d{0,2}\s*、\s*\d[\u4e00-\u9fff]/.test(s);
     if (/^[1-9]\d{0,2}\s*[、.．)）]\s*\d/.test(s)) {
       const num = Number(arabic[1] ?? arabic[2] ?? "");
-      if (expectedNext === null || num !== expectedNext) {
+      if (listEnum || expectedNext === null || num !== expectedNext) {
         return { ok: false, kind: "other" };
       }
     }

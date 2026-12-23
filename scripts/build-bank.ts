@@ -35,7 +35,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { alignQuestionSequence, orderAnswerQuestions, pairResidualByContent } from "./lib/bank-align.js";
+import { alignQuestionSequence, orderAnswerQuestions, pairResidualByContent, pairResidualByStructure } from "./lib/bank-align.js";
 import { buildReviewQueue, type ReviewNote } from "./lib/review-queue.js";
 
 /**
@@ -358,27 +358,42 @@ for (const ch of chapters) {
     continue;
   }
   const r0 = alignQuestionSequence(qs, as);
-  const residual = pairResidualByContent(r0.skippedQuiz, r0.skippedAns);
-  // 残余配对必须与 DP 已配对结果保持全局单调（不能插到已有配对之间造成交叉）
   const qPos = new Map(qs.map((q, i) => [q.id, i]));
   const aPos = new Map(as.map((a, i) => [a.id, i]));
   const basePairs = r0.pairs.map((p) => ({ q: qPos.get(p.quiz.id) ?? -1, a: aPos.get(p.ans.id) ?? -1 }));
-  const keptResidual = residual.pairs.filter((p) => {
-    const qi = qPos.get(p.quiz.id) ?? -1;
-    const ai = aPos.get(p.ans.id) ?? -1;
-    if (qi < 0 || ai < 0) return false;
-    for (const bp of basePairs) {
-      if (bp.q < qi && bp.a >= ai) return false;
-      if (bp.q > qi && bp.a <= ai) return false;
+  const keepMonotonic = <T extends { quiz: { id: string }; ans: { id: string } }>(pairs: T[], anchors: { q: number; a: number }[]) => {
+    const kept: T[] = [];
+    const skipped: T[] = [];
+    for (const p of pairs) {
+      const qi = qPos.get(p.quiz.id) ?? -1;
+      const ai = aPos.get(p.ans.id) ?? -1;
+      let bad = qi < 0 || ai < 0;
+      if (!bad) {
+        for (const bp of anchors) {
+          if (bp.q < qi && bp.a >= ai) { bad = true; break; }
+          if (bp.q > qi && bp.a <= ai) { bad = true; break; }
+        }
+      }
+      if (bad) skipped.push(p);
+      else kept.push(p);
     }
-    return true;
-  });
-  const keptIds = new Set(keptResidual.map((p) => `${p.quiz.id}|${p.ans.id}`));
-  const droppedResidual = residual.pairs.filter((p) => !keptIds.has(`${p.quiz.id}|${p.ans.id}`));
+    return { kept, skipped };
+  };
+  // 先做「同题号 + 节兼容」结构兜底，再做内容残余兜底：同题号优先，避免合并答案块被相邻题抢走
+  const s1 = pairResidualByStructure(r0.skippedQuiz, r0.skippedAns);
+  // 结构兜底自带「同号唯一 + 节兼容 + 内容达标」三重证据，不需要再用数组下标做单调校验
+  // （答案侧同页题号复位会让数组顺序不等于阅读顺序，用下标会误杀 p8#5 ↔ 答案 p4#5）
+  const keptS1 = { kept: s1.pairs, skipped: [] as typeof s1.pairs };
+  const anchors1 = [...basePairs, ...keptS1.kept.map((p) => ({ q: qPos.get(p.quiz.id) ?? -1, a: aPos.get(p.ans.id) ?? -1 }))];
+  const c1 = pairResidualByContent(s1.skippedQuiz, s1.skippedAns);
+  const keptC1 = keepMonotonic(c1.pairs, anchors1);
   const r = {
-    pairs: [...r0.pairs, ...keptResidual],
-    skippedQuiz: [...residual.skippedQuiz, ...droppedResidual.map((p) => p.quiz)],
-    skippedAns: [...residual.skippedAns, ...droppedResidual.map((p) => p.ans)],
+    pairs: [...r0.pairs, ...keptS1.kept, ...keptC1.kept],
+    skippedQuiz: [
+      ...s1.skippedQuiz.filter((q) => !keptC1.kept.some((p) => p.quiz.id === q.id) && !keptC1.skipped.some((p) => p.quiz.id === q.id)),
+      ...s1.skippedQuiz.filter((q) => keptC1.skipped.some((p) => p.quiz.id === q.id)),
+    ],
+    skippedAns: s1.skippedAns.filter((a) => !keptC1.kept.some((p) => p.ans.id === a.id)),
   };
   const ansNumbers = new Set(as.map((a) => String(a.number)));
 

@@ -34,7 +34,7 @@ export interface AlignQuestion {
   section?: string;
   sectionSeq?: number;
   stem: string;
-  source?: { pageIndex?: number };
+  source?: { pageIndex?: number; blockIndexes?: number[] };
 }
 
 export interface AlignOptions {
@@ -135,6 +135,14 @@ export function orderAnswerQuestions<T extends AlignQuestion>(rows: T[]): T[] {
       const px = x.q.source?.pageIndex ?? -1;
       const py = y.q.source?.pageIndex ?? -1;
       if (px !== py) return px - py;
+      // 无章号册（如物理_高考基础练答案）同页会在新专题处题号复位，按题号排会把
+      // 后段 #2 排到前段 #5 前面；这类册优先按原始块号（真实阅读顺序）。
+      // 有章号的册维持原题号口径，避免打乱已对齐的 2026/27 版。
+      if (!x.q.chapter && !y.q.chapter) {
+        const bx = x.q.source?.blockIndexes?.[0];
+        const by = y.q.source?.blockIndexes?.[0];
+        if (bx !== undefined && by !== undefined && bx !== by) return bx - by;
+      }
       const nx = numOf(x.q);
       const ny = numOf(y.q);
       if (nx !== ny) return nx - ny;
@@ -316,6 +324,77 @@ export function pairResidualByContent<T extends AlignQuestion>(
   const pairs: AlignPair<T>[] = [];
   const keptQ = new Set<number>();
   const keptA = new Set<number>();
+  let lastQi = -1;
+  for (const p of picked) {
+    if (p.qi <= lastQi) continue;
+    lastQi = p.qi;
+    keptQ.add(p.qi);
+    keptA.add(p.aj);
+    pairs.push({ quiz: skippedQuiz[p.qi]!, ans: skippedAns[p.aj]!, score: p.sim, sim: p.sim });
+  }
+  pairs.sort((x, y) => skippedQuiz.indexOf(x.quiz) - skippedQuiz.indexOf(y.quiz));
+  return {
+    pairs,
+    skippedQuiz: skippedQuiz.filter((_, i) => !keptQ.has(i)),
+    skippedAns: skippedAns.filter((_, j) => !keptA.has(j)),
+  };
+}
+
+/**
+ * 残余结构配对（2026-12-23）：DP/内容残余都漏掉，但题号一致 + 节标题互相包含 + 内容重合 >= 阈值。
+ * 只收「同号候选唯一」的一对一结果（例如物理_高考基础练 p8#5 高铁路 / 答案 #5，
+ * p116#6 喷壶 / 答案 #6），不猜多义候选。
+ */
+export function pairResidualByStructure<T extends AlignQuestion>(
+  skippedQuiz: T[],
+  skippedAns: T[],
+  threshold = 0.15,
+): { pairs: AlignPair<T>[]; skippedQuiz: T[]; skippedAns: T[] } {
+  if (!skippedQuiz.length || !skippedAns.length) return { pairs: [], skippedQuiz, skippedAns };
+  const qBag = skippedQuiz.map((q) => stemBigrams(q.stem));
+  const aBag = skippedAns.map((a) => stemBigrams(a.stem));
+  const qSec = skippedQuiz.map((q) => normalizeSection(q.section));
+  const aSec = skippedAns.map((a) => normalizeSection(a.section));
+  const secOk = (qs: string, as: string): boolean => {
+    if (!qs || !as) return false;
+    if (qs === as) return true;
+    // 两字以内的「专题」是 OCR 截断残片，不能当包含通配
+    if (qs.length >= 3 && as.includes(qs)) return true;
+    if (as.length >= 3 && qs.includes(as)) return true;
+    // OCR 把「专题一 质点的直线运动」截成「专题一」：只认带编号的短节名，避免「专题」这种无编号前缀乱通配
+    if (/^(专题|第)[一二三四五六七八九十0-9]+(章|节)?$/.test(qs)) return as.startsWith(qs);
+    if (/^(专题|第)[一二三四五六七八九十0-9]+(章|节)?$/.test(as)) return qs.startsWith(as);
+    return false;
+  };
+  const candsForQ = skippedQuiz.map((q, i) => {
+    const out: { j: number; sim: number }[] = [];
+    for (let j = 0; j < skippedAns.length; j++) {
+      const a = skippedAns[j]!;
+      if (String(q.number) !== String(a.number)) continue;
+      if (!secOk(qSec[i]!, aSec[j]!)) continue;
+      const sim = contentOverlap(qBag[i]!, aBag[j]!);
+      if (sim >= threshold) out.push({ j, sim });
+    }
+    out.sort((x, y) => y.sim - x.sim);
+    return out;
+  });
+  const picked: { qi: number; aj: number; sim: number }[] = [];
+  const usedA = new Set<number>();
+  for (let i = 0; i < skippedQuiz.length; i++) {
+    const cs = candsForQ[i]!;
+    if (cs.length !== 1) continue;
+    const { j } = cs[0]!;
+    if (usedA.has(j)) continue;
+    // 答案侧同号候选也只能是这一题
+    const rivals = skippedQuiz.filter((_, k) => k !== i && candsForQ[k]!.some((c) => c.j === j));
+    if (rivals.length) continue;
+    usedA.add(j);
+    picked.push({ qi: i, aj: j, sim: cs[0]!.sim });
+  }
+  picked.sort((x, y) => x.aj - y.aj);
+  const keptQ = new Set<number>();
+  const keptA = new Set<number>();
+  const pairs: AlignPair<T>[] = [];
   let lastQi = -1;
   for (const p of picked) {
     if (p.qi <= lastQi) continue;

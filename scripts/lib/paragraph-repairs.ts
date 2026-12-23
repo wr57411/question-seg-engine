@@ -135,7 +135,7 @@ export function repairOptionMarkers(pages: RepairPage[]): { movedTail: number; l
 const QUESTION_AT_START = /^(\d{1,2})(?!\d)\s*(?:[.．、]\s*)?(?=\[|【|多选|20\d{2}|新[考情题模课设角]|易错|情境)/;
 const MISSING_START = /^(\[|【|多选|20\d{2}|新[考情题模课设角]|情境)/;
 const SECTION_HEAD = /^(考点|专题|题型|基础双练|高考考向练|新模型|新趋势|创新1\+1)/;
-const VARIANT_LABEL = /^(条件变式|模型变式|图像变式|情境变式|方法总结|规律总结)$/;
+const VARIANT_LABEL = /^(条件变式|模型变式|图像变式|情境变式|设问变式|命题变式|方法总结|规律总结)$/;
 const OPTION_LINE = /^[A-D][.．、]/;
 const SUB_QUESTION = /^[（(]\d+[)）④]/;
 
@@ -174,24 +174,65 @@ export function repairMissingQuestionNumbers(pages: RepairPage[]): { fixed: { pa
     const W = pageWidthOf(page);
     const medL = median(refs[pi]!.L);
     const medR = median(refs[pi]!.R);
+    let prevText = "";
+    let prevLine: { bbox: [number, number, number, number]; font: number } | null = null;
     for (const b of page.para_blocks ?? []) {
       if (b.type !== "text" || !b.bbox) continue;
       const t = blockText(b).trim();
       if (!t) continue;
       if (SECTION_HEAD.test(t)) {
+        prevLine = null;
+        prevText = t;
         flat.push({ page: pi + 1, block: b, kind: "section" });
         continue;
       }
       const qm = QUESTION_AT_START.exec(t);
       if (qm) {
         flat.push({ page: pi + 1, block: b, kind: "rec", value: Number(qm[1]) });
+        prevLine = { bbox: b.bbox, font: fontOf(b) };
+        prevText = t;
         continue;
       }
-      if (/^\[限时/.test(t) || VARIANT_LABEL.test(t) || OPTION_LINE.test(t) || SUB_QUESTION.test(t) || !MISSING_START.test(t)) continue;
-      const med = (b.bbox[0] + b.bbox[2]) / 2 < W / 2 ? medL : medR;
-      if (Number.isFinite(med) && Math.abs(b.bbox[0] - med) <= 8) {
+      if (/^\[限时/.test(t) || VARIANT_LABEL.test(t) || OPTION_LINE.test(t) || SUB_QUESTION.test(t) || !MISSING_START.test(t)) {
+        prevText = t;
+        prevLine = { bbox: b.bbox, font: fontOf(b) };
+        continue;
+      }
+      // 紧跟在「条件变式/模型变式」等变式标签下的题干：原卷本来就不编号，不补
+      if (/变式\s*$/.test(prevText) || VARIANT_LABEL.test(prevText)) {
+        prevText = t;
+        prevLine = { bbox: b.bbox, font: fontOf(b) };
+        continue;
+      }
+      const bb = b.bbox;
+      const med = (bb[0] + bb[2]) / 2 < W / 2 ? medL : medR;
+      // 同一栏上方紧邻「设问变式/模型变式…」标签：整块是变式框内的题，不编号
+      const inVariantBox = (page.para_blocks ?? []).some((lb) => {
+        if (lb.type !== "text" || !lb.bbox) return false;
+        const lt = blockText(lb).trim();
+        if (!/变式\s*$/.test(lt) && !VARIANT_LABEL.test(lt)) return false;
+        const sameCol = ((lb.bbox[0] + lb.bbox[2]) / 2 < W / 2) === ((bb[0] + bb[2]) / 2 < W / 2);
+        const gap = bb[1] - lb.bbox[3];
+        return sameCol && gap >= -3 && gap <= 24;
+      });
+      if (inVariantBox) { prevText = t; prevLine = { bbox: bb, font: fontOf(b) }; continue; }
+      if (Number.isFinite(med) && Math.abs(bb[0] - med) <= 28) {
+        // 紧接在上一行正文下方的同栏块是题干/出处续行，不是新题；
+        // 但上一块是选项行（D. …）时说明上一题已结束，本块是新题首（p30 #2）
+        if (prevLine) {
+          const sameCol = ((prevLine.bbox[0] + prevLine.bbox[2]) / 2 < W / 2) === ((bb[0] + bb[2]) / 2 < W / 2);
+          const gap = bb[1] - prevLine.bbox[3];
+          const prevIsOption = OPTION_LINE.test(prevText) || /^[A-D][.．、]\s*\S/.test(prevText);
+          if (sameCol && !prevIsOption && Math.abs(bb[0] - prevLine.bbox[0]) <= 28 && gap >= -3 && gap <= Math.max(18, prevLine.font * 1.5)) {
+            prevText = t;
+            prevLine = { bbox: b.bbox, font: fontOf(b) };
+            continue;
+          }
+        }
         flat.push({ page: pi + 1, block: b, kind: "cand" });
       }
+      prevText = t;
+      prevLine = { bbox: b.bbox, font: fontOf(b) };
     }
   });
 

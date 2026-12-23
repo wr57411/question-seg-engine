@@ -151,6 +151,8 @@ test("顿号后接数字且题号不连续 ⇒ 续行残片，不得切题（202
   assert.equal(matchFirstLine(line, 2).kind, "question_no");
   // 对照组：正常「题号+顿号+中文」不受影响
   assert.equal(matchFirstLine("2、如图", 2).kind, "question_no");
+  // 顿号后接「数字+汉字」列举（p124「3、4是相邻计数点」）即使续号也不能当题号
+  assert.equal(matchFirstLine("3、4是相邻计数点，相邻计数点之间还有四个计时点未标出", 3).kind, "other");
 });
 
 test("N) 后紧跟汉字且题号非 expectedNext ⇒ 小问残行，不切题（2026-12-15 p256 3)为了得到…）", () => {

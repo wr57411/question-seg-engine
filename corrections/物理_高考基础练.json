@@ -7,9 +7,9 @@
     "split": 0,
     "replaceRegion": 0,
     "insert": 27,
-    "total": 27,
     "disabled": 0,
-    "replaceText": 0
+    "replaceText": 1,
+    "total": 28
   },
   "items": [
     {
@@ -440,6 +440,15 @@
       "imgPlaced": true,
       "from": "原卷页图裁图补回被 OXR 漏掉的正弦曲线图（p5 第3题）",
       "evidence": "回原卷 pages/page-005.png 核对：a-t 正弦曲线图位于右栏选项右侧；OXR layout 无对应 image 块；裁图 255x125+700+698",
+      "verified": true
+    },
+    {
+      "page": 120,
+      "kind": "replace_text",
+      "blockText": "2 [2025 江西南昌测试] 如果电子具有足够的能量",
+      "to": "[2025 江西南昌测试] 如果电子具有足够的能量",
+      "from": "段落修复误补：p120 第2题标题行下的出处/正文行被重复加了「2」",
+      "evidence": "回原卷 物理_高考基础练/pages/page-120.png 核对：p120 印刷页116 第2题标题「2 新角度·电子与氢原子碰撞」下一行「[2025 江西南昌测试] 如果电子具有足够的能量」是同一题正文，不是第二道题；去掉误补前缀",
       "verified": true
     }
   ]

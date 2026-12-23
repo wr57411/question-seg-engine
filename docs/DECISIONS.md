@@ -5796,3 +5796,13 @@ OCR+layout 双漏标题行，需逐页图 corrections 或进一步规则治理�
 
 
 **§157 补充（矢量图补回）**：回原卷 `pages/page-005.png` 核对，圆周轨迹图（p5 第2题）与 a-t 正弦曲线图（p5 第3题）确为线图、OXR layout 无 image 块；按 `corrections/物理_高考基础练.json` 的 `insert+imgPlaced` 机制从原卷页图裁图补回 `corr-p005-circle.png`（190x188+292+862）/`corr-p005-sine.png`（255x125+700+698），bbox 按页尺度 0.596 换算为 pt，`verified:true`；重导 p5 成品页两图可见，位置与原卷一致（圆周图在左栏选项右侧、正弦图在右栏 A/B 右侧）。
+
+## 158. 物理_高考基础练题号匹配收口与答案残余结构兜底（2026-12-23）
+
+**落地**：
+1. 题号误补修复：`scripts/lib/paragraph-repairs.ts` 增加题干续行守卫（上一行同栏正文紧邻且 x0 偏差 ≤28 时不补号）、变式标签守卫（同栏上方紧邻「条件变式/模型变式/设问变式…」的块不编号）；`src/patterns.ts` 与 `profiles/oxr-nomineru-v1/src/patterns.ts` 增加「顿号 + 数字 + 汉字列举」（`3、4是相邻计数点`）不当题号切的守卫；`corrections/物理_高考基础练.json` 去掉 p120 正文块误补的 `2`，`corrections/物理_高考基础练-答案解析.json` 补回答案首个 `1. B ...`。
+2. 答案配对：`scripts/lib/bank-align.ts` 新增 `pairResidualByStructure`（同题号唯一 + 节标题兼容/带编号前缀 + 内容重合 ≥0.15 才配），`scripts/build-bank.ts` 先做结构兜底、再做内容残余兜底，且结构兜底不再用答案数组下标做单调校验（答案同页题号会复位）；
+3. `orderAnswerQuestions` 同页改为优先按原始块号 `source.blockIndexes[0]` 排序（保证真实阅读顺序：物理答案 p4 的 #5 在下一段 #2 前）。
+4. 题册当前 390 题、0 空题号、0 页内重复题号；`bank:all` 物理_高考基础练 matched **388/390**（残余 2 条：p8 #6 分拣机器人、p9 #1 辅助驾驶，均因答案块未单独识别/被合并，不硬配）；`npm run check` 待全量重导后复核。
+
+**口径**：结构兜底只收「同号唯一」的残余对；多候选或节标题不兼容不猜，宁可不配。

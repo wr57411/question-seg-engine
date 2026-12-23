@@ -106,3 +106,50 @@ test("setBlockText：清掉旧多 span/多行，避免改文字后残留重复",
   setBlockText(b, "新文本");
   assert.equal(blockText(b), "新文本");
 });
+
+
+test("repairMissingQuestionNumbers：已编号题干的紧邻续行不重复补号（p120 电子碰撞）", () => {
+  const page: RepairPage = {
+    page_size: [596, 900],
+    para_blocks: [
+      blk("2 新角度·电子与氢原子碰撞 $\\frac{n}{\\infty} = \\frac{E/eV}{0}$", [30.4, 395.1, 305.0, 408.2]),
+      blk("[2025 江西南昌测试] 如果电子具有足够的能量", [30.4, 422.3, 305.0, 435.5]),
+      blk("3 新情境·原子钟 [2025 内蒙古呼和浩特模拟]", [30.4, 620, 305, 633]),
+    ],
+  };
+  const r = repairMissingQuestionNumbers([page]);
+  assert.equal(r.fixed.length, 0);
+  assert.equal(blockText(page.para_blocks![1]!), "[2025 江西南昌测试] 如果电子具有足够的能量");
+});
+
+test("repairMissingQuestionNumbers：选项后的新题首允许左边界偏差（p30 冰巨星 #2）", () => {
+  const page: RepairPage = {
+    page_size: [596, 900],
+    para_blocks: [
+      blk("1 [2025 江西南昌测试]嫦娥六号题", [36.1, 154, 205.1, 165.5]),
+      blk("D. ad 之间", [47.1, 365.6, 233.2, 372.5]),
+      blk("[2025广西质检]冰巨星是一种主要", [60.5, 380.3, 304.2, 392.3]),
+      blk("3 [多选][2025福建厦门考试]双星系统", [40.5, 686, 304.3, 697.8]),
+    ],
+  };
+  const r = repairMissingQuestionNumbers([page]);
+  assert.equal(r.fixed.length, 1);
+  assert.equal(r.fixed[0]!.number, 2);
+  assert.equal(blockText(page.para_blocks![2]!), "2 [2025广西质检]冰巨星是一种主要");
+});
+
+test("repairMissingQuestionNumbers：条件变式/模型变式框内题干不补号（原卷本来不编号）", () => {
+  const page: RepairPage = {
+    page_size: [596, 900],
+    para_blocks: [
+      blk("1 [2025 山东烟台考试]校车题", [40.5, 150, 290, 162]),
+      blk("2 [2025 北京顺义区考试]水滴题", [40.5, 400, 290, 412]),
+      blk("模型变式", [16.2, 722.3, 68, 735]),
+      blk("[2025 山东临沂河东区检测]一质点沿一边长", [24.2, 743.9, 275.7, 755.9]),
+      blk("3 [2025 湖北武汉考试]冰壶题", [40.5, 800, 290, 812]),
+    ],
+  };
+  const r = repairMissingQuestionNumbers([page]);
+  assert.equal(r.fixed.length, 0);
+  assert.equal(blockText(page.para_blocks![3]!), "[2025 山东临沂河东区检测]一质点沿一边长");
+});

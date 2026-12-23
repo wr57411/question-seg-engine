@@ -15,7 +15,7 @@
     "src/mineru/client.ts": "e8bb1a11d6bd3e773ca99b8d4fa45bd5bc1027a295af00a61d31fb9f2105b126",
     "src/mineru/unpack.ts": "d8551092e4a500c22154fd43807023e5072924d8177363f789d573b5009fd613",
     "src/normalize.ts": "2f7bcdef3b7e9c3f44c2a3a18cafb167c1f0340f0c54072ab5a79dc4d9805e44",
-    "src/patterns.ts": "241ba97f78bfcd4e8e4c33ca39392698590ee68808f141e48c3aac59532ee17e",
+    "src/patterns.ts": "9f40c38f443ecda824c0618fc903ecbbdb328f96479b0143bd925b0efcf59a9c",
     "src/rule-engine.ts": "9c08c40de18a60ecccb0e9999fce953777c523b57badfd425b270030577f743b",
     "src/strategy.ts": "936a5f4426470b2c3db8601e411bfc60004d7931c9dc0acdc6bca56f8939ec1b",
     "src/types.ts": "ab6d6c572e3b318a0e709f283d7ab691b495a56855feaaaaca190e09e98fdb0e",

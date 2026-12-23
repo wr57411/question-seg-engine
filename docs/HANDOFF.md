@@ -1165,3 +1165,6 @@ layout.json / content_list.json
 - 几何基线收紧 666→**505**（2026 128 / 深度解析 32 / 2023 152 / 教材 64 / 6维 38 / 高考 35 / 27版 56）；对比 8bd6e1c 全部册 0 页新增（2023 −76 页、27版 −3 页）。
 - 单测：`tests/hybrid-figures.test.ts` 6 例、`tests/missing-figures.test.ts` 7 例、`tests/render-feedback-fixes.test.ts` 11 例；截图复核 p24/p55/p62/p159/p190/p76 与 4 册抽查页；`npm run check` 见当次提交凭证。
 - 遗留：仍存在 p62/p159/p190 等既有 wrap-growth/page-overflow（旧基线内、非本轮新增，B-123 跟踪）；B-124 余量候选待逐页核对。
+
+
+**2026-12-23 物理_高考基础练题号匹配收口（`DECISIONS §158`）**：题册 390 题 / 0 空号 / 0 页内重复；答案配对 388/390（结构残余兜底 + 答案同页按块号排序）；余 2 题未配（p8 #6、p9 #1，答案册块被合并/漏识别）。p24 装饰样式仍待做（`B-132`）。

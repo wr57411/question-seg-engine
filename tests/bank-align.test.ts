@@ -10,6 +10,7 @@ import { test } from "node:test";
 import {
   alignQuestionSequence,
   pairResidualByContent,
+  pairResidualByStructure,
   contentOverlap,
   normalizeSection,
   orderAnswerQuestions,
@@ -132,4 +133,25 @@ test("残余内容配对：题号/节失配但互为最佳且内容重合 ≥0.2
   assert.deepEqual(r.pairs.map((p) => [p.quiz.id, p.ans.id]), [["q1", "a1"]]);
   assert.deepEqual(r.skippedQuiz.map((x) => x.id), ["q2"]);
   assert.deepEqual(r.skippedAns.map((x) => x.id), ["a2"]);
+});
+
+
+test("orderAnswerQuestions：同页不同专题题号复位时按原始块号排（#5 在 #2 前）", () => {
+  const a = q("a5", "5", "前段最后一题", { chapter: "", source: { pageIndex: 4, blockIndexes: [339] } });
+  const b = q("a2", "2", "后段第二题", { chapter: "", source: { pageIndex: 4, blockIndexes: [391] } });
+  assert.deepEqual(orderAnswerQuestions([b, a]).map((x) => x.id), ["a5", "a2"]);
+});
+
+test("pairResidualByStructure：同号唯一 + 节兼容前缀 + 内容达标才配；多候选/节不兼容跳过", () => {
+  const quiz = [
+    q("q5", "5", "我国高铁技术全球领先，乘高铁节省出行时间", { section: "专题一" }),
+    q("q6", "6", "某同学用喷壶给花浇水，打气筒打气", { section: "专题" }),
+  ];
+  const ans = [
+    q("a5", "5", "我国高铁技术全球领先，乘高铁节省出行时间，解析", { section: "专题一 质点的直线运动" }),
+    q("a6", "6", "某同学用喷壶给花浇水，打气筒打气，解析", { section: "专题十五 热学" }),
+  ];
+  const r = pairResidualByStructure(quiz, ans);
+  assert.deepEqual(r.pairs.map((p) => [p.quiz.id, p.ans.id]), [["q5", "a5"]]);
+  assert.deepEqual(r.skippedQuiz.map((x) => x.id), ["q6"]);
 });
