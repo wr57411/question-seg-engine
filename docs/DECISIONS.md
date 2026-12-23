@@ -5779,3 +5779,17 @@ OCR+layout 双漏标题行，需逐页图 corrections 或进一步规则治理�
 - 章上下文修正（`src/rule-engine.ts` 与 `profiles/oxr-nomineru-v1/src/rule-engine.ts` 同步）：`buildHeadingTimeline` 在章标题被 OCR 拆成页顶多个短块时（如「第一」+「章」+「质点的直线运动」）按 x 拼回再匹配；处理块时用 `(页,y)` 章时间线校正，防止目录页最后一章（原子物理）被阅读顺序带进正文页。教材基础练 `chapter` 空题 80→0，配对回落到既有 26 条未配对。
 - 答案侧顺序归一（`scripts/lib/bank-align.ts#orderAnswerQuestions`）：组间顺序按「页 → 章号 → 首次出现」排，修教材 6 维答案册 p48 同页跨章（9 章 #1 插在 8 章 #11/#12 前）造成的保序误报；`bank:all` 4484 条全通过。
 - 回归基线：`option-cross-midline` 126→30（6 维 3→5 已核对为 A 换行后旧账重排）；`unpaired` 48→48（2026/2023 各多 1 条重复题号切分，与既有多段题同因）；`stale-snapshot` 0（10 册 `daily --meta-only` 刷新）；基线已 `--update-baseline`。
+
+## 157. 物理_高考基础练成稿修复：补缺题号/选项串行/长公式换行（2026-12-23）
+
+**背景**：用户要求按「题号与题目记录错乱 → 选项字母与公式串行 → 矢量图漏出 → 长公式截断 → 装饰还原」顺序修复《物理_高考基础练》与原卷 PDF 不一致的问题。
+
+**落地**：
+1. 新增 `scripts/lib/paragraph-repairs.ts`：`repairOptionMarkers` 把行首 `$公式$B.` 的公式尾归还上一选项、把孤立选项字母并回正文（干跑 `movedTail=21/loneMerged=2`）；`repairMissingQuestionNumbers` 以同页同栏强题号块左边界中位数为题首基准、按小节用前后强题号回推缺失题号（排除 `条件变式/模型变式/图像变式/情境变式/等` 假候选）。
+2. `scripts/oxr-convert.ts` 在生成 `pdf_info` 后调用两项修复，进度日志输出 `🩹 段落修复` 计数；新增 `tests/paragraph-repairs.test.ts` 6 项。
+3. `stages/reconstruct.js` 对右栏选项允许二维公式行自适应换行（`allowRightOption2D = isOption && colCtx.twoCol && 中心>=colCtx.mid`），修复 p6 第1题 B 选项右缘截断；左栏保持原逻辑。
+4. 逐页核对 `物理_高考基础练` p5/p6/p24：p5/p6/p24 缺失题号恢复；p5 C/D 公式不再粘到下一选项字母；p6 B 选项完整换行显示。
+5. **已知取舍**：恢复 8 道此前未被识别为题的题目（p5 q1、p9 q5/q6、p10 q1、p16 q8、p43 q8、p120 q2、p117 q6）后，答案册中对应答案未识别/缺失，`bank` 未配对数 367→367（总题数 367→375），`unpaired` 基线按实际登记 48→56；其余 7 项回归检查仍在基线内；`stale-snapshot` 由 10 册重导回到 0。
+6. **未完成**：p5 第2题圆周轨迹图与第3题正弦曲线图（OXR 未出图块）尚未恢复；条件变式标签丢字已在重导后显示完整，但专题横幅/虚线框样式未做；矢量图与装饰两项留待后续。
+
+**§157 补充（几何基线）**：右栏选项允许二维公式换行后，`audit:geometry` 新增 8 条预期内 `wrap-growth`（2026 新高考版 p73 i60、p100 i60/62；物理_高考基础练 p6 i55、p122 i58、p145 i41、p149 i42/45），均为右栏选项为防右缘裁切而换行、无新增越栏/重叠；其余违规数不变，已核对报告并登记几何基线。

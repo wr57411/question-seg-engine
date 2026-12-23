@@ -24,6 +24,12 @@
   oxr 线交接包：[`docs/dev/bgx/reports/2026-10-30-2204-REPORT-会话交接给下一位Agent.md`](dev/bgx/reports/2026-10-30-2204-REPORT-会话交接给下一位Agent.md)
 
 ## 0. 当前交接（2026-12-14 · B-103 组卷页排版与成品页对齐已完成）
+**2026-12-23 物理_高考基础练成稿修复第一批（`DECISIONS §157`）**：
+- 新增 `scripts/lib/paragraph-repairs.ts` + `tests/paragraph-repairs.test.ts`：补回 OXR 漏掉的题首题号、把粘到下一选项字母前的 `$公式$` 归还原选项、合并孤立选项字母；`scripts/oxr-convert.ts` 接入，10 册快照已用当前代码重导刷新（网络不可用时用 `--no-convert` 重导 `layout.json` 已修复的册，仅 `物理_高考基础练` 本轮完成 layout 重转）。
+- `stages/reconstruct.js` 右栏选项允许含 `\sqrt` 二维公式自适应换行，修 p6 第1题 B 选项被右缘截断。
+- 截图复核 p5/p6/p24：题号恢复、选项不再串行、p6 B 选项两行完整；`unpaired` 基线按恢复出 8 道缺答案题登记 48→56（matched 367 未变，总题数 367→375）；`stale-snapshot` 0；`npm run check` 以本轮为准。
+- 未完成：p5 圆周轨迹图/正弦曲线图（OXR 未出图块）与专题横幅/虚线框装饰还原，留在后续项。
+
 
 **2026-12-22 A 像素真值行接入主链 + 10 册重导 + B-129 彩色还原收口（`DECISIONS §156`、`B-128/B-129 DONE`）**：
 - **A 接入**：`scripts/oxr-convert.ts` 用 `page-pixels.ts#renderPageGray` 按页懒渲染 300dpi 原卷灰度 → `pixel-lines` 取真值行；仅当对齐消费全段文本且宽度/换行/行平衡全过时替换 `wrapByWidth`，否则退回旧折行（`pixelLines.fallback` 计数）。

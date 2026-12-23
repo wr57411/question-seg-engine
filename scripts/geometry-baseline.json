@@ -1,6 +1,6 @@
 {
  "version": 1,
- "updatedAt": "2026-12-22T07:30:35.554Z",
+ "updatedAt": "2026-12-23T13:05:10.491Z",
  "note": "展示层真实浏览器显示几何不变量基线（scripts/audit-geometry.ts 生成）。docs[docId]=违规稳定键；新增=回归红，减少=可收紧。禁止不查明原因直接洗白。",
  "docs": {
   "2026《高考必刷题•》新高考版": [
@@ -9,6 +9,8 @@
    "order-monotonic|p97|i63|j62",
    "wrap-growth|p100|i56|j-",
    "wrap-growth|p100|i58|j-",
+   "wrap-growth|p100|i60|j-",
+   "wrap-growth|p100|i62|j-",
    "wrap-growth|p107|i32|j-",
    "wrap-growth|p152|i28|j-",
    "wrap-growth|p155|i67|j-",
@@ -25,6 +27,7 @@
    "wrap-growth|p45|i2|j-",
    "wrap-growth|p61|i35|j-",
    "wrap-growth|p61|i37|j-",
+   "wrap-growth|p73|i60|j-",
    "wrap-growth|p7|i19|j-"
   ],
   "2026《高考必刷题•》深度解析": [
@@ -143,12 +146,17 @@
    "page-overflow|p155|i58|j-",
    "page-overflow|p155|i59|j-",
    "wrap-growth|p122|i19|j-",
+   "wrap-growth|p122|i58|j-",
    "wrap-growth|p126|i56|j-",
    "wrap-growth|p139|i36|j-",
    "wrap-growth|p139|i57|j-",
+   "wrap-growth|p145|i41|j-",
+   "wrap-growth|p149|i42|j-",
+   "wrap-growth|p149|i45|j-",
    "wrap-growth|p155|i45|j-",
    "wrap-growth|p47|i80|j-",
    "wrap-growth|p50|i45|j-",
+   "wrap-growth|p6|i55|j-",
    "wrap-growth|p7|i19|j-"
   ],
   "物理_高考基础练-答案解析": [

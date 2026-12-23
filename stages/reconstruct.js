@@ -868,7 +868,9 @@ export function appendBlockNodes(c, p, canvasW, baseFont, mergeCtx, doc = "", ca
     // 自适应换行：① 选择题选项跨栏中线（fb-20261126T022715-ogef）；② 题目标注图标让位后框变窄；
     // ③ 题内统一字号后该行在 target 字号下超出 bbox 宽（fb-20261217T000234-gqpc）。
     // 仅在未参与图片绕排、且不是二维公式（分式/根号线性宽度不可靠）时启用。
-    if (node && !wl && !hasTwoDimensionalMath(b.text ?? "")) {
+    const allowRightOption2D =
+      isOption && colCtx.twoCol && ((b.bbox[0] + b.bbox[2]) / 2 >= colCtx.mid);
+    if (node && !wl && (!hasTwoDimensionalMath(b.text ?? "") || allowRightOption2D)) {
       let availPt = 0;
       // 「右栏选项/非选项」装不下一点时可以就缩字号，避免折行顺延；
       // 左栏跨中线的长选项仍走原「自适应换行」设计（fb #15/#27：允许越过栏中线换行）。

@@ -39,6 +39,7 @@ import {
   type InkLine,
 } from "./lib/pixel-lines.js";
 import { findFormulaDupImages } from "./lib/formula-image-dup.js";
+import { repairMissingQuestionNumbers, repairOptionMarkers, type RepairPage } from "./lib/paragraph-repairs.js";
 
 /** 试卷纸宽（pt）。与 MinerU layout.json 的 page_size[0] 同口径；150dpi 光栅 1243px ⇒ 596pt */
 const A4_WIDTH_PT = 596;
@@ -941,6 +942,15 @@ export async function convertOxrResponse(
       para_blocks: paraBlocks,
       ...(discarded.length > 0 ? { discarded_blocks: discarded } : {}),
     });
+  }
+
+  // 上游 OXR 漏识别题号 / 公式尾巴粘到下一个选项字母 → 在逐行成块后统一修（纯函数，见 paragraph-repairs.ts）
+  const optRepairs = repairOptionMarkers(pdfInfo as unknown as RepairPage[]);
+  const numRepairs = repairMissingQuestionNumbers(pdfInfo as unknown as RepairPage[]);
+  if (optRepairs.movedTail + optRepairs.loneMerged + numRepairs.fixed.length > 0) {
+    opts.onProgress?.(
+      `🩹 段落修复：补题号 ${numRepairs.fixed.length} 处；选项串行 ${optRepairs.movedTail} 处；孤立选项字母 ${optRepairs.loneMerged} 处`,
+    );
   }
 
   const sorted = [...fontSamples].sort((a, b) => a - b);
