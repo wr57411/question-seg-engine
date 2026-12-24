@@ -5806,3 +5806,17 @@ OCR+layout 双漏标题行，需逐页图 corrections 或进一步规则治理�
 4. 题册当前 390 题、0 空题号、0 页内重复题号；`bank:all` 物理_高考基础练 matched **388/390**（残余 2 条：p8 #6 分拣机器人、p9 #1 辅助驾驶，均因答案块未单独识别/被合并，不硬配）；`npm run check` 待全量重导后复核。
 
 **口径**：结构兜底只收「同号唯一」的残余对；多候选或节标题不兼容不猜，宁可不配。
+
+## 159. 反馈 #38–#41 归纳出的四类版式异常与系统性修复（2026-12-24）
+
+**来源**：反馈 #38（物理_高考基础练 p10 图片/黑块）、#39（p11 粉色题号小图被放巨大）、#40（p14 选项曲线图丢失）、#41（p14 同行选项挤在一起）。
+
+**逐条根因 + 通用判据/修复**：
+1. **堆叠微字 OCR 垃圾（#38）**：OXR 在同一 x 范围吐出 14 条高约 5pt、纵向每 1.3pt 一条的「姓名/性别…」幻觉文本，叠成黑块。`scripts/lib/layout-heuristics.ts` `filterStackedTinyBlocks`（同 x 范围、高≤8pt、≥6 条、中心相距≤20pt 整组删），在 export-stages（主链 + profile）调用；全库扫描命中 5 页（物理 p10、教材 p174、教材磁场 p2、2026 深度解析 p120、27版 p93）。
+2. **内嵌小图定位失败（#39）**：`cd8cd62e9e1a.png`（28×29px 粉色题号「2」）在 `placeInlineImages` 中因 hint 窗口位置检索触发 1/4 粗搜，小模板被缩没 → 回落全页时被误匹配到正文数字。修复：`matchTemplateInWindow` 增加 `allowCoarse` 参数，`locateInlineImage` 在带 hint 窗且模板 max(w,h)<64 时禁用 1/4 粗搜（小模板降采样会丢特征），直接全分辨率在 hint 窗内搜；整页兜底仍保留粗搜保速度（教材册 138 张内嵌图不能全扫）。物理 p11 现命中真实位置 score 0.86。全库仍有少量 low-score/no-match（物理 p49 等），保留原框不丢图，后续专项处理。
+3. **同行 A/B/C/D 选项挤在一起（#41）**：`A.0.4 B.0.3 C.0.2 D.0.1` 原本是一个文本块、空格很窄。展示层 `splitInlineOptionRow`（`stages/reconstruct.js`）把纯选项行拆 4 段，`.txt` 改 flex `justify-content: space-between` 均匀铺满原框；不影响正常多行选项与带前缀公式行。
+4. **宽框单字母选项 = 漏图信号（#40）**：OXR 把带图 A/B/C/D 横排拆成 4 条占满栏宽的单字母竖排并丢图。`findWideOptionLabelGroups` 检测这种组；`scripts/fix-option-figures.ts` 在组内 image 数 < 字母数时，按并集 bbox±4pt 从原卷页图裁出完整选项图，以 `replace_region` 写入 corrections。已修 4 页：物理 p14、2023版 p145、物理_教材基础练 p41、2026版 p19（1 图 vs 4 字母）；原卷 crops 逐张 Read 核对过。全库其余 8 页组内图已齐（4 图 vs 4 字母）不动。
+
+**附带（上轮遗留 2 题答案配对）**：答案册 p5 两个块 OCR 漏题号（`【参考答案】…机器人` 缺 `6.`、`.C …雷达波` 缺 `1.`），在 `corrections/物理_高考基础练-答案解析.json` 用两条 `replace_text` 补回。重建 bank 后《物理_高考基础练》**390/390 全配对**，`bank:all` 全库 4565 条通过。
+
+**验证**：物理 p10/p11/p14 成品截图对照；`npm run check` 待全量重导后跑。

@@ -7,8 +7,10 @@
     "split": 0,
     "insert": 1,
     "body-hole": 1,
-    "total": 2,
-    "replaceText": 1
+    "total": 4,
+    "replaceText": 3,
+    "replaceRegion": 0,
+    "disabled": 0
   },
   "items": [
     {
@@ -34,6 +36,26 @@
       "from": "原卷答案 #1 题号 OCR 漏读（「1. B 质点…」起始数字丢失）",
       "evidence": "回原卷 物理_高考基础练-答案解析/pages/page-01.png 核对：左上第1条答案确实以「1. B」开头；OCR 块丢「1.」，导致答案册第一题题号从 2 开始、题册 p5 第1题配不上",
       "verified": true
+    },
+    {
+      "page": 5,
+      "kind": "replace_text",
+      "blockText": "【参考答案】（1）1.2 s （2）3.2 s （3）1.25 m/s",
+      "to": "6. 【参考答案】（1）1.2 s （2）3.2 s （3）1.25 m/s",
+      "from": "原卷答案 #6（机器人）起始题号「6.」OCR 漏读，答案被并进 #5 块",
+      "evidence": "回原卷 物理_高考基础练-答案解析/pages/page-05.png 核对：方法技巧后紧接「6.【参考答案】（1）1.2 s ...」机器人题答案；补回后题册 p9 第6题可配答案",
+      "verified": true,
+      "auto": "answer-missing-prefix"
+    },
+    {
+      "page": 5,
+      "kind": "replace_text",
+      "blockText": ".C 逆向思维求解匀变速直线运动问题 雷达波发射的是电磁",
+      "to": "1. C 逆向思维求解匀变速直线运动问题 雷达波发射的是电磁",
+      "from": "原卷答案 热考题型2 第1题题号「1」OCR 漏读（只剩「.C」）",
+      "evidence": "回原卷 物理_高考基础练-答案解析/pages/page-05.png 核对：热考题型2 下首条为「1.C ...雷达波发射的是电磁波」；补回后题册 p10 第1题可配答案",
+      "verified": true,
+      "auto": "answer-missing-prefix"
     }
   ]
 }

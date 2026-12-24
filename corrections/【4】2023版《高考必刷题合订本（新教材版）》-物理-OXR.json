@@ -5,10 +5,11 @@
   "counts": {
     "replace": 0,
     "split": 0,
-    "replaceRegion": 4,
+    "replaceRegion": 5,
     "insert": 81,
-    "total": 85,
-    "replaceText": 0
+    "total": 86,
+    "replaceText": 0,
+    "disabled": 0
   },
   "items": [
     {
@@ -1592,6 +1593,32 @@
       "from": "混合补图：付费 SoMark 漏图，免费 OXR Picture 检出并匹配疑似漏图簇（自动匹配，2026-12-18 对比实验 7/7 vs 0/7）",
       "evidence": "free OXR Picture bbox→pt [252.7,712.7,337.9,795.5]；从原卷页图 pages/page-284.png 裁图 143x139+424+1196（候选簇重叠 1）",
       "verified": true
+    },
+    {
+      "page": 145,
+      "kind": "replace_region",
+      "bbox": [
+        35.31777956556718,
+        393.01367658889785,
+        288.33467417538213,
+        473.9904846450468
+      ],
+      "blocks": [
+        {
+          "kind": "image",
+          "bbox": [
+            35.31777956556718,
+            393.01367658889785,
+            288.33467417538213,
+            473.9904846450468
+          ],
+          "img": "corr-opt-p145-auto.png"
+        }
+      ],
+      "from": "OXR 把带图的 A/B/C/D 横排拆成宽框单字母竖排，图块丢失",
+      "evidence": "回原卷 【4】2023版《高考必刷题合订本（新教材版）》-物理-OXR/pages/page-145.png 核对：区域 35.3,393.0,288.3,474.0 是完整选项图（含 A/B/C/D 标注）；手写宽框标签组检测 scripts/lib/layout-heuristics.ts",
+      "verified": true,
+      "auto": "option-figure-crop"
     }
   ]
 }

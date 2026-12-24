@@ -70,7 +70,8 @@
     "audit:missing-figures": "tsx scripts/audit-missing-figures.ts",
     "hybrid:figures": "tsx scripts/hybrid-figures.ts",
     "audit:fidelity": "tsx scripts/audit-fidelity.ts",
-    "audit:typography": "tsx scripts/audit-typography.ts"
+    "audit:typography": "tsx scripts/audit-typography.ts",
+    "fix:option-figures": "tsx scripts/fix-option-figures.ts"
   },
   "devDependencies": {
     "@types/adm-zip": "^0.5.8",

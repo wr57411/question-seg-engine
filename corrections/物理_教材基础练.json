@@ -5,9 +5,9 @@
   "counts": {
     "replace": 0,
     "split": 0,
-    "replaceRegion": 0,
+    "replaceRegion": 1,
     "insert": 51,
-    "total": 51,
+    "total": 52,
     "disabled": 0,
     "replaceText": 0
   },
@@ -827,6 +827,32 @@
       "from": "混合补图：付费 SoMark 漏图，免费 OXR Picture 检出并匹配疑似漏图簇（自动匹配，2026-12-18 对比实验 7/7 vs 0/7）",
       "evidence": "free OXR Picture bbox→pt [174,734.1,273,786.5]；从原卷页图 pages/page-202.png 裁图 166x88+292+1233（候选簇重叠 0.99）",
       "verified": true
+    },
+    {
+      "page": 41,
+      "kind": "replace_region",
+      "bbox": [
+        28.803431022158684,
+        435.22516082916366,
+        283.8942101501072,
+        486.8443222991792
+      ],
+      "blocks": [
+        {
+          "kind": "image",
+          "bbox": [
+            28.803431022158684,
+            435.22516082916366,
+            283.8942101501072,
+            486.8443222991792
+          ],
+          "img": "corr-opt-p041-auto.png"
+        }
+      ],
+      "from": "OXR 把带图的 A/B/C/D 横排拆成宽框单字母竖排，图块丢失",
+      "evidence": "回原卷 物理_教材基础练/pages/page-041.png 核对：区域 28.8,435.2,283.9,486.8 是完整选项图（含 A/B/C/D 标注）；手写宽框标签组检测 scripts/lib/layout-heuristics.ts",
+      "verified": true,
+      "auto": "option-figure-crop"
     }
   ]
 }

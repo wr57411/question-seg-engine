@@ -348,6 +348,23 @@ function splitLeadText(raw, frac) {
   return [text.slice(0, best), text.slice(best)];
 }
 
+/** 同一行内的 A/B/C/D 选项（如「A.0.4 B.0.3 C.0.2 D.0.1」）→ 拆成 4 段，展示层用 flex 均匀拉开。
+ * @param {string | null | undefined} [text]
+ * @returns {string[] | null} */
+export function splitInlineOptionRow(text) {
+  const t = String(text ?? "").trim();
+  if (!/^A[.．、]/.test(t)) return null;
+  const idx = [];
+  const re = /(^|\s+)([B-D])[.．、]/g;
+  let m;
+  while ((m = re.exec(t))) idx.push({ at: m.index + (m[1] ? m[1].length : 0), ch: m[2] });
+  if (idx.length !== 3 || idx.map((x) => x.ch).join("") !== "BCD") return null;
+  const starts = [0, ...idx.map((x) => x.at)];
+  const pieces = starts.map((s, k) => t.slice(s, k + 1 < starts.length ? starts[k + 1] : undefined).trim());
+  if (pieces.some((x) => x.length < 3)) return null;
+  return pieces;
+}
+
 /** 行级块节点（各阶段与对比/成品共用；canvasW 为画布像素宽，用于字号换算）
  *  mergeCtx：本页「同页块级重复」的**并集合并**上下文（block-dedup.js，判据只此一处定义）：
  *   - `drop`：被合并掉的块（其内容已进合并文本）→ 返回 null，调用方跳过（**不丢内容**）；
@@ -362,6 +379,7 @@ function splitLeadText(raw, frac) {
  * @param {string} [doc]
  * @returns {HTMLElement | null}
  */
+
 export function blockNode(b, p, canvasW = CANVAS_W, baseFont = null, mergeCtx = null, doc = "") {
   if (mergeCtx?.drop.has(b.i)) return null;
   const m = mergeCtx?.keep.get(b.i);
@@ -409,7 +427,22 @@ export function blockNode(b, p, canvasW = CANVAS_W, baseFont = null, mergeCtx = 
       }
     }
     const txt = el("span", "txt");
-    txt.innerHTML = html;
+    const inlineOpts = splitInlineOptionRow(rawText);
+    if (inlineOpts && !color) {
+      txt.style.display = "flex";
+      txt.style.width = "100%";
+      txt.style.justifyContent = "space-between";
+      txt.style.alignItems = "baseline";
+      txt.style.whiteSpace = "nowrap";
+      for (const piece of inlineOpts) {
+        const sp = el("span");
+        sp.style.flex = "0 0 auto";
+        sp.innerHTML = prettifyLatexForDisplay(piece);
+        txt.append(sp);
+      }
+    } else {
+      txt.innerHTML = html;
+    }
     if (color?.fg) txt.style.color = color.fg;
     // 宽度安全上限（R3/R5）：行高模型对个别行（页眉页脚/计划用时/短标签）会过冲，
     // 夹到 bbox 宽以免压到相邻块；纯 CJK 未溢出的块不受影响（见 font-metrics.js clampByWidth）。

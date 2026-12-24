@@ -181,7 +181,7 @@ export interface MatchPoint {
  * 在页栅格 `win` 窗口内找模板最佳位置（NCC，零均值归一化，对亮度/对比度不敏感）。
  * 纯 JS、确定性；粗步长扫描 + 邻域细化。
  */
-export function matchTemplateInWindow(page: Raster, tpl: Raster, win: [number, number, number, number], depth = 0): MatchPoint | null {
+export function matchTemplateInWindow(page: Raster, tpl: Raster, win: [number, number, number, number], depth = 0, allowCoarse = true): MatchPoint | null {
   const x0 = Math.max(0, Math.floor(win[0]));
   const y0 = Math.max(0, Math.floor(win[1]));
   const x1 = Math.min(page.width - tpl.width, Math.floor(win[2]));
@@ -227,7 +227,9 @@ export function matchTemplateInWindow(page: Raster, tpl: Raster, win: [number, n
   // 页图 1000×1431）实测单图数分钟、整册 30min+。代价超阈值时先 1/4 栅格粗搜，
   // 再回全分辨率在粗命中 ±(4×step) 邻域精搜（同口径 NCC，位置误差 ≤ 粗步长）。
   const positions = Math.ceil((x1 - x0) / step + 1) * Math.ceil((y1 - y0) / step + 1);
-  if (depth < 1 && positions * samples.length > 4e7 && page.width >= 64 && page.height >= 64 && tpl.width >= 16 && tpl.height >= 16) {
+  // 小模板（如 28px 粉色题号）在粗搜 1/4 降采样后特征会消失：给了 hint 窗（窗小、位置可信）时直接全分辨率搜；
+  // 整页兜底仍允许粗搜保速度（原本整册 138 张内嵌图靠它才不超时）。
+  if (allowCoarse && depth < 1 && positions * samples.length > 4e7 && page.width >= 64 && page.height >= 64 && Math.max(tpl.width, tpl.height) >= 16) {
     const f = 4;
     const cp = resizeInk(page, Math.max(8, Math.round(page.width / f)), Math.max(8, Math.round(page.height / f)));
     const ctW = Math.max(4, Math.round(tpl.width / f));
@@ -334,7 +336,8 @@ export function locateInlineImage(input: InlinePlaceInput): InlinePlaceResult | 
     } else {
       win = [0, 0, page.width - tw, page.height - th];
     }
-    const m = matchTemplateInWindow(page, tpl, win);
+    const smallTplInHint = !!input.hintPt && Math.max(tpl.width, tpl.height) < 64;
+    const m = matchTemplateInWindow(page, tpl, win, 0, !smallTplInHint);
     if (!m) continue;
     if (!best || m.score > best.score) best = { x: m.x, y: m.y, score: m.score, scale, tw, th };
     // 预期尺度命中高分即接受，省掉后续倍率全扫

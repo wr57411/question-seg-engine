@@ -16,6 +16,7 @@ import { pathToFileURL } from "node:url";
 import { ruleStrategy } from "../src/index.js";
 import { looksLikeAnswerEntry, matchFirstLine } from "../src/patterns.js";
 import { normalizeLayout } from "../src/normalize.js";
+import { filterStackedTinyBlocks } from "./lib/layout-heuristics.js";
 import { detectColumnCenters, detectColumns, layoutPage } from "../src/layout.js";
 import { applyCorrections, type ApplyReport, type CorrectionFile } from "../src/corrections.js";
 import { injectOcrChapterHeadings, type OcrHeadingInjectReport } from "./lib/ocr-headings.js";
@@ -1126,6 +1127,7 @@ function main(): void {
   })();
   const raw = JSON.parse(readFileSync(layoutPath, "utf8"));
 
+  if (Array.isArray((raw as any)?.pdf_info)) filterStackedTinyBlocks((raw as any).pdf_info);
   const doc = normalizeLayout(raw, docId);
   const outDir = join("data", "out", docId);
   /** OCR 输入文件“存在但读不动”的错误（不静默：写入快照，meta 体检会显示） */

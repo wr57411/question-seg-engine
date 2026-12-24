@@ -5,9 +5,9 @@
   "counts": {
     "replace": 0,
     "split": 0,
-    "replaceRegion": 0,
+    "replaceRegion": 1,
     "insert": 10,
-    "total": 11,
+    "total": 12,
     "disabled": 0,
     "replaceText": 1
   },
@@ -172,6 +172,32 @@
       "from": "混合补图：付费 SoMark 漏图，免费 OXR Picture 检出并匹配疑似漏图簇（自动匹配，2026-12-18 对比实验 7/7 vs 0/7）",
       "evidence": "free OXR Picture bbox→pt [333.8,566.6,464.3,621.4]；从原卷页图 pages/page-231.png 裁图 219x92+560+951（候选簇重叠 0.99）",
       "verified": true
+    },
+    {
+      "page": 19,
+      "kind": "replace_region",
+      "bbox": [
+        308.3741506538312,
+        321.3957674755421,
+        558.4926143664694,
+        387.6419210112834
+      ],
+      "blocks": [
+        {
+          "kind": "image",
+          "bbox": [
+            308.3741506538312,
+            321.3957674755421,
+            558.4926143664694,
+            387.6419210112834
+          ],
+          "img": "corr-opt-p019-auto.png"
+        }
+      ],
+      "from": "OXR 把带图的 A/B/C/D 横排拆成宽框单字母竖排，图块丢失",
+      "evidence": "回原卷 2026《高考必刷题•》新高考版/pages/page-019.png 核对：区域 308.4,321.4,558.5,387.6 是完整选项图（含 A/B/C/D 标注）；手写宽框标签组检测 scripts/lib/layout-heuristics.ts",
+      "verified": true,
+      "auto": "option-figure-crop"
     }
   ]
 }
